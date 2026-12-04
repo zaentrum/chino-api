@@ -94,3 +94,53 @@ func TestTheDatabaseFinishesAsFinishedDoes(t *testing.T) {
 	}
 
 }
+
+// A watched mark finishes a title on Continue Watching only where it is no
+// older than its position: marked watched mid-film, it is finished; watched
+// to its end and started again later, it is being watched again and comes
+// back as a half-watched card, its new position its resume point.
+func TestAWatchedTitleStartedAgainComesBackToContinueWatching(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	user := "viewer-2"
+	// marked watched by the toggle, part way through: finished
+	if err := st.SaveProgress(ctx, user, []string{"marked"}, 1800, 6000); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkWatched(ctx, user, "marked"); err != nil {
+		t.Fatal(err)
+	}
+	// watched to its end yesterday, started again today
+	if err := st.SaveProgress(ctx, user, []string{"again"}, 6000, 6000); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkWatched(ctx, user, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.p.Exec(ctx, `UPDATE watched_history SET watched_at = watched_at - interval '1 day' WHERE user_id = $1 AND item_id = 'again'`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.p.Exec(ctx, `UPDATE playback_progress SET updated_at = updated_at - interval '1 day' WHERE user_id = $1 AND item_id = 'again'`, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveProgress(ctx, user, []string{"again"}, 300, 6000); err != nil {
+		t.Fatal(err)
+	}
+	cw, err := st.ListContinueWatching(ctx, user, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := map[string]bool{}
+	for _, p := range cw {
+		finished[p.ItemID] = p.Finished
+	}
+	if got, ok := finished["marked"]; !ok || !got {
+		t.Errorf("marked watched part way: listed %v, finished %v; want listed and finished", ok, got)
+	}
+	if got, ok := finished["again"]; !ok || got {
+		t.Errorf("watched and started again: listed %v, finished %v; want listed, not finished", ok, got)
+	}
+	if pos, err := st.GetProgress(ctx, user, "again"); err != nil || pos != 300 {
+		t.Errorf("watched and started again: resume point %d (%v), want 300", pos, err)
+	}
+}

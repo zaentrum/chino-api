@@ -122,6 +122,10 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 	// "in watched_history" as equivalent to "at-end" for the finished
 	// flag, and we no longer drop watched rows from the result set —
 	// the handler decides what to do with them.
+	// A watched mark counts only where it is no older than the position:
+	// a title watched before and started again (a position saved after
+	// the mark) is being watched again, and comes back as a half-watched
+	// card; the mark stays for the Watched pill.
 	rows, err := s.p.Query(ctx,
 		`SELECT p.item_id, p.position_sec, p.duration_sec,
 		        (
@@ -129,6 +133,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		          OR EXISTS (
 		            SELECT 1 FROM watched_history w
 		            WHERE w.user_id = p.user_id AND w.item_id = p.item_id
+		              AND w.watched_at >= p.updated_at
 		          )
 		        ) AS finished
 		 FROM playback_progress p
