@@ -61,3 +61,25 @@ func TestAppConfigReportsWhetherDownloadsAreOn(t *testing.T) {
 		}
 	}
 }
+
+// 19.C4: features.extensions says whether the platform serves the apps what
+// its addons add to them, as EXTENSIONS_ENABLED made cfg.ExtensionsEnabled,
+// beside the other features, which it leaves as they are.
+func TestRC19C4AppConfigSaysWhetherTheAddonsAddToTheApps(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		appConfig(config.Config{ExtensionsEnabled: on, DownloadsEnabled: true}, false)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var doc struct {
+			Features map[string]bool `json:"features"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("extensions %v: %d %v", on, rec.Code, err)
+		}
+		if got, ok := doc.Features["extensions"]; !ok || got != on {
+			t.Errorf("features.extensions = %v (present %v), want %v", got, ok, on)
+		}
+		if !doc.Features["downloads"] {
+			t.Errorf("extensions %v: features.downloads = false, want true", on)
+		}
+	}
+}

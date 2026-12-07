@@ -825,6 +825,12 @@ title kept on a phone to play without a connection: `true` unless
 the playback routes, as a stream is, so the switch changes nothing else on the
 server; a client offers no download while it is `false`.
 
+`features.extensions` says whether the platform serves the apps what its addons
+add to them: portal-api's `GET /api/portal/contributions/chino` and the routes
+under it, which a portal-api of the same release serves. `true` unless
+`EXTENSIONS_ENABLED` is `false` (or `0`, `no`, `off`); a client asks nothing of
+those routes while it is `false`.
+
 ## Configuration
 
 Configured entirely through environment variables (see `internal/config`).
@@ -846,6 +852,7 @@ An upstream's base address (`KATALOG_BASE_URL`, `STREAM_BASE_URL`,
 | `OPENPROJECT_URL` / `OPENPROJECT_TOKEN` / `OPENPROJECT_PROJECT_ID` / `OPENPROJECT_BUG_TYPE_ID` | feedback pipeline (optional); the URL and the token are the GitLab's too, with `FEEDBACK_KIND` `gitlab` |
 | `FEEDBACK_KIND` / `FEEDBACK_PROJECT` | the tracker reports go into: `openproject` (or empty) or `gitlab`, and the GitLab project's path or id (optional) |
 | `DOWNLOADS_ENABLED` | whether `/api/config` lets the apps offer downloads (`features.downloads`; default `true`) |
+| `EXTENSIONS_ENABLED` | whether `/api/config` says the platform serves what its addons add to the apps (`features.extensions`; default `true`, as a portal-api of the same release serves it) |
 | `STREAM_SIGNING_KEY` | shared HMAC secret for signed `?stream=` URLs, base64, at least 16 bytes (optional: unset, a key of this process's own — [stream tokens](#stream-tokens)) |
 | `ACCOUNT_DELETION_TOKEN` | the token chino-api and portal-api delete an account with (Secret `zaentrum-people`, key `deletion-token`, on the platform); empty: `DELETE /api/v1/me` answers 501 |
 | `PORTAL_BASE_URL` | portal-api, for addon slots, notices and account deletion (default `http://portal-api`) |

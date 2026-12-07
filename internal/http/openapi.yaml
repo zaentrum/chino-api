@@ -1979,7 +1979,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [feedback, downloads, watchlist_kinds]
+          required: [feedback, downloads, watchlist_kinds, extensions]
           properties:
             feedback:
               type: boolean
@@ -1999,6 +1999,13 @@ components:
                 (GET and PATCH /api/v1/me/settings, watchlist_by_kind), and a list
                 is answered by kind (kind, include=counts): true on a server with
                 a database and sign-in on. False, a client leaves the setting out.
+            extensions:
+              type: boolean
+              description: >-
+                The platform serves what its addons add to the apps: portal-api's
+                GET /api/portal/contributions/chino and the routes under it
+                (EXTENSIONS_ENABLED, true unless it is false, 0, no or off).
+                False, a client asks nothing of them.
     Notice:
       type: object
       required: [id, addon, addonTitle, title, body, link, itemId, createdAt, readAt]

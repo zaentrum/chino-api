@@ -52,11 +52,15 @@ func appConfig(cfg config.Config, keepsSettings bool) http.HandlerFunc {
 			// /api/v1/me/settings, watchlist_by_kind), and a list is
 			// answered by kind (?kind=, ?include=counts); without a
 			// database, or with sign-in off, nothing is kept, and a client
-			// leaves the setting out.
+			// leaves the setting out. extensions: the platform serves what
+			// its addons add to the apps, at
+			// /api/portal/contributions/chino (EXTENSIONS_ENABLED); a client
+			// asks nothing of a server where it is false.
 			"features": map[string]bool{
 				"feedback":        feedbackEnabled(cfg),
 				"downloads":       cfg.DownloadsEnabled,
 				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,
+				"extensions":      cfg.ExtensionsEnabled,
 			},
 		})
 	}

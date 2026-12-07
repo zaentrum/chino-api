@@ -143,6 +143,15 @@ type Config struct {
 	// it says false ("false", "0", "no", "off").
 	DownloadsEnabled bool
 
+	// ExtensionsEnabled says whether the platform serves the apps what its
+	// addons add to them: portal-api's routes under
+	// /api/portal/contributions/chino (chino, chapter 19, 19.4.1), which a
+	// portal-api of the same release serves. GET /api/config reports it as
+	// features.extensions, and an app asks nothing of a server where it is
+	// false. EXTENSIONS_ENABLED, true unless it says false ("false", "0",
+	// "no", "off"), for a portal-api older than chino-api.
+	ExtensionsEnabled bool
+
 	// Kafka catalog-event tail for the live-refresh SSE bridge (/api/v1/events).
 	// Empty brokers => the bridge is inert (endpoint serves heartbeats only).
 	KafkaBrokers         []string
@@ -188,7 +197,8 @@ func Load() Config {
 		FeedbackKind:         envDefault("FEEDBACK_KIND", ""),
 		FeedbackProject:      envDefault("FEEDBACK_PROJECT", ""),
 
-		DownloadsEnabled: envSwitch("DOWNLOADS_ENABLED", true),
+		DownloadsEnabled:  envSwitch("DOWNLOADS_ENABLED", true),
+		ExtensionsEnabled: envSwitch("EXTENSIONS_ENABLED", true),
 
 		KafkaBrokers:     splitCSV(envDefault("KAFKA_BROKERS", "")),
 		KafkaCertDir:     envDefault("KAFKA_CERT_DIR", ""),

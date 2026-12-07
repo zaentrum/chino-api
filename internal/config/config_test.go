@@ -46,6 +46,30 @@ func TestDownloadsEnabled(t *testing.T) {
 	}
 }
 
+// 19.C4: the platform serves what its addons add to the apps unless
+// EXTENSIONS_ENABLED says it doesn't, for a portal-api older than chino-api; a
+// value that is neither on nor off leaves it on.
+func TestRC19C4ExtensionsEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", true},
+		{"true", true},
+		{"ON", true},
+		{"false", false},
+		{"0", false},
+		{" off ", false},
+		{"no", false},
+		{"maybe", true},
+	} {
+		t.Setenv("EXTENSIONS_ENABLED", tc.value)
+		if got := Load().ExtensionsEnabled; got != tc.want {
+			t.Errorf("EXTENSIONS_ENABLED %q: %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}
+
 // An upstream's base address goes without the slashes it ends in, so that a
 // route joined to it has one: katalog-api's, chino-stream's, the artwork's,
 // katalog-manager's under either name, portal-api's and OpenProject's.
