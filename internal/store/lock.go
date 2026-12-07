@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"errors"
-	"math"
+	"runtime"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -52,6 +52,13 @@ import (
 //
 // Every transaction here takes the account's row before the rows of its
 // counts, so that two of them never wait on each other.
+//
+// The hashes. bcrypt at lockCost keeps a processor busy for some tens of
+// milliseconds, and the same process proxies every stream. So each hash
+// made and each one compared, of the whole process, takes one of hashSlots
+// first, as many as the process has processors (hashSlot); the rest wait,
+// and a caller for whom none frees within hashWait is answered ErrLockBusy,
+// before any try is taken and with nothing changed.
 
 const (
 	// LockTries is how many wrong tries an account's code takes from one
@@ -74,6 +81,22 @@ var lockedSeconds = int64(LockedFor / time.Second)
 // lockCost is the cost the code is hashed at, bcrypt's 10. A variable for
 // the tests alone, which hash at the lowest cost.
 var lockCost = 10
+
+// hashSlots holds a token for each hash that is being made or compared: as
+// many at the same time as the process has processors (GOMAXPROCS), in the
+// whole process. hashWait is how long a caller waits for one. makeHash and
+// compareHash are bcrypt's. All four are variables for the tests alone.
+var (
+	hashSlots   = make(chan struct{}, runtime.GOMAXPROCS(0))
+	hashWait    = 2 * time.Second
+	makeHash    = bcrypt.GenerateFromPassword
+	compareHash = bcrypt.CompareHashAndPassword
+)
+
+// ErrLockBusy: as many hashes as the process has processors were being made
+// or compared, and none ended within hashWait. No try was taken and nothing
+// changed; the request may be sent again.
+var ErrLockBusy = errors.New("the account lock is busy")
 
 // ErrNoCode: the account has no code, so there is none to check.
 var ErrNoCode = errors.New("no code")
@@ -139,11 +162,19 @@ func (s *Store) CheckLock(ctx context.Context, userID, device, code string) erro
 	if s == nil || s.p == nil || userID == "" {
 		return errNoDatabase
 	}
-	t, err := s.takeTry(ctx, userID, device)
+	// A slot first: the try is taken only where its code is compared.
+	release, err := hashSlot(ctx)
 	if err != nil {
 		return err
 	}
-	if !matches(t.hash, code) {
+	t, err := s.takeTry(ctx, userID, device)
+	if err != nil {
+		release()
+		return err
+	}
+	right := matches(t.hash, code)
+	release()
+	if !right {
 		return t.wrong()
 	}
 	return s.asAccount(ctx, userID, func(tx pgx.Tx) error {
@@ -176,6 +207,20 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 	if s == nil || s.p == nil || userID == "" {
 		return errNoDatabase
 	}
+	// Nothing is hashed for an account whose deletion has begun: its bearer,
+	// still valid, is refused before a first code or a fresh sign-in's new
+	// one costs a hash.
+	if err := s.CheckAccount(ctx, userID); err != nil {
+		return err
+	}
+	// The slot of this change's hashes, taken before the first of them and
+	// kept to its end.
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	hash := ""
 	for range lockRounds {
 		// The code as it is now. A change by the current code is written
@@ -188,9 +233,17 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 		}
 		set := err == nil
 		byCurrent := set && current != nil
-		switch {
-		case !set:
-		case byCurrent:
+		if set && !byCurrent && !fresh {
+			return ErrCurrentNeeded
+		}
+		if (byCurrent || code != nil) && release == nil {
+			// Before the current code's try is taken: a change that finds
+			// no slot has used none.
+			if release, err = hashSlot(ctx); err != nil {
+				return err
+			}
+		}
+		if byCurrent {
 			t, err := s.takeTry(ctx, userID, device)
 			if errors.Is(err, ErrNoCode) {
 				continue // removed since the look
@@ -202,11 +255,9 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 				return t.wrong()
 			}
 			kept = t.hash
-		case !fresh:
-			return ErrCurrentNeeded
 		}
 		if code != nil && hash == "" {
-			made, err := bcrypt.GenerateFromPassword([]byte(*code), lockCost)
+			made, err := makeHash([]byte(*code), lockCost)
 			if err != nil {
 				// Without the error's own text: nothing made of the code
 				// goes into an error.
@@ -327,75 +378,112 @@ func (s *Store) takeTry(ctx context.Context, userID, device string) (taken, erro
 	}
 	var (
 		t    taken
-		wait float64 // seconds for which no try is taken; 0 where this one is
+		wait time.Duration // for which no try is taken; 0 where this one is
 	)
 	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
 		// The account's row, held from here to the transaction's end: a try
 		// sent at the same moment, from any device, waits on it, and reads
 		// the counts this one leaves.
-		var account float64 // what is left of the account's time without tries
+		var until *time.Time // the end of the account's time without tries
 		err := tx.QueryRow(ctx,
-			`SELECT code_hash, COALESCE(extract(epoch FROM locked_until - now()), 0)::float8
-			 FROM account_locks WHERE user_id = $1 FOR UPDATE`, userID).Scan(&t.hash, &account)
+			`SELECT code_hash, locked_until FROM account_locks WHERE user_id = $1 FOR UPDATE`,
+			userID).Scan(&t.hash, &until)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoCode
 		}
 		if err != nil {
 			return err
 		}
+		// The time, read once the row is held, and the one this try is
+		// counted at. Not the transaction's own (now()), which is when it
+		// began: a try that began earlier and got the row later would read
+		// a count stamped after its own time, and say more than LockedFor
+		// is left of it. Read here, the times of an account's tries are in
+		// the order the tries were taken in.
+		var at time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+			return err
+		}
 		// The counts that have not ended: of all the account's devices, and
-		// of this one, with what is left of its time.
+		// of this one, with the end of its time.
 		var (
 			all, mine int
-			left      float64
+			last      *time.Time // this device's last wrong try
 		)
 		if err := tx.QueryRow(ctx,
 			`SELECT COALESCE(sum(tries), 0)::int,
 			        COALESCE(sum(tries) FILTER (WHERE device = $2), 0)::int,
-			        COALESCE(max(extract(epoch FROM tried_at - now()) + $3::bigint) FILTER (WHERE device = $2), 0)::float8
+			        max(tried_at) FILTER (WHERE device = $2)
 			 FROM account_lock_tries
-			 WHERE user_id = $1 AND tried_at > now() - $3::bigint * interval '1 second'`,
-			userID, device, lockedSeconds).Scan(&all, &mine, &left); err != nil {
+			 WHERE user_id = $1 AND tried_at > $3::timestamptz - $4::bigint * interval '1 second'`,
+			userID, device, at, lockedSeconds).Scan(&all, &mine, &last); err != nil {
 			return err
 		}
-		if mine < LockTries {
-			left = 0
+		if until != nil {
+			wait = until.Sub(at)
 		}
-		if wait = math.Max(account, left); wait > 0 {
+		if mine >= LockTries && last != nil {
+			wait = max(wait, last.Add(LockedFor).Sub(at))
+		}
+		if wait > 0 {
 			return nil
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO account_lock_tries (user_id, device, tries, tried_at) VALUES ($1, $2, $3, now())
+			`INSERT INTO account_lock_tries (user_id, device, tries, tried_at) VALUES ($1, $2, $3, $4)
 			 ON CONFLICT (user_id, device) DO UPDATE
 			   SET tries = EXCLUDED.tries, tried_at = EXCLUDED.tried_at`,
-			userID, device, mine+1); err != nil {
+			userID, device, mine+1, at); err != nil {
 			return err
 		}
 		t.left = min(LockTries-(mine+1), LockAccountTries-(all+1))
 		if all+1 < LockAccountTries {
 			return nil
 		}
-		var until time.Time
+		var ends time.Time
 		if err := tx.QueryRow(ctx,
-			`UPDATE account_locks SET locked_until = now() + $2::bigint * interval '1 second'
-			 WHERE user_id = $1 RETURNING locked_until`, userID, lockedSeconds).Scan(&until); err != nil {
+			`UPDATE account_locks SET locked_until = $2::timestamptz + $3::bigint * interval '1 second'
+			 WHERE user_id = $1 RETURNING locked_until`, userID, at, lockedSeconds).Scan(&ends); err != nil {
 			return err
 		}
-		t.until = &until
+		t.until = &ends
 		return nil
 	})
 	if err != nil {
 		return taken{}, err
 	}
 	if wait > 0 {
-		return taken{}, &LockedOut{RetryAfter: time.Duration(math.Ceil(wait)) * time.Second}
+		// In whole seconds, rounded up, and never more than LockedFor,
+		// whatever the database's clock did meanwhile.
+		return taken{}, &LockedOut{RetryAfter: min((wait + time.Second - 1).Truncate(time.Second), LockedFor)}
 	}
 	return t, nil
 }
 
+// hashSlot takes one of hashSlots for a hash to be made or compared, and
+// answers what gives it back. Where none is free it waits, for hashWait at
+// most (ErrLockBusy past it) and no longer than its caller does (ctx's
+// error).
+func hashSlot(ctx context.Context) (release func(), err error) {
+	slots := hashSlots
+	select {
+	case slots <- struct{}{}:
+	default:
+		wait := time.NewTimer(hashWait)
+		defer wait.Stop()
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait.C:
+			return nil, ErrLockBusy
+		}
+	}
+	return func() { <-slots }, nil
+}
+
 // matches reports whether code is the code hash was made of: bcrypt hashes
 // code with hash's salt and compares the two in constant time. A hash it
-// cannot read matches no code.
+// cannot read matches no code. Its caller holds a slot (hashSlot).
 func matches(hash, code string) bool {
-	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(code)) == nil
+	return compareHash([]byte(hash), []byte(code)) == nil
 }

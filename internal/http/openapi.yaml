@@ -287,12 +287,19 @@ paths:
         "429": { $ref: "#/components/responses/LockedOut" }
         "503":
           description: >-
-            A server without a database, which keeps no code, as plain text;
-            or "account busy", with Retry-After, where the request waited on
-            the account's deletion under way.
+            As plain text. "account lock busy", with Retry-After: 1: as many
+            hashes as the process has processors were being made or compared,
+            and none ended within 2 seconds; no try was taken and nothing
+            changed, and the request may be sent again. "account busy", with
+            Retry-After, where the request waited on the account's deletion
+            under way. Or a server without a database, which keeps no code.
+          headers:
+            Retry-After:
+              description: Seconds to wait before sending it again; not sent by a server without a database
+              schema: { type: integer, example: 1 }
           content:
             text/plain:
-              schema: { type: string, example: "no database: this server keeps no account codes" }
+              schema: { type: string, example: account lock busy }
   /v1/me/lock/check:
     post:
       summary: Check the code of the account being chosen
@@ -352,12 +359,19 @@ paths:
         "429": { $ref: "#/components/responses/LockedOut" }
         "503":
           description: >-
-            A server without a database, which keeps no code, as plain text;
-            or "account busy", with Retry-After, where the request waited on
-            the account's deletion under way.
+            As plain text. "account lock busy", with Retry-After: 1: as many
+            hashes as the process has processors were being made or compared,
+            and none ended within 2 seconds; no try was taken and nothing
+            changed, and the request may be sent again. "account busy", with
+            Retry-After, where the request waited on the account's deletion
+            under way. Or a server without a database, which keeps no code.
+          headers:
+            Retry-After:
+              description: Seconds to wait before sending it again; not sent by a server without a database
+              schema: { type: integer, example: 1 }
           content:
             text/plain:
-              schema: { type: string, example: "no database: this server keeps no account codes" }
+              schema: { type: string, example: account lock busy }
   /v1/me/available:
     post:
       summary: Which of the titles a client keeps the viewer may watch now
@@ -1741,7 +1755,9 @@ paths:
       - in: path
         name: sub
         required: true
-        description: The account's subject (its id in the platform's realm)
+        description: >-
+          The account's subject (its id in the platform's realm), as it is:
+          an @, a colon, = or + in it may be sent escaped
         schema: { type: string }
     get:
       summary: Whether an account has a code, and since when (admin)

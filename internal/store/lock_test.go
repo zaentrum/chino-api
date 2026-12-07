@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +37,14 @@ func quickCodes(t *testing.T) {
 	was := lockCost
 	lockCost = bcrypt.MinCost
 	t.Cleanup(func() { lockCost = was })
+}
+
+// slotsFor gives t's hashes n slots, and a caller wait to get one.
+func slotsFor(t *testing.T, n int, wait time.Duration) {
+	t.Helper()
+	slots, was := hashSlots, hashWait
+	hashSlots, hashWait = make(chan struct{}, n), wait
+	t.Cleanup(func() { hashSlots, hashWait = slots, was })
 }
 
 func code(c string) *string { return &c }
@@ -215,6 +225,44 @@ func TestPC13FiveWrongTriesThenFifteenMinutes(t *testing.T) {
 	wrong(t, "the first wrong try after the time is up", st.CheckLock(ctx, "tries-parent", tv, "0000"), 4)
 	if err := st.CheckLock(ctx, "tries-parent", tv, "482913"); err != nil {
 		t.Errorf("the right code after the time is up: %v", err)
+	}
+}
+
+// No answer says more than the 15 minutes are left. A try that began before
+// the one that used up the tries, and was taken after it, reads the time
+// once it holds the account's row, not when it began (the tries at once
+// below hold that); and a count stamped after the time a try reads, as a
+// database's clock set back leaves it, is said as the 15 minutes.
+func TestPC13NoMoreThanFifteenMinutesAreSaid(t *testing.T) {
+	quickCodes(t)
+	st := testStore(t)
+	ctx := context.Background()
+	setCode(t, st, "said-parent", "482913")
+	for range 4 {
+		_ = st.CheckLock(ctx, "said-parent", tv, "0000")
+	}
+	locked(t, "the fifth wrong try", st.CheckLock(ctx, "said-parent", tv, "0000"))
+	// The count as of 5 seconds from now.
+	later(t, st, "said-parent", -5*time.Second)
+	if wait := locked(t, "a count stamped 5 seconds from now", st.CheckLock(ctx, "said-parent", tv, "482913")); wait != 15*time.Minute {
+		t.Errorf("a count stamped 5 seconds from now: no try for %v, want the 15 minutes", wait)
+	}
+	// And the account's time without tries, ending 15 minutes and 5 seconds
+	// from now.
+	setCode(t, st, "said-parent", "482913")
+	for i := range 9 {
+		_ = st.CheckLock(ctx, "said-parent", madeUp(i), "0000")
+	}
+	locked(t, "the tenth wrong try", st.CheckLock(ctx, "said-parent", madeUp(9), "0000"))
+	later(t, st, "said-parent", -5*time.Second)
+	if wait := locked(t, "a time without tries that ends 5 seconds late", st.CheckLock(ctx, "said-parent", phone, "482913")); wait != 15*time.Minute {
+		t.Errorf("a time without tries that ends 5 seconds late: no try for %v, want the 15 minutes", wait)
+	}
+	// Whole seconds, rounded up: 10 minutes later, 4 minutes 55 and a bit
+	// are left, said as 4 minutes 55 or 56.
+	later(t, st, "said-parent", 10*time.Minute+10*time.Second)
+	if wait := locked(t, "10 minutes later", st.CheckLock(ctx, "said-parent", phone, "482913")); wait > 4*time.Minute+56*time.Second || wait < 4*time.Minute+50*time.Second || wait%time.Second != 0 {
+		t.Errorf("10 minutes later: no try for %v, want 4 minutes 55, in whole seconds", wait)
 	}
 }
 
@@ -497,7 +545,8 @@ func atOnce(tries []func() error) []error {
 }
 
 // tally sorts what tries at once returned: the tries left of each wrong
-// code, how many answered that no try is taken, and anything else.
+// code, how many answered that no try is taken, and anything else, among it
+// an answer that none is taken for longer than LockedFor, or for no time.
 func tally(errs []error) (left []int, lockedOut int, other []error) {
 	for _, err := range errs {
 		var w *WrongCode
@@ -505,6 +554,8 @@ func tally(errs []error) (left []int, lockedOut int, other []error) {
 		switch {
 		case errors.As(err, &w):
 			left = append(left, w.TriesLeft)
+		case errors.As(err, &l) && (l.RetryAfter > LockedFor || l.RetryAfter < time.Second):
+			other = append(other, fmt.Errorf("no try taken for %v", l.RetryAfter))
 		case errors.As(err, &l):
 			lockedOut++
 		default:
@@ -522,6 +573,9 @@ func tally(errs []error) (left []int, lockedOut int, other []error) {
 // once from 30 devices made up for them, ten are taken.
 func TestPC13TriesAtOnceGetNoFreeTry(t *testing.T) {
 	quickCodes(t)
+	// The tries are about their counts: each waits for its hash's slot for
+	// as long as a slow machine takes.
+	slotsFor(t, runtime.GOMAXPROCS(0), time.Minute)
 	st := testStore(t)
 	ctx := context.Background()
 	check := func(user, device string) func() error {
@@ -593,6 +647,129 @@ func TestPC13TriesAtOnceGetNoFreeTry(t *testing.T) {
 		t.Errorf("after them %d counts with %d tries; want 10 of 1, the tries taken", rows, tries)
 	}
 	locked(t, "the right code from another device after them", st.CheckLock(ctx, "once-many", tv, "482913"))
+}
+
+// As many hashes are made or compared at the same time as the process has
+// processors, in the whole process. With one slot, and a compare that holds
+// it, every other call that would hash waits for it and is answered busy: no
+// try is taken, nothing is hashed and nothing changes, and a caller that
+// goes is not waited for. What hashes nothing is not held up. Once the slot
+// is free the calls go through, never more at once than there are slots.
+func TestPC13AsManyHashesAtOnceAsProcessors(t *testing.T) {
+	if cap(hashSlots) != runtime.GOMAXPROCS(0) || hashWait != 2*time.Second {
+		t.Fatalf("%d slots and a wait of %v; want one a processor, %d, and 2 s", cap(hashSlots), hashWait, runtime.GOMAXPROCS(0))
+	}
+	quickCodes(t)
+	st := testStore(t)
+	ctx := context.Background()
+	const user = "slot-parent"
+	setCode(t, st, user, "482913")
+
+	slotsFor(t, 1, 100*time.Millisecond)
+	bcryptMake, bcryptCompare := makeHash, compareHash
+	t.Cleanup(func() { makeHash, compareHash = bcryptMake, bcryptCompare })
+	var (
+		made    atomic.Int32
+		begun   sync.Once
+		entered = make(chan struct{})
+		letGo   = make(chan struct{})
+	)
+	makeHash = func(code []byte, cost int) ([]byte, error) {
+		made.Add(1)
+		return bcryptMake(code, cost)
+	}
+	compareHash = func(hash, code []byte) error {
+		begun.Do(func() { close(entered) })
+		<-letGo
+		return bcryptCompare(hash, code)
+	}
+	first := make(chan error, 1)
+	go func() { first <- st.CheckLock(ctx, user, tv, "0000") }()
+	<-entered // its try is taken, and it holds the one slot
+
+	for what, call := range map[string]func() error{
+		"a wrong code from another device": func() error { return st.CheckLock(ctx, user, phone, "0000") },
+		"the right code":                   func() error { return st.CheckLock(ctx, user, tablet, "482913") },
+		"a change with the current code":   func() error { return st.ChangeLock(ctx, user, phone, code("9999"), code("482913"), false) },
+		"a new code by a fresh sign-in":    func() error { return st.ChangeLock(ctx, user, phone, code("9999"), nil, true) },
+		"another account's first code":     func() error { return st.ChangeLock(ctx, "slot-other", tv, code("1234"), nil, false) },
+	} {
+		start := time.Now()
+		if err := call(); !errors.Is(err, ErrLockBusy) {
+			t.Errorf("%s, the one slot taken: %v, want ErrLockBusy", what, err)
+		}
+		if took := time.Since(start); took < 100*time.Millisecond || took > 10*time.Second {
+			t.Errorf("%s, the one slot taken: answered after %v, want after the wait of 100 ms", what, took)
+		}
+	}
+	// A caller that goes before a slot frees is not waited for.
+	hashWait = time.Minute
+	leaving, leave := context.WithTimeout(ctx, 50*time.Millisecond)
+	start := time.Now()
+	if err := st.CheckLock(leaving, user, phone, "0000"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a caller that went while it waited: %v, want its context's error", err)
+	}
+	leave()
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("a caller that went was waited for, %v", took)
+	}
+	// No try but the first's, no hash made, no code changed or set.
+	if rows, tries := countsOf(t, st, user); rows != 1 || tries != 1 || triesOf(t, st, user, tv) != 1 {
+		t.Errorf("%d counts with %d tries, want the one try that holds the slot", rows, tries)
+	}
+	if n := made.Load(); n != 0 {
+		t.Errorf("%d hashes made while the slot was taken, want none", n)
+	}
+	if state, err := st.LockOf(ctx, "slot-other"); err != nil || state.Set {
+		t.Errorf("another account's first code, refused as busy, is set: %+v, %v", state, err)
+	}
+	// What hashes nothing waits for no slot.
+	start = time.Now()
+	if err := st.ChangeLock(ctx, user, phone, code("9999"), nil, false); !errors.Is(err, ErrCurrentNeeded) {
+		t.Errorf("a change with neither, the one slot taken: %v, want ErrCurrentNeeded", err)
+	}
+	if state, err := st.LockOf(ctx, user); err != nil || !state.Set {
+		t.Errorf("the code's state, the one slot taken: %+v, %v", state, err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("what hashes nothing waited for the slot, %v", took)
+	}
+
+	close(letGo)
+	wrong(t, "the try that held the slot", <-first, 4)
+	if err := st.CheckLock(ctx, user, tablet, "482913"); err != nil {
+		t.Errorf("the code, once the slot is free: %v, want it unchanged", err)
+	}
+
+	// Two slots, eight right codes at once from eight devices: all go
+	// through, two at a time. (Eight: a try is the account's until its
+	// code proves right, and ten at once would be its ten.)
+	slotsFor(t, 2, time.Minute)
+	var now, most atomic.Int32
+	compareHash = func(hash, code []byte) error {
+		n := now.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		now.Add(-1)
+		return bcryptCompare(hash, code)
+	}
+	var eight []func() error
+	for i := range 8 {
+		eight = append(eight, func() error { return st.CheckLock(ctx, user, madeUp(i), "482913") })
+	}
+	for i, err := range atOnce(eight) {
+		if err != nil {
+			t.Errorf("right code %d of eight at once: %v", i, err)
+		}
+	}
+	if m := most.Load(); m != 2 {
+		t.Errorf("%d hashes were compared at the same time, want the 2 there are slots for", m)
+	}
 }
 
 // While a code is set, a change takes the current code or a fresh sign-in: a
@@ -699,6 +876,7 @@ func TestPC13AChangeTakesTheCurrentCodeOrAFreshSignIn(t *testing.T) {
 // current code no more.
 func TestPC13ChangesAtOnceWriteOverNoCodeUnseen(t *testing.T) {
 	quickCodes(t)
+	slotsFor(t, runtime.GOMAXPROCS(0), time.Minute)
 	st := testStore(t)
 	ctx := context.Background()
 	const user = "moved-parent"
@@ -791,6 +969,19 @@ func TestPC13TheCodeGoesWithTheAccount(t *testing.T) {
 	if state, err := st.LockOf(ctx, "gone-kid"); err != nil || state.Set {
 		t.Errorf("the deleted account's code: %+v, %v", state, err)
 	}
+	// Refused before anything is hashed: the bearer of a deleted account
+	// costs no hash.
+	var hashed atomic.Int32
+	bcryptMake, bcryptCompare := makeHash, compareHash
+	makeHash = func(code []byte, cost int) ([]byte, error) {
+		hashed.Add(1)
+		return bcryptMake(code, cost)
+	}
+	compareHash = func(hash, code []byte) error {
+		hashed.Add(1)
+		return bcryptCompare(hash, code)
+	}
+	t.Cleanup(func() { makeHash, compareHash = bcryptMake, bcryptCompare })
 	for what, err := range map[string]error{
 		"a new code": st.ChangeLock(ctx, "gone-kid", tv, code("1234"), nil, true),
 		"a removal":  st.ChangeLock(ctx, "gone-kid", tv, nil, nil, false),
@@ -799,6 +990,9 @@ func TestPC13TheCodeGoesWithTheAccount(t *testing.T) {
 		if !errors.Is(err, ErrAccountDeleted) {
 			t.Errorf("%s for the deleted account: %v, want ErrAccountDeleted", what, err)
 		}
+	}
+	if n := hashed.Load(); n != 0 {
+		t.Errorf("%d hashes made or compared for the deleted account, want none", n)
 	}
 	if err := st.ClearLock(ctx, "gone-kid"); err != nil {
 		t.Errorf("an admin clearing the deleted account's code: %v", err)

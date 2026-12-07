@@ -14,6 +14,7 @@ import (
 
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/portal"
+	"github.com/zaentrum/chino-api/internal/store"
 )
 
 // The account lock's routes (P.C13). The rules of the code itself - the
@@ -68,6 +69,20 @@ func refusedAs(t *testing.T, what string, w *httptest.ResponseRecorder, status i
 	}
 	values, _ := body["values"].(map[string]any)
 	return values
+}
+
+// sendLock is send for a lock route, sent again, as a client does, while it
+// answers 503 "account lock busy": every hash's slot was taken for as long
+// as the request waited, and no try was. A test that sends many at once
+// hashes at the server's cost and may find them so.
+func sendLock(h http.Handler, method, path string, header http.Header, body string) *httptest.ResponseRecorder {
+	for range 100 {
+		w := send(h, method, path, header, body)
+		if w.Code != http.StatusServiceUnavailable || w.Body.String() != errLockBusy+"\n" {
+			return w
+		}
+	}
+	return send(h, method, path, header, body)
 }
 
 // done fails t unless w is 204 without a body.
@@ -266,7 +281,7 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			atOnce[i] = send(h, http.MethodPost, lockCheckRoute, parent, lockJSON(map[string]any{"code": guess, "device": tvDevice}))
+			atOnce[i] = sendLock(h, http.MethodPost, lockCheckRoute, parent, lockJSON(map[string]any{"code": guess, "device": tvDevice}))
 		}()
 	}
 	wg.Wait()
@@ -405,7 +420,7 @@ func TestPC13TenWrongCodesOverMadeUpDevicesLockTheAccount(t *testing.T) {
 	parent := bearerWith(t, is, sub, nil)
 	madeUp := func(i int) string { return fmt.Sprintf("%032x", 0xabcdef00+i) }
 	check := func(device, c string) *httptest.ResponseRecorder {
-		return send(h, http.MethodPost, lockCheckRoute, parent, lockJSON(map[string]any{"code": c, "device": device}))
+		return sendLock(h, http.MethodPost, lockCheckRoute, parent, lockJSON(map[string]any{"code": c, "device": device}))
 	}
 	done(t, "a first code", send(h, http.MethodPut, lockRoute, parent, lockJSON(map[string]any{"code": "482913", "device": tvDevice})))
 
@@ -546,6 +561,76 @@ func TestPC13AnAdminSeesWhetherACodeIsSetAndClearsIt(t *testing.T) {
 		lockJSON(map[string]any{"code": "482913", "device": tvDevice})), http.StatusConflict, "no_code")
 }
 
+// Against Postgres: an admin's route names the account by its subject as it
+// is, also where the caller escaped an @ or a colon in the path: the code of
+// that account is told and cleared, not that of an account whose subject is
+// the escaped text. A subject that holds a % itself is not unescaped twice.
+func TestPC13AnAdminNamesAnAccountByItsSubjectAsItIs(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, "http://katalog-api.invalid", st)
+	admin := http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "admin-1", "chino", realm("zaentrum-admin"))}}
+	// Two accounts: one whose subject holds colons and an @, and one whose
+	// subject is that one's escaped text, % and all.
+	const sub, escapedText = "f:9:kid@1", "f:9:kid%401"
+	bearers := map[string]http.Header{}
+	for _, s := range []string{sub, escapedText} {
+		bearers[s] = bearerWith(t, is, s, nil)
+		done(t, "a first code", send(h, http.MethodPut, lockRoute, bearers[s], lockJSON(map[string]any{"code": "482913", "device": tvDevice})))
+	}
+	set := func(path string) bool {
+		t.Helper()
+		w := do(h, http.MethodGet, "/api/v1/admin/accounts/"+path+"/lock", admin)
+		if w.Code != http.StatusOK {
+			t.Fatalf("an admin's look at %s: %d %s", path, w.Code, w.Body)
+		}
+		return answer(t, w)["set"] == true
+	}
+	// The paths that name the first account, and those that name the second.
+	first := []string{"f:9:kid@1", "f%3A9%3Akid%401", "f:9:kid%401", "f%3a9%3akid@1"}
+	second := []string{"f:9:kid%25401", "f%3A9%3Akid%25401"}
+
+	// Cleared by its escaped path: the first account's code is gone, by
+	// every path that names it, and the second's is there.
+	done(t, "an admin's clearing, the subject escaped", do(h, http.MethodDelete, "/api/v1/admin/accounts/f%3A9%3Akid%401/lock", admin))
+	for _, path := range first {
+		if set(path) {
+			t.Errorf("the account %s, looked at as %s, has a code after its clearing", sub, path)
+		}
+	}
+	for _, path := range second {
+		if !set(path) {
+			t.Errorf("the account %s, looked at as %s, lost its code to the clearing of %s", escapedText, path, sub)
+		}
+	}
+	refusedAs(t, "the person's check after the clearing", send(h, http.MethodPost, lockCheckRoute, bearers[sub],
+		lockJSON(map[string]any{"code": "482913", "device": tvDevice})), http.StatusConflict, "no_code")
+
+	// And the second by its own.
+	done(t, "an admin's clearing, a % of the subject's own escaped", do(h, http.MethodDelete, "/api/v1/admin/accounts/f:9:kid%25401/lock", admin))
+	for _, path := range second {
+		if set(path) {
+			t.Errorf("the account %s, looked at as %s, has a code after its clearing", escapedText, path)
+		}
+	}
+}
+
+// A request that found every hash's slot taken for as long as it waited
+// answers 503 "account lock busy" with Retry-After: 1, as plain text; that
+// no try is taken then and nothing changes has its test beside the store.
+func TestPC13ABusyLockAnswers503(t *testing.T) {
+	for _, r := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, lockCheckRoute, nil),
+		httptest.NewRequest(http.MethodPut, lockRoute, nil),
+	} {
+		w := httptest.NewRecorder()
+		lockAnswer(w, r, fmt.Errorf("checking the code: %w", store.ErrLockBusy))
+		if w.Code != http.StatusServiceUnavailable || w.Body.String() != errLockBusy+"\n" || w.Header().Get("Retry-After") != "1" {
+			t.Errorf("%s %s: %d %q, Retry-After %q; want 503 %q, 1", r.Method, r.URL.Path, w.Code, w.Body, w.Header().Get("Retry-After"), errLockBusy)
+		}
+	}
+}
+
 // Against Postgres: the code is deleted with the account, by the person's
 // own deletion and by an admin's, and nobody else's; after it nothing more
 // is kept or checked for the account.
@@ -649,6 +734,8 @@ func TestPC13OpenAPIDocumentsTheLock(t *testing.T) {
 		"the refusals' codes":                  {yamlBlock(doc, "    LockRefusal:"), []string{"enum: [code_form, wrong_code, locked, no_code, current_needed]", "required: [error, detail]", "triesLeft", "retryAfterSeconds"}},
 		"the response of a device held":        {yamlBlock(yamlBlock(doc, "  responses:"), "    LockedOut:"), []string{"Retry-After:", "LockRefusal"}},
 		"the 401 of a bearer in the URL":       {yamlBlock(yamlBlock(doc, "  responses:"), "    LockUnauthorized:"), []string{"?token=", "AccountDeleted"}},
+		"the 503 of a busy lock, a change's":   {put, []string{"account lock busy", "Retry-After:"}},
+		"the 503 of a busy lock, a check's":    {check, []string{"account lock busy", "Retry-After:"}},
 		"what an admin is told":                {yamlBlock(doc, "    LockSet:"), []string{"required: [set]", "setAt"}},
 		"the body of a change":                 {yamlBlock(doc, "    LockChange:"), []string{"required: [code, device]", "current", "nullable: true"}},
 		"the body of a check":                  {yamlBlock(doc, "    LockCheck:"), []string{"required: [code, device]"}},

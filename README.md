@@ -253,6 +253,7 @@ are:
 | `403 {"error": "current_needed", "detail": "…"}` | a change while a code is set, with neither `current` nor a fresh sign-in; this is no try |
 | `bad json`, or a line about `device`, as plain text, `400` | a body that is no JSON object, names a field twice or is longer than 1024 bytes; a `device` that is not 32 hex digits |
 | a line of plain text, `401` | no bearer, or one in the URL: these four routes take the bearer in the `Authorization` header alone and refuse the deprecated `?token=`, also where a header came with it |
+| `account lock busy`, as plain text, `503` with `Retry-After: 1` | every slot for a hash was taken for 2 seconds: no try was taken and nothing changed |
 
 - **Wrong tries** are counted by account and device (migration 009,
   `account_lock_tries`). The first four answer `403` with the tries left; the
@@ -287,7 +288,17 @@ are:
   `current` that is sent is checked with a fresh sign-in too. An account
   without a code takes a first one as it comes.
 - **An admin** sees whether a code is set, never the code, and clears it,
-  which ends every count of the account.
+  which ends every count of the account. The account is named by its
+  subject as it is, also where the caller escaped an `@`, a colon, `=` or
+  `+` of it in the path.
+- **Hashes at once.** A hash at cost 10 keeps a processor busy for some tens
+  of milliseconds, and the same process proxies the streams. So the hashes
+  made and compared take a slot each, as many as the process has processors
+  (`GOMAXPROCS`), in the whole process. A request waits for one for 2
+  seconds, and no longer than its caller does; then it answers `503`
+  `account lock busy` with `Retry-After: 1`, before any try is taken. A
+  change for an account whose deletion has begun is refused before it
+  hashes anything.
 - **Once the account's deletion has begun** the lock's writes answer `401`
   `account_deleted`, as every write of the person's.
 - **Without a database** the four routes answer `503`.

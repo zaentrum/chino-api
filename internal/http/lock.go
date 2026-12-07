@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -48,6 +49,12 @@ import (
 // error and no log line carries it. The bearer comes in the Authorization
 // header: the deprecated ?token= of the other routes is refused here
 // (bearerInHeader).
+//
+// A hash keeps a processor busy, and chino-api proxies streams beside it:
+// the store makes and compares as many at the same time as the process has
+// processors. A request that waited for one of them in vain answers 503
+// with Retry-After, lockBusyRetry: no try was taken and nothing changed
+// (store.ErrLockBusy).
 
 const (
 	// maxLockBody bounds what a lock route reads: a longer body is refused.
@@ -64,6 +71,11 @@ const (
 	// errBearerInURL is the answer, with 401, to a lock route asked for with
 	// a bearer in its URL.
 	errBearerInURL = "missing bearer token: this route takes none in the URL"
+	// errLockBusy is the answer, with 503, to a request that found every
+	// hash's slot taken for as long as it waited; lockBusyRetry, in seconds,
+	// is when to send it again (Retry-After).
+	errLockBusy   = "account lock busy"
+	lockBusyRetry = "1"
 )
 
 // The lock's refusals that need no values.
@@ -232,9 +244,32 @@ func lockAnswer(w http.ResponseWriter, r *http.Request, err error) {
 			Detail: "too many wrong codes: no try is taken until the time is up"})
 	case errors.Is(err, store.ErrCurrentNeeded):
 		writeJSON(w, http.StatusForbidden, currentNeeded)
+	case errors.Is(err, store.ErrLockBusy):
+		w.Header().Set("Retry-After", lockBusyRetry)
+		http.Error(w, errLockBusy, http.StatusServiceUnavailable)
 	default:
 		storeFailed(w, r, err)
 	}
+}
+
+// accountOf is the account an admin's route names, its {sub} as the caller
+// meant it. chi routes a request by its path as it was sent wherever that
+// differs from the plain one (URL.RawPath): an @, a colon, = or + sent as an
+// escape. The parameter then comes still escaped, kid%401 for kid@1, and
+// names no account. So it is unescaped there, and only there: a path
+// without such an escape is routed by its plain form, already unescaped, in
+// which a % is the subject's own.
+func accountOf(r *http.Request) string {
+	sub := chi.URLParam(r, "sub")
+	if r.URL.RawPath == "" {
+		return sub
+	}
+	// RawPath is kept only where it is a path's valid escaping, so this
+	// reads every escape in it.
+	if plain, err := url.PathUnescape(sub); err == nil {
+		return plain
+	}
+	return sub
 }
 
 // lockSet is what an admin is told of an account's code: whether one is set
@@ -254,7 +289,7 @@ func getAccountLock(st *store.Store, admin adminAccess) http.HandlerFunc {
 			http.Error(w, errNoLock, http.StatusServiceUnavailable)
 			return
 		}
-		state, err := st.LockOf(r.Context(), chi.URLParam(r, "sub"))
+		state, err := st.LockOf(r.Context(), accountOf(r))
 		if err != nil {
 			storeFailed(w, r, err)
 			return
@@ -277,7 +312,7 @@ func deleteAccountLock(st *store.Store, admin adminAccess) http.HandlerFunc {
 			http.Error(w, errNoLock, http.StatusServiceUnavailable)
 			return
 		}
-		if err := st.ClearLock(r.Context(), chi.URLParam(r, "sub")); err != nil {
+		if err := st.ClearLock(r.Context(), accountOf(r)); err != nil {
 			storeFailed(w, r, err)
 			return
 		}
