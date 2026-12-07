@@ -50,12 +50,10 @@ func postStreamToken(signer *auth.Signer, st *store.Store) http.HandlerFunc {
 			}
 			logFailure(r, "the database", "the account's check, minted all the same", err)
 		}
-		// A capped viewer's token carries its cap, so the media routes hold
-		// the viewer to it as the bearer routes do.
-		token, exp := signer.Mint(userID, streamTokenTTL)
-		if age, capped := auth.MaxRatingFromContext(r.Context()); capped {
-			token, exp = signer.MintCapped(userID, age, streamTokenTTL)
-		}
+		// The token carries the person's rights, as the bearer says them, a
+		// mark for each, so the media routes hold the person to them as the
+		// bearer routes do.
+		token, exp := signer.MintPass(userID, auth.RightsFromContext(r.Context()), streamTokenTTL)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"stream_token": token,
 			"expires_at":   exp.UTC().Format(time.RFC3339),

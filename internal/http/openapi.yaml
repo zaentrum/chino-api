@@ -105,13 +105,32 @@ paths:
               schema: { $ref: "#/components/schemas/AppConfig" }
   /v1/me:
     get:
-      summary: Echo the caller's OIDC subject
+      summary: Who the person is, what they may do, and whether they have a code
+      description: >-
+        The account's id and name, as the bearer gives them; the person's
+        rights, as chino-api read them from the bearer's claims libraries,
+        max_rating, downloads, max_height and max_streams; and whether the
+        account has a code (the account lock). A claim the bearer does not
+        carry limits nothing: its right is null, and downloads is true. A
+        claim gone wrong counts as the strictest value: libraries that are no
+        list of library ids as none ([]), max_rating that is no whole number
+        of years as 0, downloads that is neither true nor false as false,
+        max_height that is not 480, 720, 1080 or 2160 as 480, max_streams
+        that is no whole number from 1 up as 1. The apps read the rights
+        here and never from a token. Without a database lock.set is false.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
         "401":
           description: Unauthorized
+        "500":
+          description: >-
+            As plain text, "database error": the database failed where it was
+            asked whether the account has a code.
     delete:
       summary: Delete the signed-in person's data and their account
       description: >-
@@ -2471,6 +2490,30 @@ components:
             triesLeft: { type: integer, description: "wrong_code: the tries left before none is taken, 4 down to 1" }
             retryAfterSeconds: { type: integer, description: "locked: the seconds until a try is taken again, 900 down to 1" }
         detail: { type: string }
+    Me:
+      type: object
+      required: [sub, name, rights, lock]
+      properties:
+        sub: { type: string, description: "The account's id, the bearer's subject" }
+        name: { type: string, nullable: true, description: "The person's name, the bearer's claim name; null without one" }
+        rights:
+          type: object
+          required: [libraries, maxRating, downloads, maxHeight, maxStreams]
+          properties:
+            libraries:
+              type: array
+              nullable: true
+              items: { type: string }
+              description: The ids of the libraries the person sees; null for every library
+            maxRating: { type: integer, nullable: true, description: "The rating cap, an age; null for none" }
+            downloads: { type: boolean, description: "false where downloads are switched off" }
+            maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160], description: "The highest quality the person plays; null for no limit" }
+            maxStreams: { type: integer, nullable: true, minimum: 1, description: "How many streams the person plays at once; null for no limit" }
+        lock:
+          type: object
+          required: [set]
+          properties:
+            set: { type: boolean, description: Whether the account has a code }
     LockSet:
       type: object
       required: [set]
@@ -2505,5 +2548,7 @@ components:
       in: query
       name: stream
       description: >
-        a stream token from POST /api/v1/me/stream-token; a capped viewer's
-        carries its cap, signed with the rest
+        a stream token from POST /api/v1/me/stream-token; it carries the
+        person's rights as their bearer says them, a mark for each right they
+        have (;play=session, ;libraries=, ;max_height=, then ;max_rating=),
+        signed with the rest

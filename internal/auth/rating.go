@@ -5,11 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
-	"strconv"
-	"strings"
 	"sync"
-
-	"github.com/coreos/go-oidc/v3/oidc"
 )
 
 // A kid's account is capped at an age: its access token carries the claim
@@ -40,14 +36,10 @@ func WithMaxRating(ctx context.Context, age int) context.Context {
 	return context.WithValue(ctx, ratingKey, age)
 }
 
-// maxRatingOf reads the max_rating claim of a verified token: the age of a
-// whole number of years; 0, said once, for any other value; capped false
-// without the claim.
-func maxRatingOf(tok *oidc.IDToken) (age int, capped bool) {
-	var claims map[string]json.RawMessage
-	if err := tok.Claims(&claims); err != nil {
-		return 0, true // unreadable claims cap at the strictest age
-	}
+// maxRatingIn reads the max_rating claim of a verified token's claims,
+// sub's: the age of a whole number of years; 0, said once, for any other
+// value; capped false without the claim.
+func maxRatingIn(claims map[string]json.RawMessage, sub string) (age int, capped bool) {
 	raw, ok := claims[MaxRatingClaim]
 	if !ok {
 		return 0, false
@@ -57,7 +49,7 @@ func maxRatingOf(tok *oidc.IDToken) (age int, capped bool) {
 	}
 	malformedCap.Do(func() {
 		slog.Warn("a max_rating claim is no whole number of years: its viewer is held to the strictest cap, 0 (said once)",
-			"sub", tok.Subject, "claim", string(raw))
+			"sub", sub, "claim", string(raw))
 	})
 	return 0, true
 }
@@ -77,24 +69,9 @@ func wholeYears(raw json.RawMessage) (int, bool) {
 }
 
 // streamCapMark joins the subject and the cap in the user part of a capped
-// viewer's stream token: "<subject>;max_rating=<age>|<expiry>". The cap is
-// read after the last mark, so a subject that holds the mark is still read
-// whole. chino-stream takes the user part for an opaque word and
-// katalog-manager reads the cap as chino-api does (their verifiers parse the
-// expiry after the first "|", which the mark leaves where it was).
+// viewer's stream token: "<subject>;max_rating=<age>|<expiry>", the last of
+// the pass's marks (rights.go). katalog-manager reads the cap after the last
+// mark and chino-stream takes the user part for an opaque word (their
+// verifiers parse the expiry after the first "|", which the marks leave where
+// it was).
 const streamCapMark = ";" + MaxRatingClaim + "="
-
-// splitCap splits the user part of a stream token into the subject and the
-// cap a capped viewer's token carries; nil when it carries none. A cap that
-// is no whole number of years is the strictest, 0.
-func splitCap(user string) (string, *int) {
-	i := strings.LastIndex(user, streamCapMark)
-	if i < 0 {
-		return user, nil
-	}
-	age, err := strconv.Atoi(user[i+len(streamCapMark):])
-	if err != nil || age < 0 {
-		age = 0
-	}
-	return user[:i], &age
-}

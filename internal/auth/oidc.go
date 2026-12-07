@@ -23,6 +23,8 @@ const (
 	rolesKey
 	ratingKey
 	signInKey
+	rightsKey
+	nameKey
 )
 
 type Verifier struct {
@@ -215,11 +217,9 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 		// query param that survives OIDC silent-renew.
 		if allowStream && v.signer != nil {
 			if s := r.URL.Query().Get("stream"); s != "" {
-				if uid, maxRating, err := v.signer.VerifyCapped(s); err == nil {
+				if uid, rights, err := v.signer.VerifyPass(s); err == nil {
 					ctx := context.WithValue(r.Context(), subjectKey, uid)
-					if maxRating != nil {
-						ctx = WithMaxRating(ctx, *maxRating)
-					}
+					ctx = withRights(ctx, rights)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -258,9 +258,10 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 		}
 		ctx := context.WithValue(r.Context(), subjectKey, tok.Subject)
 		ctx = context.WithValue(ctx, rolesKey, realmRoles(tok))
-		if age, capped := maxRatingOf(tok); capped {
-			ctx = WithMaxRating(ctx, age)
-		}
+		// The person's rights and name, as the token says them (rights.go).
+		claims, readable := claimsOf(tok)
+		ctx = withRights(ctx, rightsOf(claims, readable, tok.Subject))
+		ctx = context.WithValue(ctx, nameKey, nameIn(claims))
 		// When the person signed in, where the token says it (signin.go).
 		if at, ok := authTimeOf(tok); ok {
 			ctx = context.WithValue(ctx, signInKey, at)

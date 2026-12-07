@@ -39,8 +39,8 @@ throwaway PostgreSQL 16 for the tests that need one. The tests
 of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
-report joining its GitLab issue, a report's tracker, the account lock: 61 of
-the 234) need a
+report joining its GitLab issue, a report's tracker, the account lock: 62 of
+the 243) need a
 PostgreSQL in which they may create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 Without it they are skipped, and where `CI` is set (GitHub's runners set it)
@@ -103,7 +103,9 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   `/api/v1/me/watchlists/{listId}`), have no test.
 - A real identity provider: the tests' issuer is a fake. That its tokens
   carry `auth_time`, and a renewed one the time of the sign-in it goes back
-  to, which the account lock's fresh sign-in rests on, is unchecked here.
+  to, which the account lock's fresh sign-in rests on, is unchecked here;
+  so is that they carry `name` and the five rights with the types the tests
+  give them.
 - The account lock's 15 minutes: no test waits them; the tests move the time
   the database keeps.
 - `internal/http/openapi.yaml`, served at `/api/openapi.yaml`: no test

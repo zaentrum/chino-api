@@ -105,7 +105,9 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Timeout(2 * time.Minute))
 			r.Use(verifier.Middleware)
-			r.Get("/me", whoAmI)
+			// Who the person is, their rights and whether they have a
+			// code (me.go).
+			r.Get("/me", getMe(st))
 			// The signed-in person deletes their account: what chino keeps
 			// of them here, then the account through portal-api (account.go).
 			r.Delete("/me", deleteMe(st, pc, cfg.AccountDeletionToken))
@@ -526,15 +528,6 @@ func logErrorAt(level slog.Level, r *http.Request, what string, err error) {
 		return
 	}
 	slog.Log(r.Context(), level, line)
-}
-
-func whoAmI(w http.ResponseWriter, r *http.Request) {
-	sub, err := auth.SubjectFromContext(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusUnauthorized)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"sub": sub})
 }
 
 // listItems queries one of katalog's entity sets based on `?type=`.

@@ -69,10 +69,16 @@ func (s *Signer) Mint(userID string, ttl time.Duration) (token string, exp time.
 // in the token's user part, "<userID>;max_rating=<age>", signed with the rest,
 // so a request the token authorizes holds its viewer to the cap.
 func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (token string, exp time.Time) {
-	if maxRating < 0 {
-		maxRating = 0
-	}
-	return s.mint(userID+streamCapMark+strconv.Itoa(maxRating), ttl)
+	return s.MintPass(userID, Rights{MaxRating: &maxRating}, ttl)
+}
+
+// MintPass returns a signed token for userID, a person with the rights r (as
+// their bearer says them), valid until exp: the user part is userID and a
+// mark for each right the person has (passMarks), signed with the rest, so a
+// request the token authorizes holds its person to them. A person without
+// rights gets the token Mint makes.
+func (s *Signer) MintPass(userID string, r Rights, ttl time.Duration) (token string, exp time.Time) {
+	return s.mint(userID+passMarks(r), ttl)
 }
 
 func (s *Signer) mint(userID string, ttl time.Duration) (token string, exp time.Time) {
@@ -97,12 +103,20 @@ func (s *Signer) Verify(token string) (userID string, err error) {
 // token MintCapped minted, nil for one Mint minted (an uncapped viewer's, and
 // every token older than the caps).
 func (s *Signer) VerifyCapped(token string) (userID string, maxRating *int, err error) {
+	userID, r, err := s.VerifyPass(token)
+	return userID, r.MaxRating, err
+}
+
+// VerifyPass is Verify with the rights the token's marks carry: those
+// MintPass put in it, none for a token Mint minted. Of a person's downloads
+// and streams it carries only whether either is limited (PlaySession).
+func (s *Signer) VerifyPass(token string) (userID string, r Rights, err error) {
 	userID, err = s.verify(token)
 	if err != nil {
-		return "", nil, err
+		return "", Rights{}, err
 	}
-	userID, maxRating = splitCap(userID)
-	return userID, maxRating, nil
+	userID, r = splitMarks(userID)
+	return userID, r, nil
 }
 
 func (s *Signer) verify(token string) (userID string, err error) {

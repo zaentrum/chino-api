@@ -27,7 +27,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/healthz` | none | liveness / readiness |
 | `GET /api/openapi.yaml` | none | OpenAPI 3 spec |
 | `GET /api/config` | none | client app config |
-| `GET /api/v1/me` | bearer JWT | echoes the caller's `sub` |
+| `GET /api/v1/me` | bearer JWT | the person: their account's id and name, their rights and whether the account has a code ([below](#a-persons-rights)) |
 | `DELETE /api/v1/me` | bearer JWT (in the header) | deletes the signed-in person's data and their account ([below](#deleting-an-account)) |
 | `GET /api/v1/items` | bearer JWT | catalog browse; with `unwatched=true` (home's rows) it leaves out what the caller has finished and fills the page from the titles after it, four pages at most, so movies and shows, which ask without it, keep a watched title findable |
 | `GET /api/v1/items/{id}` | bearer JWT | item detail, cast and crew by role, its trailers and extras |
@@ -108,6 +108,25 @@ out. When katalog-api cannot say what a cap allows, a capped viewer is served
 nothing (502). A viewer without a cap is served as before. Items carry
 `min_age`, `certification` and `certification_country` as katalog-api sends
 them, for a badge.
+
+### A person's rights
+
+An access token says what its person may do in five claims
+([what a person may do](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#rights)):
+`libraries`, a list of library ids; `max_rating`, the cap above; `downloads`,
+`false` to switch them off; `max_height`, 480, 720, 1080 or 2160; and
+`max_streams`, a whole number from 1 up. chino-api reads all five from every
+bearer and answers them in `GET /api/v1/me`, as `rights`, beside `sub`, the
+token's `name` and `lock.set`, whether the account has a code (false without
+a database). A claim the token does not carry limits nothing and is `null`
+there (`downloads` is `true`); one gone wrong counts as the strictest value
+(no library, 0, no downloads, 480, 1 stream) and is said once in the log. Of
+the five, only the cap holds a person to anything yet. The stream token
+carries them too: its user part is the subject and a mark for each right the
+person has, in this order: `;play=session` (streams limited or downloads
+off), `;libraries=` and the ids joined by commas, `;max_height=` and the
+height, then `;max_rating=` and the age, the cap's last, as chino-stream and
+katalog-manager read it.
 
 The tests of chino-api's own lists need a PostgreSQL in which they may create
 and drop schemas, named by `CHINO_API_TEST_DATABASE_URL`, and are skipped
