@@ -71,3 +71,30 @@ func TestUpstreamBaseAddressesLoseTheirTrailingSlashes(t *testing.T) {
 		t.Errorf("ANALYZER_BASE_URL http://up.example/km/: %q, want http://up.example/km", got)
 	}
 }
+
+// 16.C26: the Secret zaentrum-feedback's kind and project reach chino-api as
+// FEEDBACK_KIND and FEEDBACK_PROJECT, its url and token as OPENPROJECT_URL
+// and OPENPROJECT_TOKEN whatever its kind. OpenProject's address keeps its
+// default; the GitLab's has none, so that a Secret of the kind gitlab
+// without its url is seen to have none.
+func Test16C26TheFeedbackSecretsKindAndProject(t *testing.T) {
+	for _, tc := range []struct{ kind, url, wantURL string }{
+		{"", "", "https://openproject.example"},
+		{"openproject", "", "https://openproject.example"},
+		{"gitlab", "", ""},
+		{"gitlab", " https://gitlab.example.org/ ", "https://gitlab.example.org"},
+		{"jira", "", "https://openproject.example"},
+	} {
+		t.Setenv("FEEDBACK_KIND", tc.kind)
+		t.Setenv("FEEDBACK_PROJECT", " group/reports ")
+		t.Setenv("OPENPROJECT_URL", tc.url)
+		t.Setenv("OPENPROJECT_TOKEN", "a-token")
+		c := Load()
+		if c.FeedbackKind != tc.kind || c.FeedbackProject != "group/reports" || c.OpenProjectToken != "a-token" {
+			t.Errorf("kind %q: kind %q, project %q, token set %v", tc.kind, c.FeedbackKind, c.FeedbackProject, c.OpenProjectToken != "")
+		}
+		if c.OpenProjectURL != tc.wantURL {
+			t.Errorf("kind %q, OPENPROJECT_URL %q: the address %q, want %q", tc.kind, tc.url, c.OpenProjectURL, tc.wantURL)
+		}
+	}
+}

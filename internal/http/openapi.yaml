@@ -1382,7 +1382,7 @@ paths:
           $ref: "#/components/responses/NoticesUnavailable"
   /v1/feedback:
     post:
-      summary: Submit a bug / feedback report (becomes an OpenProject ticket)
+      summary: Submit a bug / feedback report (becomes an OpenProject work package or a GitLab issue)
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1437,7 +1437,8 @@ paths:
           description: Rate limited (5 reports / 10 min per user)
         "503":
           description: >-
-            Feedback pipeline not configured (no OpenProject token); or
+            Feedback pipeline not configured (no OpenProject token, or a tracker
+            of an unknown kind or without a key its kind needs); or
             "account busy", with Retry-After, where the account's check waited
             more than 3 seconds for its deletion under way to end. Plain text.
           content:

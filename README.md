@@ -3,7 +3,8 @@
 Backend BFF for the **chino** product of the zaentrum platform. A read-only
 Go API that fronts the catalog and streaming services for the chino web, mobile,
 and TV clients: browse, search, continue-watching, watchlists, playback
-progress, telemetry, and a bug-report pipeline into OpenProject.
+progress, telemetry, and a bug-report pipeline into OpenProject or a GitLab
+project.
 
 ## Stack
 
@@ -48,7 +49,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/events` | bearer JWT or stream token | live catalog notifications (SSE) |
 | `GET /api/v1/notices` | bearer JWT | what addons told the signed-in person, from portal-api — best effort ([below](#notices)) |
 | `POST /api/v1/notices/{noticeId}/read` · `POST /api/v1/notices/read-all` · `DELETE /api/v1/notices/{noticeId}` | bearer JWT | one notice read, all read, one deleted — forwarded to portal-api |
-| `POST /api/v1/feedback` | bearer JWT | bug report → OpenProject (503 when unconfigured) |
+| `POST /api/v1/feedback` | bearer JWT | bug report → an OpenProject work package or a GitLab issue (503 when unconfigured) |
 | `POST /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | an item's packaging, forwarded to katalog-manager with the bearer |
 | `GET /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | the item's processing steps, from katalog-manager |
 | `DELETE /api/v1/admin/accounts/{sub}/data` | bearer JWT with the admin role and the account deletion token | what chino keeps of an account an admin deletes on the portal's People page, for portal-api |
@@ -140,7 +141,7 @@ after them take at most 55 seconds:
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the
 same token: `DELETE /api/v1/admin/accounts/{sub}/data`. Bug reports already
-sent to OpenProject are not deleted with an account, and the request log keeps
+sent to the tracker are not deleted with an account, and the request log keeps
 no bearer (it shows `REDACTED`).
 
 Once an account's deletion has begun, by either route, nothing more is kept
@@ -632,7 +633,7 @@ error's text.
   that are longer than the 8 MiB held of them to be filtered, are `502`
   `playback unavailable`. An admin's packaging that
   katalog-manager does not answer: `502` `packaging unavailable`.
-- A bug report OpenProject does not take: `502` `bug reports unavailable`.
+- A bug report the tracker (OpenProject or GitLab) does not take: `502` `bug reports unavailable`.
 - portal-api failing account deletion or a notice's change is answered as
   [Deleting an account](#deleting-an-account) and [Notices](#notices) say;
   its refusal of a deletion (`409`) carries its `message` for the person.
@@ -693,7 +694,15 @@ do not persist — keeps local dev simple — and `features.watchlist_kinds` is
 is answered](#when-something-fails)). When `OPENPROJECT_TOKEN` is empty the
 feedback endpoint answers 503 and clients keep the feature off: `GET /api/config`
 says so in `features.feedback` (`true` only with a token), so a client can hide
-its bug-report entry points before anyone tries.
+its bug-report entry points before anyone tries. With `FEEDBACK_KIND` `gitlab`
+a report is an issue in the GitLab project `FEEDBACK_PROJECT` (its path or id)
+at `OPENPROJECT_URL`, filed with `OPENPROJECT_TOKEN`, a project access token:
+the work package's subject and text, the screenshot uploaded to the project
+and shown in the text, and the labels `report`, the app (`web`, `mobile`,
+`tv`) and the way it came (`manual`, `error`, `crash`, `player`). A
+`FEEDBACK_KIND` that is neither `openproject` nor `gitlab`, or `gitlab`
+without one of those three, takes no reports, and chino-api logs why once
+when it starts, naming the keys and never their values.
 
 `features.downloads` says whether a client may offer downloads, a packaged
 title kept on a phone to play without a connection: `true` unless
@@ -719,7 +728,8 @@ An upstream's base address (`KATALOG_BASE_URL`, `STREAM_BASE_URL`,
 | `PG_URL` | Postgres URL for user-state (optional) |
 | `ADMIN_ROLE` | the realm role (`realm_access.roles` of the access token) that opens `/api/v1/admin/*` (default `zaentrum-admin`, as katalog-manager and the portal) |
 | `ADMIN_SUBJECTS` | deprecated: comma-separated OIDC `sub` values let through `/api/v1/admin/*` besides the role; empty by default, and it goes in a coming release |
-| `OPENPROJECT_URL` / `OPENPROJECT_TOKEN` / `OPENPROJECT_PROJECT_ID` / `OPENPROJECT_BUG_TYPE_ID` | feedback pipeline (optional) |
+| `OPENPROJECT_URL` / `OPENPROJECT_TOKEN` / `OPENPROJECT_PROJECT_ID` / `OPENPROJECT_BUG_TYPE_ID` | feedback pipeline (optional); the URL and the token are the GitLab's too, with `FEEDBACK_KIND` `gitlab` |
+| `FEEDBACK_KIND` / `FEEDBACK_PROJECT` | the tracker reports go into: `openproject` (or empty) or `gitlab`, and the GitLab project's path or id (optional) |
 | `DOWNLOADS_ENABLED` | whether `/api/config` lets the apps offer downloads (`features.downloads`; default `true`) |
 | `STREAM_SIGNING_KEY` | shared HMAC secret for signed `?stream=` URLs, base64, at least 16 bytes (optional: unset, a key of this process's own — [stream tokens](#stream-tokens)) |
 | `ACCOUNT_DELETION_TOKEN` | the token chino-api and portal-api delete an account with (Secret `zaentrum-people`, key `deletion-token`, on the platform); empty: `DELETE /api/v1/me` answers 501 |
@@ -737,6 +747,7 @@ internal/auth/                      Bearer JWT verifier + stream-token middlewar
 internal/katalog/                   catalog + people read clients
 internal/store/                     Postgres store + SQL migrations
 internal/openproject/               minimal OpenProject client (feedback)
+internal/gitlab/                    minimal GitLab client (feedback into a project's issues)
 internal/metrics/                   Prometheus surface
 k8s/                                sample Deployment / Service / Route / ServiceMonitor / Dashboard
 Dockerfile                          distroless multi-stage build

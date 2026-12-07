@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/zaentrum/chino-api/internal/auth"
-	"github.com/zaentrum/chino-api/internal/openproject"
 	"github.com/zaentrum/chino-api/internal/redact"
 	"github.com/zaentrum/chino-api/internal/store"
 )
@@ -76,13 +75,14 @@ func (l *feedbackLimiter) allow(userID string) bool {
 	return true
 }
 
-// postFeedback turns a client bug report into an OpenProject Bug work
-// package. Auto reports (kind error/crash/player) carry a fingerprint
+// postFeedback turns a client bug report into a ticket of tr, an OpenProject
+// Bug work package or a GitLab issue (tracker). Auto reports (kind
+// error/crash/player) carry a fingerprint
 // and are deduplicated: a recurrence within feedbackDedupWindow only
 // appends a comment to the existing ticket. Clients silently drop auto
 // reports on any non-2xx, so error responses here never reach a user —
 // only the manual-report dialog surfaces them.
-func postFeedback(st *store.Store, op *openproject.Client) http.HandlerFunc {
+func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 	limiter := &feedbackLimiter{seen: map[string][]time.Time{}}
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
@@ -106,8 +106,8 @@ func postFeedback(st *store.Store, op *openproject.Client) http.HandlerFunc {
 			}
 			logFailure(r, "the database", "the account's check, the report taken all the same", err)
 		}
-		if op == nil {
-			// OPENPROJECT_TOKEN unset — feature off (local dev,
+		if tr == nil {
+			// No tracker (feedbackSetting) — feature off (local dev,
 			// self-host installs). Clients treat 503 as "don't report".
 			http.Error(w, "feedback not configured", http.StatusServiceUnavailable)
 			return
@@ -134,7 +134,7 @@ func postFeedback(st *store.Store, op *openproject.Client) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		screenshot, screenshotCT, err := readScreenshot(r)
+		shot, shotType, err := readScreenshot(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -142,6 +142,7 @@ func postFeedback(st *store.Store, op *openproject.Client) http.HandlerFunc {
 
 		ctx := r.Context()
 		username := reporterName(r, userID)
+		name, noun := tr.names()
 
 		// Dedup path — only when the client computed a fingerprint and
 		// the report isn't hand-written. A nil store (no PG_URL) skips
@@ -158,21 +159,21 @@ func postFeedback(st *store.Store, op *openproject.Client) http.HandlerFunc {
 					storeFailed(w, r, err)
 					return
 				}
-				err = op.AddComment(ctx, row.WorkPackageID, recurredComment(username, rep, count))
+				url, err := tr.recur(ctx, row.WorkPackageID, recurredComment(username, rep, count))
 				switch {
 				case err == nil:
 					writeJSON(w, http.StatusOK, map[string]any{
 						"id":        row.WorkPackageID,
-						"url":       op.WorkPackageURL(row.WorkPackageID),
+						"url":       url,
 						"duplicate": true,
 					})
 					return
-				case errors.Is(err, openproject.ErrNotFound):
-					// Ticket was deleted in OpenProject — fall through to
+				case errors.Is(err, errTicketGone):
+					// Ticket was deleted in the tracker — fall through to
 					// open a fresh one; UpsertFeedbackReport below
 					// re-points the row and resets the count.
 				default:
-					feedbackFailed(w, r, err)
+					feedbackFailed(w, r, name, err)
 					return
 				}
 			}
@@ -180,45 +181,38 @@ func postFeedback(st *store.Store, op *openproject.Client) http.HandlerFunc {
 			// create a new work package below and (re-)point the row.
 		}
 
-		wpID, err := op.CreateWorkPackage(ctx, feedbackSubject(rep), feedbackDescription(username, rep, screenshot != nil))
+		f, err := tr.file(ctx, username, rep, screenshot{data: shot, contentType: shotType})
 		if err != nil {
-			feedbackFailed(w, r, err)
+			feedbackFailed(w, r, name, err)
 			return
 		}
-		if screenshot != nil {
-			ext := "jpg"
-			if screenshotCT == "image/png" {
-				ext = "png"
-			}
-			name := fmt.Sprintf("screenshot-%d.%s", wpID, ext)
-			if err := op.AddAttachment(ctx, wpID, name, screenshotCT, screenshot); err != nil {
-				// Non-fatal: the ticket exists, just without the image.
-				logFailureAt(slog.LevelWarn, r, "OpenProject", fmt.Sprintf("the screenshot of work package %d, filed without it", wpID), err)
-			}
+		if f.shotErr != nil {
+			// Non-fatal: the ticket exists, just without the image.
+			logFailureAt(slog.LevelWarn, r, name, fmt.Sprintf("the screenshot of %s %d, filed without it", noun, f.id), f.shotErr)
 		}
 		if rep.Fingerprint != "" && rep.Kind != "manual" {
-			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, wpID); err != nil {
+			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, f.id); err != nil {
 				// Non-fatal: worst case the next recurrence opens a dup.
-				logFailureAt(slog.LevelWarn, r, "the database", fmt.Sprintf("the fingerprint of work package %d, filed all the same", wpID), err)
+				logFailureAt(slog.LevelWarn, r, "the database", fmt.Sprintf("the fingerprint of %s %d, filed all the same", noun, f.id), err)
 			}
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"id":        wpID,
-			"url":       op.WorkPackageURL(wpID),
+			"id":        f.id,
+			"url":       f.url,
 			"duplicate": false,
 		})
 	}
 }
 
-// errFeedback is the answer of a bug report OpenProject did not take, with
+// errFeedback is the answer of a bug report the tracker did not take, with
 // 502: a fixed line, whatever the error was.
 const errFeedback = "bug reports unavailable"
 
-// feedbackFailed answers r, a bug report OpenProject did not take with err:
-// the caller gets errFeedback and 502, and the failure is logged
+// feedbackFailed answers r, a bug report the tracker named did not take
+// with err: the caller gets errFeedback and 502, and the failure is logged
 // (logFailure).
-func feedbackFailed(w http.ResponseWriter, r *http.Request, err error) {
-	logFailure(r, "OpenProject", "", err)
+func feedbackFailed(w http.ResponseWriter, r *http.Request, named string, err error) {
+	logFailure(r, named, "", err)
 	http.Error(w, errFeedback, http.StatusBadGateway)
 }
 

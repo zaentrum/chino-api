@@ -62,12 +62,13 @@ func appConfig(cfg config.Config, keepsSettings bool) http.HandlerFunc {
 	}
 }
 
-// feedbackEnabled says whether bug reports can be filed: only with an
-// OpenProject token configured. The router builds the OpenProject client on
-// the same condition, so /api/config never promises what the endpoint
-// refuses.
+// feedbackEnabled says whether bug reports can be filed: only where the
+// tracker the configuration names has every key it needs (feedbackSetting).
+// The router builds the tracker on the same condition, so /api/config never
+// promises what the endpoint refuses.
 func feedbackEnabled(cfg config.Config) bool {
-	return strings.TrimSpace(cfg.OpenProjectToken) != ""
+	on, _ := feedbackSetting(cfg)
+	return on
 }
 
 // publicAPIBase reports the external "<origin>/api" this server is reached

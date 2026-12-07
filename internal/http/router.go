@@ -23,7 +23,6 @@ import (
 	"github.com/zaentrum/chino-api/internal/katalog"
 	"github.com/zaentrum/chino-api/internal/logline"
 	"github.com/zaentrum/chino-api/internal/metrics"
-	"github.com/zaentrum/chino-api/internal/openproject"
 	"github.com/zaentrum/chino-api/internal/portal"
 	"github.com/zaentrum/chino-api/internal/store"
 )
@@ -79,12 +78,16 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 	// Portal client for addon UI-extension slots (best-effort; empty when the
 	// portal is unset/unreachable, so a no-addon instance shows no extra UI).
 	pc := portal.New(cfg.PortalBaseURL)
-	// OpenProject client for the bug-report pipeline. Nil when no token
-	// is configured — postFeedback answers 503 and the clients treat
-	// the feature as off.
-	var op *openproject.Client
-	if feedbackEnabled(cfg) { // what /api/config reports as features.feedback
-		op = openproject.New(cfg.OpenProjectURL, cfg.OpenProjectToken, cfg.OpenProjectProjectID, cfg.OpenProjectBugTypeID)
+	// The tracker of the bug-report pipeline, OpenProject or GitLab
+	// (16.C26). Nil when reports can't be filed — postFeedback answers 503
+	// and the clients treat the feature as off; a Secret that names a
+	// tracker they can't be filed into is logged once, here, by its keys'
+	// names.
+	var tr tracker
+	if on, why := feedbackSetting(cfg); on { // what /api/config reports as features.feedback
+		tr = newTracker(cfg)
+	} else if why != "" {
+		slog.Warn("chino-api: bug reports are off: " + why)
 	}
 
 	// Every route of one title holds a capped viewer to its cap: a title the
@@ -200,11 +203,12 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 			r.With(title).Delete("/me/likes/{id}", flagSet(st, likesSpec, false))
 
 			// Bug-report intake. Multipart (report JSON + optional
-			// screenshot) → OpenProject Bug work package, with
+			// screenshot) → an OpenProject Bug work package or a
+			// GitLab issue (tracker.go), with
 			// fingerprint dedup + per-user rate limiting. Clients
 			// silently drop auto reports on any non-2xx; manual
 			// reports surface errors in the dialog.
-			r.Post("/feedback", postFeedback(st, op))
+			r.Post("/feedback", postFeedback(st, tr))
 
 			// Admin: an item's packaging, and its steps to watch it by,
 			// forwarded to katalog-manager (the catalog's writer, not the

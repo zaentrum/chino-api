@@ -122,6 +122,18 @@ type Config struct {
 	OpenProjectURL   string
 	OpenProjectToken string
 
+	// FeedbackKind is the tracker bug reports go into, the kind of the Secret
+	// zaentrum-feedback (FEEDBACK_KIND, 16.C26): empty or FeedbackOpenProject,
+	// a work package in OpenProject as above; FeedbackGitLab, an issue in the
+	// GitLab project FeedbackProject at OpenProjectURL, filed with
+	// OpenProjectToken, a project access token. The Secret's url and token
+	// reach chino-api as OPENPROJECT_URL and OPENPROJECT_TOKEN whatever its
+	// kind. Any other kind takes no reports.
+	FeedbackKind string
+	// FeedbackProject is the GitLab project's path or numeric id, the
+	// Secret's project (FEEDBACK_PROJECT).
+	FeedbackProject string
+
 	// DownloadsEnabled says whether the apps may offer downloads: a phone
 	// keeping a packaged title's renditions, its sidecar subtitles and its
 	// artwork to play without a connection. They are fetched from the
@@ -173,6 +185,8 @@ func Load() Config {
 		OpenProjectToken:     envDefault("OPENPROJECT_TOKEN", ""),
 		OpenProjectProjectID: envInt("OPENPROJECT_PROJECT_ID", 36),
 		OpenProjectBugTypeID: envInt("OPENPROJECT_BUG_TYPE_ID", 7),
+		FeedbackKind:         envDefault("FEEDBACK_KIND", ""),
+		FeedbackProject:      envDefault("FEEDBACK_PROJECT", ""),
 
 		DownloadsEnabled: envSwitch("DOWNLOADS_ENABLED", true),
 
@@ -182,8 +196,19 @@ func Load() Config {
 
 		AccountDeletionToken: envDefault("ACCOUNT_DELETION_TOKEN", ""),
 	}
+	if c.FeedbackKind == FeedbackGitLab {
+		// The GitLab's address has no default: a Secret of the kind gitlab
+		// without its url takes no reports.
+		c.OpenProjectURL = envBase("OPENPROJECT_URL", "")
+	}
 	return c
 }
+
+// The kinds of tracker FEEDBACK_KIND names (16.C26).
+const (
+	FeedbackOpenProject = "openproject"
+	FeedbackGitLab      = "gitlab"
+)
 
 // envBase is envDefault for an upstream's base address, without the slashes
 // it ends in: the routes are joined to it each with a / of its own, and a

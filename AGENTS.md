@@ -38,14 +38,15 @@ The workflow `.github/workflows/build.yml` runs `go build ./...`,
 throwaway PostgreSQL 16 for the tests that need one. The tests
 of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion and the writes refused after it, a capped viewer's
-lists, the account's settings, a database error's answer, lists by kind: 35
-of the 191) need a
+lists, the account's settings, a database error's answer, lists by kind, a
+report joining its GitLab issue: 36 of the 199) need a
 PostgreSQL in which they may create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 Without it they are skipped, and where `CI` is set (GitHub's runners set it)
 they fail, so that the workflow cannot pass without them. Every other
 service is a fake the tests start with `httptest`: katalog-api,
-chino-stream, katalog-manager, portal-api and the OIDC issuer.
+chino-stream, katalog-manager, portal-api, OpenProject, GitLab and the OIDC
+issuer.
 
 ## Run it
 
@@ -70,7 +71,8 @@ migrations at start); empty, progress and telemetry answer and keep nothing.
 `STREAM_SIGNING_KEY` (base64, at least 16 bytes) is the key chino-stream and
 katalog-manager check its stream tokens with. `KAFKA_BROKERS` feeds
 `/api/v1/events`, which sends heartbeats only without it; `OPENPROJECT_TOKEN`
-turns bug reports on. There is no mock server and no recorded answers. The
+turns bug reports on, into OpenProject, or with `FEEDBACK_KIND=gitlab`,
+`OPENPROJECT_URL` and `FEEDBACK_PROJECT` into a GitLab project's issues. There is no mock server and no recorded answers. The
 reference demo runs chino-api at `/api` of its address with its upstreams
 inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/blob/main/docs/reference-demo.md)).
 
@@ -82,7 +84,11 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
 - Bug reports: four tests post one to `POST /api/v1/feedback`, against a
   fake OpenProject that fails it, one that redirects it, and two that file
   it and fail its screenshot; the OpenProject client (`internal/openproject`)
-  has no test of its own. No test fails the database where a report's
+  has no test of its own, and no test makes OpenProject's work package join
+  a recurrence. Against a fake GitLab, the `16C26` tests file a report with
+  its screenshot and without it, fail it, redirect it, limit it and join a
+  recurrence to its issue; the GitLab client (`internal/gitlab`) is tested
+  only through them, and never against a real GitLab's answers. No test fails the database where a report's
   fingerprint is kept, or where an account's data is deleted after
   portal-api deleted the account: those two lines' levels (`WARN`, `ERROR`)
   are unchecked.
