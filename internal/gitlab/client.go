@@ -22,12 +22,13 @@ import (
 )
 
 // ErrNotFound is returned by AddNote when the issue is no longer there
-// (deleted in GitLab). The feedback handler then opens a new one.
+// (deleted in GitLab, a 404). The feedback handler then opens a new one.
 var ErrNotFound = errors.New("gitlab: issue not found")
 
-// ErrRefused is returned by CreateIssue when GitLab answers 401, 403 or 404:
-// the token is not taken (expired, revoked) or the project is not there for
-// it. Nothing is filed until it is given a new token or project.
+// ErrRefused is returned by CreateIssue when GitLab answers 401, 403 or 404,
+// and by AddNote when it answers 401 or 403: the token is not taken (expired,
+// revoked) or the project is not there for it. Nothing is filed until it is
+// given a new token or project.
 var ErrRefused = errors.New("the token or the project was refused")
 
 type Client struct {
@@ -148,13 +149,15 @@ func (c *Client) AddNote(ctx context.Context, iid int, body string) error {
 		return fmt.Errorf("gitlab: add note: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
+	switch resp.StatusCode {
+	case http.StatusCreated, http.StatusOK:
+		return nil
+	case http.StatusNotFound:
 		return fmt.Errorf("gitlab: add note to #%d: %w", iid, ErrNotFound)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("gitlab: add note: %w: %s", ErrRefused, respError(resp))
 	}
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("gitlab: add note: %s", respError(resp))
-	}
-	return nil
+	return fmt.Errorf("gitlab: add note: %s", respError(resp))
 }
 
 // do sends a request to path under the project's API, /api/v4/projects/<the

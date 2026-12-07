@@ -702,14 +702,15 @@ the work package's subject and text, and the labels `report`, the app (`web`,
 the screenshot is then uploaded to the project and shown in the issue's first
 note. What the app sends is written so that GitLab acts on none of it: the
 person's words are a quote, an automatic report's text a fenced quote, values
-one line, `@` broken by a zero-width space, and `\`, `!`, `[`, `]` and `<`
-escaped, so that no quick action runs, nobody is mentioned and no outside
-image shows. The answer has the issue's number and an empty `url`. A
+one line, `@` broken by a zero-width space, and `\`, `!`, `[`, `]`, `<` and
+`&` escaped, so that no quick action runs, nobody is mentioned (`&#64;` is an
+`@` too) and no outside image shows. The title, which GitLab does not read as
+markdown, is one line with a zero-width space after `@` and `&`. The answer has the issue's number and an empty `url`. A
 recurrence joins its ticket only in the tracker it was filed in (the row's
 `tracker`: `openproject`, as for every row of before, or a hash of the
 GitLab's address and project), so after a switch the same failure opens a new
 ticket. A GitLab that refuses the token or the project (401, 403 or 404 on a
-new issue) is logged at ERROR, once a minute at most. A `FEEDBACK_KIND` that
+new issue, 401 or 403 on a note) is logged at ERROR, once a minute at most. A `FEEDBACK_KIND` that
 is neither `openproject` nor `gitlab`, or `gitlab` without its address,
 project or token, or with an address that is not https (http only on
 localhost), names a user, a query or a fragment, or ends in `/api/v4`, or a

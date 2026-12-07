@@ -50,14 +50,15 @@ type fakeProject struct {
 // project added, which takes the token gitLabToken in PRIVATE-TOKEN alone
 // (401 otherwise): it opens issues numbered from a project's last+1 (7),
 // uploads files and takes notes on issues, and keeps every request it is
-// sent. uploadStatus and issueStatus fail an upload or an issue with that
-// status.
+// sent. uploadStatus, issueStatus and noteStatus fail an upload, an issue or
+// a note with that status.
 type fakeGitLab struct {
 	srv          *httptest.Server
 	mu           sync.Mutex
 	calls        []gitLabCall
 	uploadStatus int
 	issueStatus  int
+	noteStatus   int
 	projects     map[string]*fakeProject // by path, in lower case as GitLab takes it
 }
 
@@ -125,6 +126,10 @@ func (g *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 	case issue > 0 && (issue > p.last || p.gone[issue]):
 		http.Error(w, `{"message":"404 Not found"}`, http.StatusNotFound)
 	case r.Method == http.MethodPost && rest == "/issues/"+strconv.Itoa(issue)+"/notes":
+		if g.noteStatus != 0 {
+			http.Error(w, upstreamText, g.noteStatus)
+			return
+		}
 		answer(http.StatusCreated, map[string]any{"id": 1, "body": "…"})
 	default:
 		http.Error(w, `{"message":"404 Not found"}`, http.StatusNotFound)
@@ -570,10 +575,10 @@ func Test16C26TheRateLimitHoldsForGitLab(t *testing.T) {
 	}
 }
 
-// actsInGitLab fails t where text, as GitLab would get it, holds what GitLab
-// acts on: a line that begins with / (a quick action), @all not broken (a
-// mention of everyone), an image of markdown (![) or of HTML (<img) not
-// escaped.
+// actsInGitLab fails t where text, as GitLab would get it as markdown, holds
+// what GitLab acts on: a line that begins with / (a quick action), @all not
+// broken or an @ written as an HTML entity not escaped (a mention), an image
+// of markdown (![) or of HTML (<img) not escaped.
 func actsInGitLab(t *testing.T, what, text string) {
 	t.Helper()
 	for _, l := range strings.Split(text, "\n") {
@@ -581,11 +586,21 @@ func actsInGitLab(t *testing.T, what, text string) {
 			t.Errorf("%s: a line begins with /: %q", what, l)
 		}
 	}
-	if strings.Contains(text, "@all") {
-		t.Errorf("%s: mentions @all", what)
-	}
+	mentions(t, what, text)
 	if strings.Contains(text, "![") || regexp.MustCompile(`(^|[^\\])<img`).MatchString(text) {
 		t.Errorf("%s: shows an image:\n%s", what, text)
+	}
+}
+
+// mentions fails t where text mentions someone: @all not broken, or an @
+// written as an HTML entity (&#64;, &#x40;, &commat;) as it is.
+func mentions(t *testing.T, what, text string) {
+	t.Helper()
+	if strings.Contains(text, "@all") || strings.Contains(text, "@root") {
+		t.Errorf("%s: mentions someone: %q", what, text)
+	}
+	if m := regexp.MustCompile(`(?i)(^|[^\\])&(#0*64;|#x0*40;|commat;)`).FindString(text); m != "" {
+		t.Errorf("%s: an @ as an entity, %q: %q", what, m, text)
 	}
 }
 
@@ -593,21 +608,26 @@ func actsInGitLab(t *testing.T, what, text string) {
 // or a recurrence's note: the person's words are quoted line by line, so no
 // line begins with / and no quick action runs with the token's rights; an
 // automatic report's text is fenced longer than any run of backticks in it,
-// and quoted, so it cannot close the fence; a mention of @all is broken; an
-// image, of markdown or of HTML, is escaped; a value of the context, the
-// username and the title are one line. What the person wrote is all there.
+// and quoted, so it cannot close the fence; a mention, of @all or of an @
+// written as an HTML entity, is broken; an image, of markdown or of HTML, is
+// escaped; a value of the context and the username are one line. The title,
+// which GitLab does not read as markdown, is one line with its mentions
+// broken, and shows no escape. What the person wrote is all there, and a
+// credential in it is blanked as in OpenProject's.
 func Test16C26WhatTheAppSendsDoesNotActInGitLab(t *testing.T) {
 	is := newIssuer(t)
 	g := newFakeGitLab(t)
 	_ = logs(t)
 	h := gitLabRouter(t, gitLabConfig(is, g.srv.URL), nil)
-	bearer := is.tokenWith(t, "viewer-1", "chino", map[string]any{"preferred_username": "ada\n/close"})
-	hostile := "/close @all ![x](https://example.com/a.png)\n/label ~bug"
+	bearer := is.tokenWith(t, "viewer-1", "chino", map[string]any{"preferred_username": "ada &#64;root\n/close"})
+	const entities = "&#64;root &#x40;root &commat;root"
 
 	manual, _ := json.Marshal(map[string]any{
-		"source": "web", "kind": "manual", "title": hostile,
-		"description": "It froze.\r\n/close\n@all please\n![x](https://example.com/a.png)\n<img src=https://example.com/b.png>\r/assign @someone",
-		"context":     map[string]string{"appVersion": "1.0\n/close @all", "@all": "![y](https://example.com/c.png)"},
+		"source": "web", "kind": "manual", "title": "/close @all ![x](https://example.com/a.png) " + entities + "\n/label ~bug",
+		"description": "It froze.\r\n/close\n@all please\n![x](https://example.com/a.png)\n<img src=https://example.com/b.png>\r/assign @someone\n" +
+			entities,
+		"context": map[string]string{"appVersion": "1.0\n/close @all", "@all": "![y](https://example.com/c.png)", "who": entities,
+			"url": "/api/v1/items/i1/play/master.m3u8?stream=" + urlStreamToken + "&q=high"},
 	})
 	if w := report(h, bearer, string(manual), false); w.Code != http.StatusCreated {
 		t.Fatalf("a manual report: %d %q", w.Code, w.Body)
@@ -615,16 +635,20 @@ func Test16C26WhatTheAppSendsDoesNotActInGitLab(t *testing.T) {
 	calls := g.took()
 	calledAs(t, "a manual report", calls, gitLabProject, "POST /issues")
 	title, desc, _ := issueOf(t, calls[0])
-	actsInGitLab(t, "the title", title)
-	if !strings.HasPrefix(title, "[web][manual] ") || strings.ContainsAny(title, "\r\n") {
-		t.Errorf("the title %q", title)
+	if want := "[web][manual] /close @\u200ball ![x](https://example.com/a.png) &\u200b#64;root &\u200b#x40;root &\u200bcommat;root /label ~bug"; title != want {
+		t.Errorf("the title\n%q\nwant\n%q", title, want)
 	}
+	mentions(t, "the title", title)
 	actsInGitLab(t, "the description", desc)
+	noSecret(t, "the description", desc)
 	for _, want := range []string{
-		"**Reported by:** ada /close via web (manual)\n",
+		"**Reported by:** ada \\&#64;root /close via web (manual)\n",
 		"| @\u200ball | \\!\\[y\\](https://example.com/c.png) |\n",
 		"| appVersion | 1.0 /close @\u200ball |\n",
-		"> It froze.\n> /close\n> @\u200ball please\n> \\!\\[x\\](https://example.com/a.png)\n> \\<img src=https://example.com/b.png>\n> /assign @\u200bsomeone\n",
+		"| url | /api/v1/items/i1/play/master.m3u8?stream=REDACTED\\&q=high |\n",
+		"| who | \\&#64;root \\&#x40;root \\&commat;root |\n",
+		"> It froze.\n> /close\n> @\u200ball please\n> \\!\\[x\\](https://example.com/a.png)\n> \\<img src=https://example.com/b.png>\n> /assign @\u200bsomeone\n" +
+			"> \\&#64;root \\&#x40;root \\&commat;root\n",
 	} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("the description lacks %q:\n%s", want, desc)
@@ -643,7 +667,6 @@ func Test16C26WhatTheAppSendsDoesNotActInGitLab(t *testing.T) {
 	if title != "[mobile][crash] /close" {
 		t.Errorf("the title %q", title)
 	}
-	actsInGitLab(t, "the title", title)
 	// The fenced text shows an image only as code, which GitLab does not show.
 	if want := "> ````\n> TypeError\n> ```\n> /close\n> @\u200ball\n> ```\n> ![z](https://example.com/d.png)\n> ````\n"; !strings.Contains(desc, want) {
 		t.Errorf("the fenced text, want\n%s\nin\n%s", want, desc)
@@ -654,10 +677,10 @@ func Test16C26WhatTheAppSendsDoesNotActInGitLab(t *testing.T) {
 		}
 	}
 
-	note := gitLabWriting.comment("ada\n/close", &feedbackReport{Source: "web", Kind: "player",
-		Context: map[string]string{"appVersion": "2.0\r\n/close @all ![x](https://example.com/a.png)"}}, 2)
+	note := gitLabWriting.comment("ada &#x40;root\n/close", &feedbackReport{Source: "web", Kind: "player",
+		Context: map[string]string{"appVersion": "2.0\r\n/close @all ![x](https://example.com/a.png) &commat;root"}}, 2)
 	actsInGitLab(t, "the note", note)
-	if want := "**Recurred** — reported by ada /close via web (player), app version 2.0 /close @\u200ball \\!\\[x\\](https://example.com/a.png). Seen 2 times total."; note != want {
+	if want := "**Recurred** — reported by ada \\&#x40;root /close via web (player), app version 2.0 /close @\u200ball \\!\\[x\\](https://example.com/a.png) \\&commat;root. Seen 2 times total."; note != want {
 		t.Errorf("the note\n%q\nwant\n%q", note, want)
 	}
 }
@@ -675,7 +698,7 @@ func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 	h := gitLabRouter(t, gitLabConfig(is, g.srv.URL), st)
 	bearer := is.tokenWith(t, "viewer-1", "chino", map[string]any{"preferred_username": "ada"})
 	rep := `{"source":"mobile","kind":"error","title":"TypeError","description":"TypeError: x is undefined\n  at play","fingerprint":"` +
-		strings.Repeat("ab", 32) + `","context":{"appVersion":"2.0.0\n/close @all"}}`
+		strings.Repeat("ab", 32) + `","context":{"appVersion":"2.0.0\n/close @all &#64;root"}}`
 
 	w := report(h, bearer, rep, false)
 	if id, dup := answered(t, w); w.Code != http.StatusCreated || id != 7 || dup {
@@ -697,7 +720,7 @@ func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 	tokenOnlyInItsHeader(t, calls)
 	note := noteOf(t, calls[0])
 	actsInGitLab(t, "the note", note)
-	if want := "**Recurred** — reported by ada via mobile (error), app version 2.0.0 /close @\u200ball. Seen 2 times total."; note != want {
+	if want := "**Recurred** — reported by ada via mobile (error), app version 2.0.0 /close @\u200ball \\&#64;root. Seen 2 times total."; note != want {
 		t.Errorf("again: the note %q, want %q", note, want)
 	}
 
@@ -804,4 +827,48 @@ func Test16C26AfterASwitchOfGitLabProjectTheSameFailureIsANewIssue(t *testing.T)
 		t.Errorf("again, the project in other case: %d #%d duplicate %v, want 200 #8, a duplicate", w.Code, id, dup)
 	}
 	calledAs(t, "again", g.took(), "Group/Other", "POST /issues/8/notes")
+}
+
+// 16.C26, against Postgres: a GitLab that refuses the token on a
+// recurrence's note (401, an expired token; 403, a token without the right)
+// is logged at ERROR, once a minute at most, as on a new issue, and the
+// report is 502; a 404 there is still an issue no longer there, and opens a
+// new one.
+func Test16C26ATokenRefusedOnARecurrenceIsLoggedAtError(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	logged := levelled(t)
+	bearer := is.token(t, "viewer-1", "chino")
+	for i, c := range []struct {
+		name string
+		cfg  func(*config.Config, *fakeGitLab)
+	}{
+		{"an expired token (401)", func(cfg *config.Config, _ *fakeGitLab) { cfg.OpenProjectToken = "an-expired-token" }},
+		{"a token without the right (403)", func(_ *config.Config, g *fakeGitLab) { g.noteStatus = http.StatusForbidden }},
+	} {
+		rep := `{"source":"web","kind":"error","title":"TypeError","description":"TypeError","fingerprint":"` +
+			strings.Repeat(strconv.Itoa(i), 64) + `"}`
+		g := newFakeGitLab(t)
+		if w := report(gitLabRouter(t, gitLabConfig(is, g.srv.URL), st), bearer, rep, false); w.Code != http.StatusCreated {
+			t.Fatalf("%s: the first report %d %q", c.name, w.Code, w.Body)
+		}
+		g.took()
+		logged.Reset()
+		cfg := gitLabConfig(is, g.srv.URL)
+		c.cfg(&cfg, g)
+		h := gitLabRouter(t, cfg, st)
+		for range 2 {
+			if w := report(h, bearer, rep, false); w.Code != http.StatusBadGateway || w.Body.String() != errFeedback+"\n" {
+				t.Errorf("%s: a recurrence %d %q, want 502", c.name, w.Code, w.Body)
+			}
+		}
+		calledAs(t, c.name, g.took(), gitLabProject, "POST /issues/7/notes", "POST /issues/7/notes")
+		loggedAt(t, logged, "ERROR", "POST /api/v1/feedback: the tracker (GitLab) refused the token or the project: ")
+		if lines := logged.lines(); len(lines) != 1 {
+			t.Errorf("%s: logged %d lines for two recurrences, want 1: %q", c.name, len(lines), lines)
+		}
+		if strings.Contains(logged.String(), gitLabToken) || strings.Contains(logged.String(), "an-expired-token") {
+			t.Errorf("%s: a token is in the log: %q", c.name, logged.String())
+		}
+	}
 }

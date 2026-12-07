@@ -329,12 +329,14 @@ func readScreenshot(r *http.Request) ([]byte, string, error) {
 }
 
 // reportWriting is how what the app sends goes into a tracker's markdown:
-// inline, a value within a line of ours (the username, a context cell, the
-// app version, the title); words, a manual report's text, the person's own;
+// title, the report's title in the ticket's, which is no markdown; inline, a
+// value within a line of ours (the username, a context cell, the app
+// version); words, a manual report's text, the person's own;
 // block, an automatic report's text, fenced so that a stack trace keeps its
 // form. asSent writes them as they came, as before 16.C26, for OpenProject;
 // gitLabWriting (16.C26) so that GitLab does not act on them.
 type reportWriting struct {
+	title  func(string) string
 	inline func(string) string
 	words  func(string) string
 	block  func(string) string
@@ -342,6 +344,7 @@ type reportWriting struct {
 
 // asSent writes what the app sends as it came.
 var asSent = reportWriting{
+	title:  func(s string) string { return s },
 	inline: func(s string) string { return s },
 	words:  func(s string) string { return s + "\n" },
 	block:  func(s string) string { return "```\n" + s + "\n```\n" },
@@ -370,7 +373,7 @@ func (w reportWriting) subject(rep *feedbackReport) string {
 	if head == "" {
 		head = strings.TrimSpace(strings.SplitN(rep.Description, "\n", 2)[0])
 	}
-	s := "[" + rep.Source + "][" + rep.Kind + "] " + w.inline(redact.Text(head))
+	s := "[" + rep.Source + "][" + rep.Kind + "] " + w.title(redact.Text(head))
 	if utf8.RuneCountInString(s) > maxSubjectRunes {
 		runes := []rune(s)
 		s = string(runes[:maxSubjectRunes-1]) + "…"

@@ -218,8 +218,11 @@ func (g gitLabTracker) file(ctx context.Context, username string, rep *feedbackR
 
 func (g gitLabTracker) recur(ctx context.Context, id int, username string, rep *feedbackReport, count int) (string, error) {
 	if err := g.c.AddNote(ctx, id, gitLabWriting.comment(username, rep, count)); err != nil {
-		if errors.Is(err, gitlab.ErrNotFound) {
+		switch {
+		case errors.Is(err, gitlab.ErrNotFound):
 			return "", errTicketGone
+		case errors.Is(err, gitlab.ErrRefused):
+			return "", refused{err}
 		}
 		return "", err
 	}
@@ -228,12 +231,15 @@ func (g gitLabTracker) recur(ctx context.Context, id int, username string, rep *
 
 // gitLabWriting writes what the app sends so that GitLab acts on none of
 // it: no quick action (a line that begins with /), no mention (@ is followed
-// by a zero-width space), no image or link from it (\, !, [, ] and < are
-// escaped). A value within a line of ours is one line. The person's words are
-// a quote, each line begun with "> "; an automatic report's text is fenced,
-// the fence longer than any run of backticks in it, and quoted too, as
-// GitLab finds a fence's end by its first line of three backticks.
+// by a zero-width space, and & escaped, as &#64; is an @), no image or link
+// from it (\, !, [, ] and < are escaped). A value within a line of ours is
+// one line. The person's words are a quote, each line begun with "> "; an
+// automatic report's text is fenced, the fence longer than any run of
+// backticks in it, and quoted too, as GitLab finds a fence's end by its first
+// line of three backticks. A title is no markdown, and an escape would show
+// in it: it is one line, with a zero-width space after @ and after &.
 var gitLabWriting = reportWriting{
+	title:  func(s string) string { return gitLabTitle.Replace(oneLine(s)) },
 	inline: func(s string) string { return gitLabEscape.Replace(oneLine(s)) },
 	words: func(s string) string {
 		var b strings.Builder
@@ -256,7 +262,8 @@ var gitLabWriting = reportWriting{
 
 var (
 	gitLabMention = strings.NewReplacer("@", "@\u200b")
-	gitLabEscape  = strings.NewReplacer(`\`, `\\`, "!", `\!`, "[", `\[`, "]", `\]`, "<", `\<`, "@", "@\u200b")
+	gitLabTitle   = strings.NewReplacer("@", "@\u200b", "&", "&\u200b")
+	gitLabEscape  = strings.NewReplacer(`\`, `\\`, "!", `\!`, "[", `\[`, "]", `\]`, "<", `\<`, "&", `\&`, "@", "@\u200b")
 )
 
 // lines are s's lines, whichever line ending it has.
