@@ -84,6 +84,7 @@ func (l *feedbackLimiter) allow(userID string) bool {
 // only the manual-report dialog surfaces them.
 func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 	limiter := &feedbackLimiter{seen: map[string][]time.Time{}}
+	refusals := &oncePer{period: time.Minute}
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
 		if userID == "" {
@@ -155,13 +156,13 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 			}
 			// A row of another tracker (a switch of the Secret's kind) is
 			// as none: its number is no ticket of this one's.
-			if row != nil && row.Tracker == tr.kind() && time.Since(row.LastSeen) <= feedbackDedupWindow {
+			if row != nil && row.Tracker == tr.identity() && time.Since(row.LastSeen) <= feedbackDedupWindow {
 				count, err := st.BumpFeedbackReport(ctx, rep.Fingerprint)
 				if err != nil {
 					storeFailed(w, r, err)
 					return
 				}
-				url, err := tr.recur(ctx, row.WorkPackageID, recurredComment(username, rep, count))
+				url, err := tr.recur(ctx, row.WorkPackageID, username, rep, count)
 				switch {
 				case err == nil:
 					writeJSON(w, http.StatusOK, feedbackAnswer(row.WorkPackageID, url, true))
@@ -171,7 +172,7 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 					// open a fresh one; UpsertFeedbackReport below
 					// re-points the row and resets the count.
 				default:
-					feedbackFailed(w, r, name, err)
+					feedbackFailed(w, r, name, refusals, err)
 					return
 				}
 			}
@@ -182,7 +183,7 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 
 		f, err := tr.file(ctx, username, rep, screenshot{data: shot, contentType: shotType})
 		if err != nil {
-			feedbackFailed(w, r, name, err)
+			feedbackFailed(w, r, name, refusals, err)
 			return
 		}
 		if f.shotErr != nil {
@@ -190,7 +191,7 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 			logFailureAt(slog.LevelWarn, r, name, fmt.Sprintf("the screenshot of %s %d, filed without it", noun, f.id), f.shotErr)
 		}
 		if rep.Fingerprint != "" && rep.Kind != "manual" {
-			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, tr.kind(), f.id); err != nil {
+			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, tr.identity(), f.id); err != nil {
 				// Non-fatal: worst case the next recurrence opens a dup.
 				logFailureAt(slog.LevelWarn, r, "the database", fmt.Sprintf("the fingerprint of %s %d, filed all the same", noun, f.id), err)
 			}
@@ -201,13 +202,10 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 
 // feedbackAnswer is the answer of a report filed as ticket id: its number,
 // whether it joined a ticket filed before, and the ticket's address where the
-// tracker gives one the apps may see (OpenProject's); without one, no url.
+// tracker gives one the apps may see (OpenProject's), else "": the apps
+// installed read url as a string they must have.
 func feedbackAnswer(id int, url string, duplicate bool) map[string]any {
-	out := map[string]any{"id": id, "duplicate": duplicate}
-	if url != "" {
-		out["url"] = url
-	}
-	return out
+	return map[string]any{"id": id, "url": url, "duplicate": duplicate}
 }
 
 // errFeedback is the answer of a bug report the tracker did not take, with
@@ -216,10 +214,35 @@ const errFeedback = "bug reports unavailable"
 
 // feedbackFailed answers r, a bug report the tracker named did not take
 // with err: the caller gets errFeedback and 502, and the failure is logged
-// (logFailure).
-func feedbackFailed(w http.ResponseWriter, r *http.Request, named string, err error) {
-	logFailure(r, named, "", err)
+// (logFailure). A tracker that refused its token or its project (refused,
+// 16.C26) is logged at ERROR, at most as often as refusals lets it: it
+// takes no report until someone gives it a new token or project.
+func feedbackFailed(w http.ResponseWriter, r *http.Request, named string, refusals *oncePer, err error) {
+	var rf refused
+	switch {
+	case !errors.As(err, &rf):
+		logFailure(r, named, "", err)
+	case refusals.allow(time.Now()):
+		logErrorAt(slog.LevelError, r, "the tracker ("+named+") refused the token or the project", err)
+	}
 	http.Error(w, errFeedback, http.StatusBadGateway)
+}
+
+// oncePer lets a log line through at most once in every period.
+type oncePer struct {
+	mu     sync.Mutex
+	period time.Duration
+	last   time.Time
+}
+
+func (o *oncePer) allow(now time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.last.IsZero() && now.Sub(o.last) < o.period {
+		return false
+	}
+	o.last = now
+	return true
 }
 
 // decodeFeedbackReport pulls the "report" JSON part out of the parsed
@@ -305,17 +328,49 @@ func readScreenshot(r *http.Request) ([]byte, string, error) {
 	return data, ct, nil
 }
 
-// feedbackSubject builds "[source][kind] <title or first description
+// reportWriting is how what the app sends goes into a tracker's markdown:
+// inline, a value within a line of ours (the username, a context cell, the
+// app version, the title); words, a manual report's text, the person's own;
+// block, an automatic report's text, fenced so that a stack trace keeps its
+// form. asSent writes them as they came, as before 16.C26, for OpenProject;
+// gitLabWriting (16.C26) so that GitLab does not act on them.
+type reportWriting struct {
+	inline func(string) string
+	words  func(string) string
+	block  func(string) string
+}
+
+// asSent writes what the app sends as it came.
+var asSent = reportWriting{
+	inline: func(s string) string { return s },
+	words:  func(s string) string { return s + "\n" },
+	block:  func(s string) string { return "```\n" + s + "\n```\n" },
+}
+
+// feedbackSubject is the work package's subject (asSent.subject).
+func feedbackSubject(rep *feedbackReport) string { return asSent.subject(rep) }
+
+// feedbackDescription is the work package's text (asSent.description).
+func feedbackDescription(username string, rep *feedbackReport, hasScreenshot bool) string {
+	return asSent.description(username, rep, hasScreenshot)
+}
+
+// recurredComment is the work package's recurrence comment (asSent.comment).
+func recurredComment(username string, rep *feedbackReport, count int) string {
+	return asSent.comment(username, rep, count)
+}
+
+// subject builds "[source][kind] <title or first description
 // line>", truncated to maxSubjectRunes so OpenProject's subject column
 // stays scannable. Reports quote the URLs that failed, credentials
 // included, so the subject, the description and the recurrence comment all
 // go through redact.Text before they are filed.
-func feedbackSubject(rep *feedbackReport) string {
+func (w reportWriting) subject(rep *feedbackReport) string {
 	head := strings.TrimSpace(rep.Title)
 	if head == "" {
 		head = strings.TrimSpace(strings.SplitN(rep.Description, "\n", 2)[0])
 	}
-	s := "[" + rep.Source + "][" + rep.Kind + "] " + redact.Text(head)
+	s := "[" + rep.Source + "][" + rep.Kind + "] " + w.inline(redact.Text(head))
 	if utf8.RuneCountInString(s) > maxSubjectRunes {
 		runes := []rune(s)
 		s = string(runes[:maxSubjectRunes-1]) + "…"
@@ -323,13 +378,13 @@ func feedbackSubject(rep *feedbackReport) string {
 	return s
 }
 
-// feedbackDescription renders the work-package body: reporter line,
+// description renders the ticket's body: reporter line,
 // sorted context table, then the description — fenced for machine
 // reports (stack traces keep their formatting) and plain prose for
 // manual ones.
-func feedbackDescription(username string, rep *feedbackReport, hasScreenshot bool) string {
+func (w reportWriting) description(username string, rep *feedbackReport, hasScreenshot bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Reported by:** %s via %s (%s)\n\n", username, rep.Source, rep.Kind)
+	fmt.Fprintf(&b, "**Reported by:** %s via %s (%s)\n\n", w.inline(username), rep.Source, rep.Kind)
 	if len(rep.Context) > 0 {
 		keys := make([]string, 0, len(rep.Context))
 		for k := range rep.Context {
@@ -338,17 +393,14 @@ func feedbackDescription(username string, rep *feedbackReport, hasScreenshot boo
 		sort.Strings(keys)
 		b.WriteString("| Context | Value |\n| --- | --- |\n")
 		for _, k := range keys {
-			fmt.Fprintf(&b, "| %s | %s |\n", mdCell(k), mdCell(rep.Context[k]))
+			fmt.Fprintf(&b, "| %s | %s |\n", mdCell(w.inline(k)), mdCell(w.inline(rep.Context[k])))
 		}
 		b.WriteString("\n")
 	}
 	if rep.Kind == "manual" {
-		b.WriteString(rep.Description)
-		b.WriteString("\n")
+		b.WriteString(w.words(rep.Description))
 	} else {
-		b.WriteString("```\n")
-		b.WriteString(rep.Description)
-		b.WriteString("\n```\n")
+		b.WriteString(w.block(rep.Description))
 	}
 	if hasScreenshot {
 		b.WriteString("\nScreenshot attached.\n")
@@ -356,13 +408,13 @@ func feedbackDescription(username string, rep *feedbackReport, hasScreenshot boo
 	return redact.Text(b.String())
 }
 
-// recurredComment is the note appended to an existing ticket when its
+// comment is the note appended to an existing ticket when its
 // fingerprint recurs inside the dedup window.
-func recurredComment(username string, rep *feedbackReport, count int) string {
+func (w reportWriting) comment(username string, rep *feedbackReport, count int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Recurred** — reported by %s via %s (%s)", username, rep.Source, rep.Kind)
+	fmt.Fprintf(&b, "**Recurred** — reported by %s via %s (%s)", w.inline(username), rep.Source, rep.Kind)
 	if v := appVersionFrom(rep.Context); v != "" {
-		fmt.Fprintf(&b, ", app version %s", v)
+		fmt.Fprintf(&b, ", app version %s", w.inline(v))
 	}
 	fmt.Fprintf(&b, ". Seen %d times total.", count)
 	return redact.Text(b.String())

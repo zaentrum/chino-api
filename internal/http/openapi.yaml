@@ -1430,7 +1430,7 @@ paths:
                     type: string
                     description: >-
                       The work package's address, where reports go into OpenProject;
-                      absent where they go into GitLab.
+                      empty where they go into GitLab.
                   duplicate: { type: boolean }
         "201":
           description: New ticket created (same body shape, duplicate=false)

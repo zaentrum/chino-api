@@ -697,15 +697,24 @@ says so in `features.feedback` (`true` only with a token), so a client can hide
 its bug-report entry points before anyone tries. With `FEEDBACK_KIND` `gitlab`
 a report is an issue in the GitLab project `FEEDBACK_PROJECT` (its path or id)
 at `OPENPROJECT_URL`, filed with `OPENPROJECT_TOKEN`, a project access token:
-the work package's subject and text, the screenshot uploaded to the project
-and shown in the text, and the labels `report`, the app (`web`, `mobile`,
-`tv`) and the way it came (`manual`, `error`, `crash`, `player`); its answer
-has the issue's number and no `url`. A recurrence joins its ticket only in the
-tracker it was filed in (the row's `tracker`, `openproject` for every row of
-before), so after a switch the same failure opens a new ticket. A
-`FEEDBACK_KIND` that is neither `openproject` nor `gitlab`, or `gitlab`
-without its address, project or token, takes no reports, and chino-api logs why once
-when it starts, naming the keys and never their values.
+the work package's subject and text, and the labels `report`, the app (`web`,
+`mobile`, `tv`) and the way it came (`manual`, `error`, `crash`, `player`);
+the screenshot is then uploaded to the project and shown in the issue's first
+note. What the app sends is written so that GitLab acts on none of it: the
+person's words are a quote, an automatic report's text a fenced quote, values
+one line, `@` broken by a zero-width space, and `\`, `!`, `[`, `]` and `<`
+escaped, so that no quick action runs, nobody is mentioned and no outside
+image shows. The answer has the issue's number and an empty `url`. A
+recurrence joins its ticket only in the tracker it was filed in (the row's
+`tracker`: `openproject`, as for every row of before, or a hash of the
+GitLab's address and project), so after a switch the same failure opens a new
+ticket. A GitLab that refuses the token or the project (401, 403 or 404 on a
+new issue) is logged at ERROR, once a minute at most. A `FEEDBACK_KIND` that
+is neither `openproject` nor `gitlab`, or `gitlab` without its address,
+project or token, or with an address that is not https (http only on
+localhost), names a user, a query or a fragment, or ends in `/api/v4`, or a
+project that begins or ends with `/`, takes no reports, and chino-api logs why
+once when it starts, naming the keys and never their values.
 
 `features.downloads` says whether a client may offer downloads, a packaged
 title kept on a phone to play without a connection: `true` unless

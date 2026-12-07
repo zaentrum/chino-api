@@ -1,7 +1,7 @@
 // Package gitlab is a minimal client over GitLab's REST API v4, enough for
 // the feedback endpoint to file reports into one project as issues
-// (16.C26): upload a screenshot to the project, open an issue and add a
-// note to one. It authenticates with a project access token in the
+// (16.C26): open an issue, upload a screenshot to the project and add a
+// note to an issue. It authenticates with a project access token in the
 // PRIVATE-TOKEN header, never in an address.
 package gitlab
 
@@ -24,6 +24,11 @@ import (
 // ErrNotFound is returned by AddNote when the issue is no longer there
 // (deleted in GitLab). The feedback handler then opens a new one.
 var ErrNotFound = errors.New("gitlab: issue not found")
+
+// ErrRefused is returned by CreateIssue when GitLab answers 401, 403 or 404:
+// the token is not taken (expired, revoked) or the project is not there for
+// it. Nothing is filed until it is given a new token or project.
+var ErrRefused = errors.New("the token or the project was refused")
 
 type Client struct {
 	// BaseURL is the GitLab's address, e.g. https://gitlab.example.org
@@ -115,7 +120,11 @@ func (c *Client) CreateIssue(ctx context.Context, title, description string, lab
 		return Issue{}, fmt.Errorf("gitlab: create issue: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
+	switch resp.StatusCode {
+	case http.StatusCreated:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return Issue{}, fmt.Errorf("gitlab: create issue: %w: %s", ErrRefused, respError(resp))
+	default:
 		return Issue{}, fmt.Errorf("gitlab: create issue: %s", respError(resp))
 	}
 	var out Issue

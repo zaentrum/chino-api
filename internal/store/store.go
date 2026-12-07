@@ -423,8 +423,9 @@ const (
 )
 
 // FeedbackReportRow tracks one deduplicated error fingerprint and the
-// ticket it maps to: a work package, or an issue, of Tracker (openproject
-// or gitlab, 16.C26). The dedup-window logic lives in
+// ticket it maps to: a work package, or an issue, of Tracker, the identity of
+// the tracker it was filed in (openproject, or gitlab: and a hash of the
+// GitLab's address and project, 16.C26). The dedup-window logic lives in
 // internal/http/feedback.go; the store just keeps the bookkeeping.
 type FeedbackReportRow struct {
 	Fingerprint   string
@@ -458,8 +459,8 @@ func (s *Store) GetFeedbackReport(ctx context.Context, fingerprint string) (*Fee
 	return &r, nil
 }
 
-// UpsertFeedbackReport points a fingerprint at a (new) ticket of tracker
-// and resets the recurrence counter. Used both for first-time reports and
+// UpsertFeedbackReport points a fingerprint at a (new) ticket of the
+// tracker of that identity and resets the recurrence counter. Used both for first-time reports and
 // for re-pointing after the old ticket was deleted in its tracker, aged out
 // of the dedup window, or was filed in another tracker.
 func (s *Store) UpsertFeedbackReport(ctx context.Context, fingerprint, tracker string, workPackageID int) error {
