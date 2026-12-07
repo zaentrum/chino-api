@@ -656,8 +656,8 @@ func TestPC13TriesAtOnceGetNoFreeTry(t *testing.T) {
 // goes is not waited for. What hashes nothing is not held up. Once the slot
 // is free the calls go through, never more at once than there are slots.
 func TestPC13AsManyHashesAtOnceAsProcessors(t *testing.T) {
-	if cap(hashSlots) != runtime.GOMAXPROCS(0) || hashWait != 2*time.Second {
-		t.Fatalf("%d slots and a wait of %v; want one a processor, %d, and 2 s", cap(hashSlots), hashWait, runtime.GOMAXPROCS(0))
+	if want := min(runtime.GOMAXPROCS(0), 2); cap(hashSlots) != want || hashWait != 2*time.Second {
+		t.Fatalf("%d slots and a wait of %v; want one a processor and two at most, %d, and 2 s", cap(hashSlots), hashWait, want)
 	}
 	quickCodes(t)
 	st := testStore(t)
