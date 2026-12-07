@@ -122,11 +122,10 @@ a database). A claim the token does not carry limits nothing and is `null`
 there (`downloads` is `true`); one gone wrong counts as the strictest value
 (no library, 0, no downloads, 480, 1 stream) and is said once in the log. Of
 the five, only the cap holds a person to anything yet. The stream token
-carries them too: its user part is the subject and a mark for each right the
-person has, in this order: `;play=session` (streams limited or downloads
-off), `;libraries=` and the ids joined by commas, `;max_height=` and the
-height, then `;max_rating=` and the age, the cap's last, as chino-stream and
-katalog-manager read it.
+carries three of them: its user part is the subject and a mark for each the
+person has, in this order: `;libraries=` and the ids joined by commas,
+`;max_height=` and the height, then `;max_rating=` and the age, the cap's
+last, as chino-stream and katalog-manager read it.
 
 The tests of chino-api's own lists need a PostgreSQL in which they may create
 and drop schemas, named by `CHINO_API_TEST_DATABASE_URL`, and are skipped

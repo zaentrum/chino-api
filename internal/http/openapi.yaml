@@ -2549,6 +2549,6 @@ components:
       name: stream
       description: >
         a stream token from POST /api/v1/me/stream-token; it carries the
-        person's rights as their bearer says them, a mark for each right they
-        have (;play=session, ;libraries=, ;max_height=, then ;max_rating=),
-        signed with the rest
+        person's libraries, highest quality and rating cap as their bearer
+        says them, a mark for each they have (;libraries=, ;max_height=, then
+        ;max_rating=), signed with the rest

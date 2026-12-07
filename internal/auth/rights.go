@@ -20,8 +20,8 @@ import (
 // the libraries they see, their rating cap (rating.go), whether they may
 // download, the highest quality they play and how many streams they play at
 // once. chino-api reads all five from every bearer and says them in
-// GET /api/v1/me; the stream pass carries them for the requests that carry
-// no bearer (passMarks). A claim the token does not carry limits nothing. A
+// GET /api/v1/me; the stream pass carries the libraries, the height and the
+// cap for the requests that carry no bearer (passMarks). A claim the token does not carry limits nothing. A
 // claim that is not what the realm puts there counts as the strictest value,
 // so a claim gone wrong shows less, never more, and chino-api says so once
 // for each claim:
@@ -67,22 +67,11 @@ type Rights struct {
 	// MaxStreams is how many streams the person plays at once; nil for no
 	// limit.
 	MaxStreams *int
-	// PlaySession is the mark of a stream pass whose person's streams are
-	// limited or whose downloads are switched off, which a pass carries in
-	// place of those two: a bearer's rights say it by MaxStreams and
-	// NoDownloads (SessionNeeded).
-	PlaySession bool
-}
-
-// SessionNeeded reports whether r limits the person's streams or switches
-// their downloads off, as a bearer's claims or a pass's mark say it.
-func (r Rights) SessionNeeded() bool {
-	return r.PlaySession || r.NoDownloads || r.MaxStreams != nil
 }
 
 // RightsFromContext are the rights of the request's person: those of the
-// bearer it was verified with, or those its stream pass carries; none with
-// OIDC off.
+// bearer it was verified with, or those its stream pass carries (no
+// downloads or streams); none with OIDC off.
 func RightsFromContext(ctx context.Context) Rights {
 	r, _ := ctx.Value(rightsKey).(Rights)
 	r.MaxRating = nil
@@ -240,28 +229,25 @@ func wrongClaim(name, sub string, raw json.RawMessage, held string) {
 }
 
 // The marks of a stream pass. Its user part is the account's id and then a
-// mark for each right the person has, in this order: ;play=session for a
-// person whose streams are limited or whose downloads are switched off,
-// ;libraries= and the ids joined by commas, ;max_height= and the height, and
-// ;max_rating= and the age, the cap's last, as built (rating.go). No mark's
+// mark for each of these rights the person has, in this order: ;libraries=
+// and the ids joined by commas, ;max_height= and the height, and
+// ;max_rating= and the age, the cap's last, as built (rating.go). The mark
+// for limited streams or downloads switched off, ;play=session, comes with
+// the play sessions that need it (P.C8). No mark's
 // value holds a ";", so each is read from the end of the user part as the
 // part after its last ";", the cap's first; what is left is the account's
 // id. chino-stream takes the user part for an opaque word, and
 // katalog-manager reads the cap after the last cap's mark and takes the rest
 // for the account's id.
 const (
-	playSessionMark = ";play=session"
-	librariesMark   = ";" + LibrariesClaim + "="
-	maxHeightMark   = ";" + MaxHeightClaim + "="
+	librariesMark = ";" + LibrariesClaim + "="
+	maxHeightMark = ";" + MaxHeightClaim + "="
 )
 
 // passMarks are the marks of a stream pass for a person with the rights r,
 // in their order.
 func passMarks(r Rights) string {
 	var b strings.Builder
-	if r.SessionNeeded() {
-		b.WriteString(playSessionMark)
-	}
 	if r.Libraries != nil {
 		b.WriteString(librariesMark + strings.Join(r.Libraries, ","))
 	}
@@ -311,10 +297,6 @@ func splitMarks(user string) (string, Rights) {
 		if v != "" && !slices.ContainsFunc(ids, func(id string) bool { return !libraryID.MatchString(id) }) {
 			r.Libraries = ids
 		}
-	}
-	if i := strings.LastIndexByte(user, ';'); i >= 0 && user[i:] == playSessionMark {
-		user = user[:i]
-		r.PlaySession = true
 	}
 	return user, r
 }

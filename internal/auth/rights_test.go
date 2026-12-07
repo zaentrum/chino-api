@@ -108,11 +108,12 @@ func passPayload(t *testing.T, token string) string {
 	return string(payload[:strings.IndexByte(string(payload), '|')])
 }
 
-// The pass names the person and carries a mark for each right they have,
-// in the section's order, the cap's last; it reads back as the account's id
+// The pass names the person and carries a mark for each of their libraries,
+// height and cap, in the section's order, the cap's last, and none for
+// downloads or streams (P.C8 marks those); it reads back as the account's id
 // and the rights it carries, signed. A mark whose value chino-api does not
 // write counts as the strictest; a subject that holds a ";" stays whole.
-func TestPC4APassCarriesAMarkForEachRightTheCapLast(t *testing.T) {
+func TestPC4APassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
 	s, err := NewSigner(key)
 	if err != nil {
 		t.Fatal(err)
@@ -124,11 +125,11 @@ func TestPC4APassCarriesAMarkForEachRightTheCapLast(t *testing.T) {
 		user      string
 		back      Rights
 	}{
-		{"every right", "kid-1", all, "kid-1;play=session;libraries=kids,shows;max_height=1080;max_rating=12",
-			Rights{Libraries: []string{"kids", "shows"}, MaxRating: intp(12), MaxHeight: intp(1080), PlaySession: true}},
+		{"every right", "kid-1", all, "kid-1;libraries=kids,shows;max_height=1080;max_rating=12",
+			Rights{Libraries: []string{"kids", "shows"}, MaxRating: intp(12), MaxHeight: intp(1080)}},
 		{"none", "user-1", Rights{}, "user-1", Rights{}},
-		{"downloads off", "kid-1", Rights{NoDownloads: true}, "kid-1;play=session", Rights{PlaySession: true}},
-		{"streams limited", "kid-1", Rights{MaxStreams: intp(1)}, "kid-1;play=session", Rights{PlaySession: true}},
+		{"downloads off", "kid-1", Rights{NoDownloads: true}, "kid-1", Rights{}},
+		{"streams limited", "kid-1", Rights{MaxStreams: intp(1)}, "kid-1", Rights{}},
 		{"no library", "kid-1", Rights{Libraries: []string{}}, "kid-1;libraries=", Rights{Libraries: []string{}}},
 		{"a height", "kid-1", Rights{MaxHeight: intp(480)}, "kid-1;max_height=480", Rights{MaxHeight: intp(480)}},
 		{"the cap", "kid-1", Rights{MaxRating: intp(0)}, "kid-1;max_rating=0", Rights{MaxRating: intp(0)}},
@@ -144,9 +145,6 @@ func TestPC4APassCarriesAMarkForEachRightTheCapLast(t *testing.T) {
 		if err != nil || sub != c.sub || !reflect.DeepEqual(back, c.back) {
 			t.Errorf("%s: read back %q %+v (%v), want %q %+v", c.name, sub, back, err, c.sub, c.back)
 		}
-		if back.SessionNeeded() != c.rights.SessionNeeded() {
-			t.Errorf("%s: a session needed %v, the bearer's %v", c.name, back.SessionNeeded(), c.rights.SessionNeeded())
-		}
 		// The pass of today reads as before: the subject and the cap.
 		if sub, maxRating, err := s.VerifyCapped(tok); err != nil || sub != c.sub || !reflect.DeepEqual(maxRating, c.back.MaxRating) {
 			t.Errorf("%s: VerifyCapped %q %v (%v)", c.name, sub, maxRating, err)
@@ -161,7 +159,6 @@ func TestPC4APassCarriesAMarkForEachRightTheCapLast(t *testing.T) {
 		"kid-1;libraries=kids,,shows": {Libraries: []string{}},
 		"kid-1;max_rating=x":          {MaxRating: intp(0)},
 		"kid-1;max_rating=-3":         {MaxRating: intp(0)},
-		"kid-1;play=sessions":         {},
 	} {
 		tok, _ := s.mint(user, time.Hour)
 		_, got, err := s.VerifyPass(tok)
@@ -250,8 +247,7 @@ func TestPC4ARequestHasTheRightsOfItsBearerOrItsPass(t *testing.T) {
 	}
 
 	pass, _ := s.MintPass("kid-1", want.rights, time.Hour)
-	wantPass := seen{"kid-1", "", Rights{Libraries: []string{"kids"}, MaxRating: intp(12), MaxHeight: intp(720),
-		PlaySession: true}, true, 12}
+	wantPass := seen{"kid-1", "", Rights{Libraries: []string{"kids"}, MaxRating: intp(12), MaxHeight: intp(720)}, true, 12}
 	if g := ask("", "?stream="+pass); !reflect.DeepEqual(g, wantPass) {
 		t.Errorf("the pass: %+v, want %+v", g, wantPass)
 	}

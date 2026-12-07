@@ -74,7 +74,8 @@ func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (to
 
 // MintPass returns a signed token for userID, a person with the rights r (as
 // their bearer says them), valid until exp: the user part is userID and a
-// mark for each right the person has (passMarks), signed with the rest, so a
+// mark for each of the libraries, the height and the cap the person has
+// (passMarks), signed with the rest, so a
 // request the token authorizes holds its person to them. A person without
 // rights gets the token Mint makes.
 func (s *Signer) MintPass(userID string, r Rights, ttl time.Duration) (token string, exp time.Time) {
@@ -108,8 +109,8 @@ func (s *Signer) VerifyCapped(token string) (userID string, maxRating *int, err 
 }
 
 // VerifyPass is Verify with the rights the token's marks carry: those
-// MintPass put in it, none for a token Mint minted. Of a person's downloads
-// and streams it carries only whether either is limited (PlaySession).
+// MintPass put in it, none for a token Mint minted. It carries no downloads
+// and no streams.
 func (s *Signer) VerifyPass(token string) (userID string, r Rights, err error) {
 	userID, err = s.verify(token)
 	if err != nil {
