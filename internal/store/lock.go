@@ -56,7 +56,9 @@ import (
 // The hashes. bcrypt at lockCost keeps a processor busy for some tens of
 // milliseconds, and the same process proxies every stream. So each hash
 // made and each one compared, of the whole process, takes one of hashSlots
-// first, as many as the process has processors (hashSlot); the rest wait,
+// first, as many as the process has processors and two at most (hashSlot),
+// as a pod's limit of a fraction of a processor isn't seen by the Go of this
+// module (GOMAXPROCS is the machine's); the rest wait,
 // and a caller for whom none frees within hashWait is answered ErrLockBusy,
 // before any try is taken and with nothing changed.
 
@@ -83,11 +85,11 @@ var lockedSeconds = int64(LockedFor / time.Second)
 var lockCost = 10
 
 // hashSlots holds a token for each hash that is being made or compared: as
-// many at the same time as the process has processors (GOMAXPROCS), in the
-// whole process. hashWait is how long a caller waits for one. makeHash and
+// many at the same time as the process has processors (GOMAXPROCS), and two
+// at most, in the whole process. hashWait is how long a caller waits for one. makeHash and
 // compareHash are bcrypt's. All four are variables for the tests alone.
 var (
-	hashSlots   = make(chan struct{}, runtime.GOMAXPROCS(0))
+	hashSlots   = make(chan struct{}, min(runtime.GOMAXPROCS(0), 2))
 	hashWait    = 2 * time.Second
 	makeHash    = bcrypt.GenerateFromPassword
 	compareHash = bcrypt.CompareHashAndPassword
