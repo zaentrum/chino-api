@@ -39,8 +39,8 @@ type gitLabCall struct {
 
 // fakeGitLab is a GitLab with the project group/reports, which takes the
 // token gitLabToken in PRIVATE-TOKEN alone: it uploads files, opens issues
-// numbered from 7, reads them and takes notes on them, and keeps every
-// request it is sent. uploadStatus and issueStatus fail an upload or an
+// numbered from last+1 (7), takes notes on them, and keeps every request it
+// is sent. uploadStatus and issueStatus fail an upload or an
 // issue with that status; an issue in gone is no longer there.
 type fakeGitLab struct {
 	srv          *httptest.Server
@@ -97,8 +97,6 @@ func (g *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusCreated, map[string]any{"id": 1000 + g.last, "iid": g.last, "web_url": g.issueURL(g.last)})
 	case issue > 0 && (issue > g.last || g.gone[issue]):
 		http.Error(w, `{"message":"404 Not found"}`, http.StatusNotFound)
-	case r.Method == http.MethodGet && rest == "/issues/"+strconv.Itoa(issue):
-		answer(http.StatusOK, map[string]any{"id": 1000 + issue, "iid": issue, "web_url": g.issueURL(issue)})
 	case r.Method == http.MethodPost && rest == "/issues/"+strconv.Itoa(issue)+"/notes":
 		answer(http.StatusCreated, map[string]any{"id": 1, "body": "…"})
 	default:
@@ -155,18 +153,20 @@ func report(h http.Handler, bearer, rep string, withShot bool) *httptest.Respons
 	return w
 }
 
-// answered is the JSON a report was answered.
-func answered(t *testing.T, w *httptest.ResponseRecorder) (id int, url string, duplicate bool) {
+// answered is the JSON a report into GitLab was answered, which has no url:
+// the apps never see which tracker a report went into.
+func answered(t *testing.T, w *httptest.ResponseRecorder) (id int, duplicate bool) {
 	t.Helper()
-	var out struct {
-		ID        int    `json:"id"`
-		URL       string `json:"url"`
-		Duplicate bool   `json:"duplicate"`
-	}
+	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("answer %q: %v", w.Body, err)
 	}
-	return out.ID, out.URL, out.Duplicate
+	if u, ok := out["url"]; ok {
+		t.Errorf("the answer names the issue's address %v: %s", u, w.Body)
+	}
+	n, _ := out["id"].(float64)
+	dup, _ := out["duplicate"].(bool)
+	return int(n), dup
 }
 
 // issueOf is the issue a call opened: its title, description and labels.
@@ -201,8 +201,9 @@ func tokenOnlyInItsHeader(t *testing.T, calls []gitLabCall) {
 // project: the screenshot uploaded to the project first, then the issue,
 // with the work package's subject and text, the upload's markdown shown in
 // the text in place of "Screenshot attached.", and the labels report, the
-// face and the way it came. The project's token goes in PRIVATE-TOKEN
-// alone, the viewer's bearer to GitLab not at all, and neither is logged.
+// face and the way it came. The answer has the issue's number and no url.
+// The project's token goes in PRIVATE-TOKEN alone, the viewer's bearer to
+// GitLab not at all, and neither is logged.
 func Test16C26AReportBecomesAnIssueInTheGitLabProject(t *testing.T) {
 	is := newIssuer(t)
 	g := newFakeGitLab(t)
@@ -214,8 +215,8 @@ func Test16C26AReportBecomesAnIssueInTheGitLabProject(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("%d %q, want 201", w.Code, w.Body)
 	}
-	if id, url, dup := answered(t, w); id != 7 || url != g.issueURL(7) || dup {
-		t.Errorf("answered #%d %q duplicate %v, want #7 %q, not a duplicate", id, url, dup, g.issueURL(7))
+	if id, dup := answered(t, w); id != 7 || dup {
+		t.Errorf("answered #%d duplicate %v, want #7, not a duplicate", id, dup)
 	}
 	calls := g.took()
 	if len(calls) != 2 || calls[0].method != http.MethodPost || calls[0].path != gitLabProjectPath+"/uploads" ||
@@ -277,7 +278,7 @@ func Test16C26AScreenshotGitLabDoesNotTakeIsLeftOut(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("%d %q, want 201", w.Code, w.Body)
 	}
-	if id, _, _ := answered(t, w); id != 7 {
+	if id, _ := answered(t, w); id != 7 {
 		t.Errorf("answered #%d, want #7", id)
 	}
 	calls := g.took()
@@ -467,9 +468,9 @@ func Test16C26TheRateLimitHoldsForGitLab(t *testing.T) {
 
 // 16.C26, against Postgres: an automatic report of a failure seen within the
 // window joins its issue as a note, "Recurred" with the count, and is
-// answered 200 with the issue's number and address, as it joins its work
-// package; where the issue is no longer there, a new one is opened and the
-// fingerprint points at it.
+// answered 200 with the issue's number, as it joins its work package; where
+// the issue is no longer there, a new one is opened and the fingerprint
+// points at it.
 func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
@@ -481,8 +482,8 @@ func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 		strings.Repeat("ab", 32) + `","context":{"appVersion":"2.0.0"}}`
 
 	w := report(h, bearer, rep, false)
-	if id, url, dup := answered(t, w); w.Code != http.StatusCreated || id != 7 || url != g.issueURL(7) || dup {
-		t.Fatalf("first: %d #%d %q duplicate %v, want 201 #7", w.Code, id, url, dup)
+	if id, dup := answered(t, w); w.Code != http.StatusCreated || id != 7 || dup {
+		t.Fatalf("first: %d #%d duplicate %v, want 201 #7", w.Code, id, dup)
 	}
 	calls := g.took()
 	if len(calls) != 1 {
@@ -494,17 +495,16 @@ func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 	}
 
 	w = report(h, bearer, rep, false)
-	if id, url, dup := answered(t, w); w.Code != http.StatusOK || id != 7 || url != g.issueURL(7) || !dup {
-		t.Errorf("again: %d #%d %q duplicate %v, want 200 #7 %q, a duplicate", w.Code, id, url, dup, g.issueURL(7))
+	if id, dup := answered(t, w); w.Code != http.StatusOK || id != 7 || !dup {
+		t.Errorf("again: %d #%d duplicate %v, want 200 #7, a duplicate", w.Code, id, dup)
 	}
 	calls = g.took()
-	if len(calls) != 2 || calls[0].method != http.MethodGet || calls[0].path != gitLabProjectPath+"/issues/7" ||
-		calls[1].method != http.MethodPost || calls[1].path != gitLabProjectPath+"/issues/7/notes" {
-		t.Fatalf("again: GitLab was sent %+v, want the issue read, then a note", calls)
+	if len(calls) != 1 || calls[0].method != http.MethodPost || calls[0].path != gitLabProjectPath+"/issues/7/notes" {
+		t.Fatalf("again: GitLab was sent %+v, want a note on #7", calls)
 	}
 	tokenOnlyInItsHeader(t, calls)
 	var note struct{ Body string }
-	_ = json.Unmarshal(calls[1].body, &note)
+	_ = json.Unmarshal(calls[0].body, &note)
 	if !strings.HasPrefix(note.Body, "**Recurred** — reported by ada via mobile (error), app version 2.0.0") ||
 		!strings.Contains(note.Body, "Seen 2 times total.") {
 		t.Errorf("again: the note %q", note.Body)
@@ -514,12 +514,70 @@ func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 	g.gone[7] = true
 	g.mu.Unlock()
 	w = report(h, bearer, rep, false)
-	if id, url, dup := answered(t, w); w.Code != http.StatusCreated || id != 8 || url != g.issueURL(8) || dup {
-		t.Errorf("its issue gone: %d #%d %q duplicate %v, want 201 #8", w.Code, id, url, dup)
+	if id, dup := answered(t, w); w.Code != http.StatusCreated || id != 8 || dup {
+		t.Errorf("its issue gone: %d #%d duplicate %v, want 201 #8", w.Code, id, dup)
 	}
 	g.took()
 	w = report(h, bearer, rep, false)
-	if id, _, dup := answered(t, w); w.Code != http.StatusOK || id != 8 || !dup {
+	if id, dup := answered(t, w); w.Code != http.StatusOK || id != 8 || !dup {
 		t.Errorf("after: %d #%d duplicate %v, want 200 #8, a duplicate", w.Code, id, dup)
+	}
+}
+
+// 16.C26, against Postgres: a failure filed in OpenProject as work package 7,
+// then the same failure after the Secret's kind went to gitlab, is a new
+// GitLab issue, not a note on GitLab's #7, which is another report; the row
+// then points at the new issue, and the next recurrence joins it. The answer
+// from OpenProject still names the work package's address, GitLab's none.
+func Test16C26AfterASwitchToGitLabTheSameFailureIsANewIssue(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	_ = logs(t)
+	bearer := is.token(t, "viewer-1", "chino")
+	rep := `{"source":"web","kind":"player","title":"fragLoadError","description":"fragLoadError on segment 3","fingerprint":"` +
+		strings.Repeat("cd", 32) + `"}`
+
+	var comments atomic.Int32
+	op := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/activities") {
+			comments.Add(1)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 7})
+	}))
+	t.Cleanup(op.Close)
+	opCfg := gitLabConfig(is, op.URL)
+	opCfg.FeedbackKind, opCfg.FeedbackProject, opCfg.OpenProjectToken = "", "", "a-token"
+	opCfg.OpenProjectProjectID, opCfg.OpenProjectBugTypeID = 1, 1
+	w := report(gitLabRouter(t, opCfg, st), bearer, rep, false)
+	var out struct {
+		ID  int    `json:"id"`
+		URL string `json:"url"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code != http.StatusCreated || out.ID != 7 || out.URL != op.URL+"/work_packages/7" {
+		t.Fatalf("into OpenProject: %d %s, want 201 work package 7 with its address", w.Code, w.Body)
+	}
+
+	g := newFakeGitLab(t)
+	g.last = 7 // GitLab's #7 is there, and is another report
+	h := gitLabRouter(t, gitLabConfig(is, g.srv.URL), st)
+	w = report(h, bearer, rep, false)
+	if id, dup := answered(t, w); w.Code != http.StatusCreated || id != 8 || dup {
+		t.Errorf("after the switch: %d #%d duplicate %v, want 201 #8, a new issue", w.Code, id, dup)
+	}
+	if calls := g.took(); len(calls) != 1 || calls[0].method != http.MethodPost || calls[0].path != gitLabProjectPath+"/issues" {
+		t.Errorf("after the switch: GitLab was sent %+v, want one new issue and no note", calls)
+	}
+	if n := comments.Load(); n != 0 {
+		t.Errorf("OpenProject was sent %d comments", n)
+	}
+
+	w = report(h, bearer, rep, false)
+	if id, dup := answered(t, w); w.Code != http.StatusOK || id != 8 || !dup {
+		t.Errorf("again: %d #%d duplicate %v, want 200 #8, a duplicate", w.Code, id, dup)
+	}
+	if calls := g.took(); len(calls) != 1 || calls[0].path != gitLabProjectPath+"/issues/8/notes" {
+		t.Errorf("again: GitLab was sent %+v, want a note on #8", calls)
 	}
 }

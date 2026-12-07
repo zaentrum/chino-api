@@ -153,7 +153,9 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 				storeFailed(w, r, err)
 				return
 			}
-			if row != nil && time.Since(row.LastSeen) <= feedbackDedupWindow {
+			// A row of another tracker (a switch of the Secret's kind) is
+			// as none: its number is no ticket of this one's.
+			if row != nil && row.Tracker == tr.kind() && time.Since(row.LastSeen) <= feedbackDedupWindow {
 				count, err := st.BumpFeedbackReport(ctx, rep.Fingerprint)
 				if err != nil {
 					storeFailed(w, r, err)
@@ -162,11 +164,7 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 				url, err := tr.recur(ctx, row.WorkPackageID, recurredComment(username, rep, count))
 				switch {
 				case err == nil:
-					writeJSON(w, http.StatusOK, map[string]any{
-						"id":        row.WorkPackageID,
-						"url":       url,
-						"duplicate": true,
-					})
+					writeJSON(w, http.StatusOK, feedbackAnswer(row.WorkPackageID, url, true))
 					return
 				case errors.Is(err, errTicketGone):
 					// Ticket was deleted in the tracker — fall through to
@@ -177,8 +175,9 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 					return
 				}
 			}
-			// Row absent, aged out of the window, or its ticket deleted:
-			// create a new work package below and (re-)point the row.
+			// Row absent, aged out of the window, of another tracker, or its
+			// ticket deleted: create a new ticket below and (re-)point the
+			// row.
 		}
 
 		f, err := tr.file(ctx, username, rep, screenshot{data: shot, contentType: shotType})
@@ -191,17 +190,24 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 			logFailureAt(slog.LevelWarn, r, name, fmt.Sprintf("the screenshot of %s %d, filed without it", noun, f.id), f.shotErr)
 		}
 		if rep.Fingerprint != "" && rep.Kind != "manual" {
-			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, f.id); err != nil {
+			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, tr.kind(), f.id); err != nil {
 				// Non-fatal: worst case the next recurrence opens a dup.
 				logFailureAt(slog.LevelWarn, r, "the database", fmt.Sprintf("the fingerprint of %s %d, filed all the same", noun, f.id), err)
 			}
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"id":        f.id,
-			"url":       f.url,
-			"duplicate": false,
-		})
+		writeJSON(w, http.StatusCreated, feedbackAnswer(f.id, f.url, false))
 	}
+}
+
+// feedbackAnswer is the answer of a report filed as ticket id: its number,
+// whether it joined a ticket filed before, and the ticket's address where the
+// tracker gives one the apps may see (OpenProject's); without one, no url.
+func feedbackAnswer(id int, url string, duplicate bool) map[string]any {
+	out := map[string]any{"id": id, "duplicate": duplicate}
+	if url != "" {
+		out["url"] = url
+	}
+	return out
 }
 
 // errFeedback is the answer of a bug report the tracker did not take, with

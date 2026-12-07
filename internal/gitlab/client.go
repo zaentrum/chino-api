@@ -1,7 +1,7 @@
 // Package gitlab is a minimal client over GitLab's REST API v4, enough for
 // the feedback endpoint to file reports into one project as issues
-// (16.C26): upload a screenshot to the project, open an issue, read one and
-// add a note to it. It authenticates with a project access token in the
+// (16.C26): upload a screenshot to the project, open an issue and add a
+// note to one. It authenticates with a project access token in the
 // PRIVATE-TOKEN header, never in an address.
 package gitlab
 
@@ -21,8 +21,8 @@ import (
 	"time"
 )
 
-// ErrNotFound is returned by Issue and AddNote when the issue is no longer
-// there (deleted in GitLab). The feedback handler then opens a new one.
+// ErrNotFound is returned by AddNote when the issue is no longer there
+// (deleted in GitLab). The feedback handler then opens a new one.
 var ErrNotFound = errors.New("gitlab: issue not found")
 
 type Client struct {
@@ -124,26 +124,6 @@ func (c *Client) CreateIssue(ctx context.Context, title, description string, lab
 	}
 	if out.IID <= 0 {
 		return Issue{}, errors.New("gitlab: issue response without iid")
-	}
-	return out, nil
-}
-
-// Issue reads issue iid of the project; a 404 is ErrNotFound.
-func (c *Client) Issue(ctx context.Context, iid int) (Issue, error) {
-	resp, err := c.do(ctx, http.MethodGet, "/issues/"+strconv.Itoa(iid), "", nil)
-	if err != nil {
-		return Issue{}, fmt.Errorf("gitlab: read issue: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return Issue{}, fmt.Errorf("gitlab: read issue #%d: %w", iid, ErrNotFound)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return Issue{}, fmt.Errorf("gitlab: read issue: %s", respError(resp))
-	}
-	var out Issue
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return Issue{}, fmt.Errorf("gitlab: decode issue: %w", err)
 	}
 	return out, nil
 }

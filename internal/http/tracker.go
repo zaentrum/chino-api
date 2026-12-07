@@ -16,13 +16,17 @@ import (
 // kind of the Secret zaentrum-feedback says. The handler, its limits and the
 // window in which a recurrence joins its ticket are the same for both.
 type tracker interface {
+	// kind is the tracker's kind, as the Secret says it and the dedup row
+	// keeps it: config.FeedbackOpenProject or config.FeedbackGitLab.
+	kind() string
 	// names are the tracker's and its ticket's, as the log says them.
 	names() (tracker, ticket string)
 	// file opens a ticket for the report rep of username, with its screenshot
-	// where there is one.
+	// where there is one. An address of "" is one the apps are not told: the
+	// report's answer then has no url.
 	file(ctx context.Context, username string, rep *feedbackReport, shot screenshot) (opened, error)
-	// recur adds text to ticket id and answers its address; errTicketGone
-	// where the ticket is no longer there.
+	// recur adds text to ticket id and answers its address, "" as file does;
+	// errTicketGone where the ticket is no longer there.
 	recur(ctx context.Context, id int, text string) (string, error)
 }
 
@@ -96,6 +100,8 @@ func newTracker(cfg config.Config) tracker {
 // attached after it, as before 16.C26.
 type openProjectTracker struct{ c *openproject.Client }
 
+func (openProjectTracker) kind() string { return config.FeedbackOpenProject }
+
 func (openProjectTracker) names() (string, string) { return "OpenProject", "work package" }
 
 func (o openProjectTracker) file(ctx context.Context, username string, rep *feedbackReport, shot screenshot) (opened, error) {
@@ -122,8 +128,11 @@ func (o openProjectTracker) recur(ctx context.Context, id int, text string) (str
 
 // gitLabTracker files a report as an issue with the work package's title and
 // text, its screenshot uploaded to the project first and shown in the text,
-// and the labels report, the face and the way it came.
+// and the labels report, the face and the way it came. It answers no
+// address: the apps never see which tracker a report went into.
 type gitLabTracker struct{ c *gitlab.Client }
+
+func (gitLabTracker) kind() string { return config.FeedbackGitLab }
 
 func (gitLabTracker) names() (string, string) { return "GitLab", "issue" }
 
@@ -141,21 +150,15 @@ func (g gitLabTracker) file(ctx context.Context, username string, rep *feedbackR
 	if err != nil {
 		return opened{}, err
 	}
-	return opened{id: issue.IID, url: issue.WebURL, shotErr: shotErr}, nil
+	return opened{id: issue.IID, shotErr: shotErr}, nil
 }
 
-// recur reads the issue first, for its address, which GitLab alone knows
-// where the project is named by its id.
 func (g gitLabTracker) recur(ctx context.Context, id int, text string) (string, error) {
-	issue, err := g.c.Issue(ctx, id)
-	if err == nil {
-		err = g.c.AddNote(ctx, id, text)
-	}
-	if errors.Is(err, gitlab.ErrNotFound) {
-		return "", errTicketGone
-	}
-	if err != nil {
+	if err := g.c.AddNote(ctx, id, text); err != nil {
+		if errors.Is(err, gitlab.ErrNotFound) {
+			return "", errTicketGone
+		}
 		return "", err
 	}
-	return issue.WebURL, nil
+	return "", nil
 }

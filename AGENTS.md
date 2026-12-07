@@ -39,7 +39,7 @@ throwaway PostgreSQL 16 for the tests that need one. The tests
 of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
-report joining its GitLab issue: 36 of the 199) need a
+report joining its GitLab issue, a report's tracker: 38 of the 201) need a
 PostgreSQL in which they may create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 Without it they are skipped, and where `CI` is set (GitHub's runners set it)
@@ -86,9 +86,10 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   it and fail its screenshot; the OpenProject client (`internal/openproject`)
   has no test of its own, and no test makes OpenProject's work package join
   a recurrence. Against a fake GitLab, the `16C26` tests file a report with
-  its screenshot and without it, fail it, redirect it, limit it and join a
-  recurrence to its issue; the GitLab client (`internal/gitlab`) is tested
-  only through them, and never against a real GitLab's answers. No test fails the database where a report's
+  its screenshot and without it, fail it, redirect it, limit it, join a
+  recurrence to its issue, and open a new issue for a failure filed in
+  OpenProject before; the GitLab client (`internal/gitlab`) is tested only
+  through them, and never against a real GitLab's answers. No test fails the database where a report's
   fingerprint is kept, or where an account's data is deleted after
   portal-api deleted the account: those two lines' levels (`WARN`, `ERROR`)
   are unchecked.

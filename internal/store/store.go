@@ -423,10 +423,12 @@ const (
 )
 
 // FeedbackReportRow tracks one deduplicated error fingerprint and the
-// OpenProject work package it maps to. The dedup-window logic lives in
+// ticket it maps to: a work package, or an issue, of Tracker (openproject
+// or gitlab, 16.C26). The dedup-window logic lives in
 // internal/http/feedback.go; the store just keeps the bookkeeping.
 type FeedbackReportRow struct {
 	Fingerprint   string
+	Tracker       string
 	WorkPackageID int
 	Count         int
 	FirstSeen     time.Time
@@ -443,10 +445,10 @@ func (s *Store) GetFeedbackReport(ctx context.Context, fingerprint string) (*Fee
 	}
 	var r FeedbackReportRow
 	err := s.p.QueryRow(ctx,
-		`SELECT fingerprint, work_package_id, count, first_seen, last_seen
+		`SELECT fingerprint, tracker, work_package_id, count, first_seen, last_seen
 		 FROM feedback_reports
 		 WHERE fingerprint = $1`, fingerprint).
-		Scan(&r.Fingerprint, &r.WorkPackageID, &r.Count, &r.FirstSeen, &r.LastSeen)
+		Scan(&r.Fingerprint, &r.Tracker, &r.WorkPackageID, &r.Count, &r.FirstSeen, &r.LastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -456,23 +458,24 @@ func (s *Store) GetFeedbackReport(ctx context.Context, fingerprint string) (*Fee
 	return &r, nil
 }
 
-// UpsertFeedbackReport points a fingerprint at a (new) work package and
-// resets the recurrence counter. Used both for first-time reports and
-// for re-pointing after the old ticket was deleted in OpenProject or
-// aged out of the dedup window.
-func (s *Store) UpsertFeedbackReport(ctx context.Context, fingerprint string, workPackageID int) error {
+// UpsertFeedbackReport points a fingerprint at a (new) ticket of tracker
+// and resets the recurrence counter. Used both for first-time reports and
+// for re-pointing after the old ticket was deleted in its tracker, aged out
+// of the dedup window, or was filed in another tracker.
+func (s *Store) UpsertFeedbackReport(ctx context.Context, fingerprint, tracker string, workPackageID int) error {
 	if s == nil || s.p == nil || fingerprint == "" {
 		return nil
 	}
 	_, err := s.p.Exec(ctx,
-		`INSERT INTO feedback_reports (fingerprint, work_package_id, count, first_seen, last_seen)
-		 VALUES ($1, $2, 1, now(), now())
+		`INSERT INTO feedback_reports (fingerprint, tracker, work_package_id, count, first_seen, last_seen)
+		 VALUES ($1, $2, $3, 1, now(), now())
 		 ON CONFLICT (fingerprint) DO UPDATE
-		   SET work_package_id = EXCLUDED.work_package_id,
+		   SET tracker         = EXCLUDED.tracker,
+		       work_package_id = EXCLUDED.work_package_id,
 		       count           = 1,
 		       first_seen      = now(),
 		       last_seen       = now()`,
-		fingerprint, workPackageID)
+		fingerprint, tracker, workPackageID)
 	return err
 }
 

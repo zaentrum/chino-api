@@ -699,9 +699,12 @@ a report is an issue in the GitLab project `FEEDBACK_PROJECT` (its path or id)
 at `OPENPROJECT_URL`, filed with `OPENPROJECT_TOKEN`, a project access token:
 the work package's subject and text, the screenshot uploaded to the project
 and shown in the text, and the labels `report`, the app (`web`, `mobile`,
-`tv`) and the way it came (`manual`, `error`, `crash`, `player`). A
+`tv`) and the way it came (`manual`, `error`, `crash`, `player`); its answer
+has the issue's number and no `url`. A recurrence joins its ticket only in the
+tracker it was filed in (the row's `tracker`, `openproject` for every row of
+before), so after a switch the same failure opens a new ticket. A
 `FEEDBACK_KIND` that is neither `openproject` nor `gitlab`, or `gitlab`
-without one of those three, takes no reports, and chino-api logs why once
+without its address, project or token, takes no reports, and chino-api logs why once
 when it starts, naming the keys and never their values.
 
 `features.downloads` says whether a client may offer downloads, a packaged
