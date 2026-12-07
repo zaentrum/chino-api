@@ -41,15 +41,20 @@ func authTime(raw json.RawMessage) (float64, bool) {
 	return at, true
 }
 
+// signInAhead is how far after now an auth_time may be and still count as
+// now: an issuer whose clock runs a little ahead of this server's. One
+// further ahead is of no fresh sign-in.
+const signInAhead = time.Minute
+
 // SignedInWithin reports whether the bearer the request was verified with
-// says a sign-in that is at most age old at now: its auth_time is not after
-// now, and no more than age before it. Never for a bearer without the claim,
-// for a stream token, or with OIDC off.
+// says a sign-in that is at most age old at now: its auth_time is no more
+// than age before now, and no more than signInAhead after it. Never for a
+// bearer without the claim, for a stream token, or with OIDC off.
 func SignedInWithin(ctx context.Context, now time.Time, age time.Duration) bool {
 	at, ok := ctx.Value(signInKey).(float64)
 	if !ok {
 		return false
 	}
 	since := float64(now.UnixNano())/float64(time.Second) - at
-	return since >= 0 && since <= age.Seconds()
+	return since >= -signInAhead.Seconds() && since <= age.Seconds()
 }

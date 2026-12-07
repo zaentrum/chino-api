@@ -32,14 +32,22 @@ import (
 //     code: 204, also when there was none.
 //
 // A wrong code to the check, and a wrong current, answer 403 wrong_code with
-// triesLeft, counted by account and device; after store.LockTries of them,
-// 429 locked with retryAfterSeconds and Retry-After for store.LockedFor,
-// whatever is sent. A code that is not 4 to 8 digits answers 400 code_form
-// and is no try. The refusals are in the form of ADR-0023, part 4
-// (codeAnswer). Without a database the four routes answer 503.
+// triesLeft, counted by account and device, 4 down to 1. The fifth from a
+// device answers 429 locked with retryAfterSeconds and Retry-After itself,
+// and so does every try from it for store.LockedFor, whatever is sent. The
+// wrong tries of all an account's devices are counted together too: the
+// tenth, and every try from any of its devices for store.LockedFor after
+// it, answers 429 alike, so a caller who makes up a device for each try has
+// ten. A count ends with a right code from its device, with a code set anew
+// or cleared, and by itself store.LockedFor after its last wrong try. A
+// code that is not 4 to 8 digits answers 400 code_form and is no try. The
+// refusals are in the form of ADR-0023, part 4 (codeAnswer). Without a
+// database the four routes answer 503.
 //
 // The code comes in the body alone, which nothing here logs; no answer, no
-// error and no log line carries it.
+// error and no log line carries it. The bearer comes in the Authorization
+// header: the deprecated ?token= of the other routes is refused here
+// (bearerInHeader).
 
 const (
 	// maxLockBody bounds what a lock route reads: a longer body is refused.
@@ -53,6 +61,9 @@ const (
 	// errDevice is the answer, with 400, to a body whose device is not an
 	// app's installation id.
 	errDevice = "device is the app's installation id: 32 hex digits"
+	// errBearerInURL is the answer, with 401, to a lock route asked for with
+	// a bearer in its URL.
+	errBearerInURL = "missing bearer token: this route takes none in the URL"
 )
 
 // The lock's refusals that need no values.
@@ -67,6 +78,22 @@ var (
 
 // deviceForm is an app's installation id: 16 random bytes in hex.
 var deviceForm = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+// bearerInHeader refuses, with 401, a request whose URL has the deprecated
+// ?token= bearer, which the verifier still takes on the other routes: a
+// bearer in a URL stays in a browser's history and in the logs on its way,
+// and a code is set, checked and cleared with the header alone, as an
+// account is deleted. It refuses the URL with it also where a header came
+// too.
+func bearerInHeader(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("token") {
+			http.Error(w, errBearerInURL, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // lockBody is the fields of the JSON object r's body holds; else it has
 // answered "bad json", as the settings do.

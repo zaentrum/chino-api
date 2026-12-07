@@ -223,10 +223,11 @@ func TestPC13TheLockRoutesTakeABearer(t *testing.T) {
 
 // Against Postgres: a code set, checked, changed and removed over the
 // routes. A wrong code answers 403 wrong_code with the tries left, 4 down to
-// 0, and wrong codes sent at the same moment get no free try; then every try
-// answers 429 locked with retryAfterSeconds and the same Retry-After, a
-// right code as a wrong one; another device and another account are not
-// held. No answer and no log line says a code, or a hash.
+// 1, and wrong codes sent at the same moment get no free try; the fifth, and
+// then every try, answers 429 locked with retryAfterSeconds and the same
+// Retry-After, a right code as a wrong one; another account is not held, and
+// a changed code ends the count of the device that was. No answer and no log
+// line says a code, or a hash.
 func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
@@ -255,8 +256,10 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 	if values := refusedAs(t, "a wrong code", w, http.StatusForbidden, "wrong_code"); values["triesLeft"] != float64(4) || len(values) != 1 || w.Header().Get("Retry-After") != "" {
 		t.Fatalf("a wrong code: %s, Retry-After %q; want triesLeft 4 alone", w.Body, w.Header().Get("Retry-After"))
 	}
-	// Seven more at the same moment: four are compared, the count's next
-	// four, and three are not taken.
+	// Seven more at the same moment: four are taken, the count's next four.
+	// Three of them answer their tries left, 3 down to 1; the fifth wrong
+	// code and the three not taken answer that no try is taken, for the 15
+	// minutes.
 	atOnce := make([]*httptest.ResponseRecorder, 7)
 	var wg sync.WaitGroup
 	for i := range atOnce {
@@ -272,7 +275,10 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 	for _, w := range atOnce {
 		answers = append(answers, w.Body.String(), fmt.Sprint(w.Header()))
 		if w.Code == http.StatusTooManyRequests {
-			refusedAs(t, "a wrong code past the last try", w, http.StatusTooManyRequests, "locked")
+			values := refusedAs(t, "the fifth wrong code, or one past it", w, http.StatusTooManyRequests, "locked")
+			if seconds, _ := values["retryAfterSeconds"].(float64); seconds < 14*60 || seconds > 15*60 {
+				t.Errorf("the fifth wrong code, or one past it: %s, want retryAfterSeconds of 15 minutes", w.Body)
+			}
 			notTaken++
 			continue
 		}
@@ -281,8 +287,8 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 		left = append(left, int(n))
 	}
 	sort.Ints(left)
-	if fmt.Sprint(left) != "[0 1 2 3]" || notTaken != 3 {
-		t.Fatalf("seven wrong codes at once after one: compared with %v tries left, %d not taken; want 0 to 3 left, and 3 not taken", left, notTaken)
+	if fmt.Sprint(left) != "[1 2 3]" || notTaken != 4 {
+		t.Fatalf("seven wrong codes at once after one: %v tries left, %d answered locked; want 1 to 3 left, and 4 locked", left, notTaken)
 	}
 	for what, w := range map[string]*httptest.ResponseRecorder{
 		"the right code":             check(parent, tvDevice, first),
@@ -300,7 +306,8 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 	}
 
 	// The count is by account and device: another account on the TV is not
-	// held, and the same account's phone has its own count, below.
+	// held, and the same account's phone has its own count, below, of the
+	// tries the account's devices have left together.
 	refusedAs(t, "another account on the device", check(kid, tvDevice, first), http.StatusConflict, "no_code")
 
 	// A change takes the current code: without it 403 current_needed, which
@@ -315,6 +322,9 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 	}
 	change["current"] = first
 	done(t, "a change with the current code", call(http.MethodPut, lockRoute, parent, change))
+	// The changed code ends every count of the account: the TV, whose tries
+	// were used up, takes the new code.
+	done(t, "the new code on the device whose tries were used up", check(parent, tvDevice, second))
 	// Removed with the code it was changed to: null, and then there is none.
 	done(t, "a removal with the new code", call(http.MethodPut, lockRoute, parent, map[string]any{"code": nil, "current": second, "device": phoneDevice}))
 	refusedAs(t, "a check after the removal", check(parent, phoneDevice, second), http.StatusConflict, "no_code")
@@ -331,8 +341,9 @@ func TestPC13TheCodeOverItsRoutes(t *testing.T) {
 // Against Postgres: a sign-in at most 5 minutes old stands in for the
 // current code, by the token's auth_time: not by when the token was issued,
 // so a token an app renewed is no fresher than its sign-in; not without the
-// claim, with one that is no number, or with one that is after now. A
-// current code that is sent is checked all the same.
+// claim, with one that is no number, or with one more than a minute after
+// now; one up to a minute after it, an issuer's clock that runs ahead,
+// counts as now. A current code that is sent is checked all the same.
 func TestPC13AFreshSignInStandsInForTheCurrentCode(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
@@ -352,6 +363,7 @@ func TestPC13AFreshSignInStandsInForTheCurrentCode(t *testing.T) {
 		"a sign-in an hour old":              signedIn(t, is, sub, time.Hour),
 		"a sign-in a month old":              signedIn(t, is, sub, 30*24*time.Hour),
 		"a sign-in 10 minutes from now":      signedIn(t, is, sub, -10*time.Minute),
+		"a sign-in 90 seconds from now":      signedIn(t, is, sub, -90*time.Second),
 		"an auth_time in milliseconds":       withAuthTime(t, is, sub, now*1000),
 		"an auth_time as a string":           withAuthTime(t, is, sub, strconv.FormatInt(now, 10)),
 		"an auth_time of null":               withAuthTime(t, is, sub, json.RawMessage("null")),
@@ -374,9 +386,117 @@ func TestPC13AFreshSignInStandsInForTheCurrentCode(t *testing.T) {
 	done(t, "a change with a sign-in 4 minutes 30 old", put(fresh, map[string]any{"code": "5678"}))
 	w := send(h, http.MethodPost, lockCheckRoute, bearerWith(t, is, sub, nil), lockJSON(map[string]any{"code": "5678", "device": phoneDevice}))
 	done(t, "the code it was changed to", w)
-	done(t, "a removal with a sign-in just now", put(signedIn(t, is, sub, 0), map[string]any{"code": nil}))
+	done(t, "a removal with a sign-in 30 seconds from now", put(signedIn(t, is, sub, -30*time.Second), map[string]any{"code": nil}))
 	refusedAs(t, "a check after the removal", send(h, http.MethodPost, lockCheckRoute, bearerWith(t, is, sub, nil),
 		lockJSON(map[string]any{"code": "5678", "device": phoneDevice})), http.StatusConflict, "no_code")
+}
+
+// Against Postgres: the wrong tries of all an account's devices are counted
+// together. Of 14 wrong codes sent at the same moment, each from a device
+// its caller made up, ten are taken: nine answer 403 with the tries left,
+// the tenth and the four not taken 429 locked. Then no try is taken from
+// any device of the account, a right code from a fifteenth neither. A fresh
+// sign-in still sets a new code, which that device then opens with.
+func TestPC13TenWrongCodesOverMadeUpDevicesLockTheAccount(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, "http://katalog-api.invalid", st)
+	const sub = "parent-1"
+	parent := bearerWith(t, is, sub, nil)
+	madeUp := func(i int) string { return fmt.Sprintf("%032x", 0xabcdef00+i) }
+	check := func(device, c string) *httptest.ResponseRecorder {
+		return send(h, http.MethodPost, lockCheckRoute, parent, lockJSON(map[string]any{"code": c, "device": device}))
+	}
+	done(t, "a first code", send(h, http.MethodPut, lockRoute, parent, lockJSON(map[string]any{"code": "482913", "device": tvDevice})))
+
+	atOnce := make([]*httptest.ResponseRecorder, 14)
+	var wg sync.WaitGroup
+	for i := range atOnce {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			atOnce[i] = check(madeUp(i), "0000")
+		}()
+	}
+	wg.Wait()
+	var left []int
+	lockedOut := 0
+	for _, w := range atOnce {
+		if w.Code == http.StatusTooManyRequests {
+			refusedAs(t, "the tenth wrong code, or one past it", w, http.StatusTooManyRequests, "locked")
+			lockedOut++
+			continue
+		}
+		values := refusedAs(t, "a wrong code from a device made up for it", w, http.StatusForbidden, "wrong_code")
+		n, _ := values["triesLeft"].(float64)
+		left = append(left, int(n))
+	}
+	sort.Ints(left)
+	if fmt.Sprint(left) != "[1 2 3 4 4 4 4 4 4]" || lockedOut != 5 {
+		t.Fatalf("14 wrong codes at once from 14 devices: %v tries left, %d answered locked; want nine, 1 to 4 left, and 5 locked", left, lockedOut)
+	}
+
+	// No try from any device of the account: a fifteenth, with the right
+	// code, waits the account's 15 minutes.
+	w := check(madeUp(14), "482913")
+	values := refusedAs(t, "the right code from a fifteenth device", w, http.StatusTooManyRequests, "locked")
+	seconds, _ := values["retryAfterSeconds"].(float64)
+	if seconds < 14*60 || seconds > 15*60 || w.Header().Get("Retry-After") != strconv.Itoa(int(seconds)) {
+		t.Errorf("the right code from a fifteenth device: %s, Retry-After %q; want 15 minutes in both", w.Body, w.Header().Get("Retry-After"))
+	}
+	refusedAs(t, "a change with the current code", send(h, http.MethodPut, lockRoute, parent,
+		lockJSON(map[string]any{"code": "2468", "current": "482913", "device": madeUp(14)})), http.StatusTooManyRequests, "locked")
+
+	// A fresh sign-in takes no try: it sets a new code, and every count of
+	// the account is over.
+	done(t, "a new code by a fresh sign-in", send(h, http.MethodPut, lockRoute, signedIn(t, is, sub, time.Minute),
+		lockJSON(map[string]any{"code": "2468", "device": madeUp(14)})))
+	done(t, "the new code from the fifteenth device", check(madeUp(14), "2468"))
+}
+
+// The lock's routes take the bearer in the Authorization header alone: the
+// deprecated ?token= of the other routes is refused with 401, as it is where
+// an account is deleted, also where a header came with it, and nothing is
+// set, checked, told or cleared.
+func TestPC13TheLockRoutesTakeNoBearerInTheURL(t *testing.T) {
+	is := newIssuer(t)
+	// Without a database: a request that is let through answers 503.
+	h := filesRouter(t, is, "http://katalog-api.invalid", nil)
+	person := is.tokenWith(t, "parent-1", "chino", realm("zaentrum-user"))
+	admin := is.tokenWith(t, "admin-1", "chino", realm("zaentrum-admin"))
+	header := func(token string) http.Header { return http.Header{"Authorization": {"Bearer " + token}} }
+	body := lockJSON(map[string]any{"code": "1234", "device": tvDevice})
+
+	// The bearer in the URL is taken where it is still allowed.
+	if w := do(h, http.MethodGet, "/api/v1/me?token="+person, nil); w.Code != http.StatusOK {
+		t.Fatalf("the deprecated ?token= on another route: %d %s, want it taken", w.Code, w.Body)
+	}
+	for what, w := range map[string]*httptest.ResponseRecorder{
+		"a change":                      send(h, http.MethodPut, lockRoute+"?token="+person, nil, body),
+		"a check":                       send(h, http.MethodPost, lockCheckRoute+"?token="+person, nil, body),
+		"an admin's look":               do(h, http.MethodGet, accountLockRoute("parent-1")+"?token="+admin, nil),
+		"an admin's clearing":           do(h, http.MethodDelete, accountLockRoute("parent-1")+"?token="+admin, nil),
+		"a change, a header too":        send(h, http.MethodPut, lockRoute+"?token="+person, header(person), body),
+		"a check, a header too":         send(h, http.MethodPost, lockCheckRoute+"?token="+person, header(person), body),
+		"an admin's look, a header too": do(h, http.MethodGet, accountLockRoute("parent-1")+"?token="+admin, header(admin)),
+		"a check, an empty token":       send(h, http.MethodPost, lockCheckRoute+"?token=", header(person), body),
+	} {
+		if w.Code != http.StatusUnauthorized || w.Body.String() != errBearerInURL+"\n" {
+			t.Errorf("%s with the bearer in the URL: %d %q, want 401 %q", what, w.Code, w.Body, errBearerInURL)
+		}
+		if strings.Contains(w.Body.String(), person) || strings.Contains(w.Body.String(), admin) {
+			t.Errorf("%s: the answer says the bearer", what)
+		}
+	}
+	// In the header they are let through.
+	for what, w := range map[string]*httptest.ResponseRecorder{
+		"a change":        send(h, http.MethodPut, lockRoute, header(person), body),
+		"an admin's look": do(h, http.MethodGet, accountLockRoute("parent-1"), header(admin)),
+	} {
+		if w.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s with the bearer in the header: %d %s, want it let through (503 without a database)", what, w.Code, w.Body)
+		}
+	}
 }
 
 // Against Postgres: an admin is told whether an account has a code and since
@@ -511,7 +631,8 @@ func TestPC13ADatabaseErrorSaysNothingOfTheCode(t *testing.T) {
 }
 
 // openapi.yaml documents the lock: its four operations, their codes, the
-// 429's Retry-After and the 503 of a server without a database.
+// 429's Retry-After, the 401 of a bearer in the URL and the 503 of a server
+// without a database.
 func TestPC13OpenAPIDocumentsTheLock(t *testing.T) {
 	doc := string(openapi)
 	put := yamlBlock(yamlBlock(doc, "  /v1/me/lock:"), "    put:")
@@ -521,12 +642,13 @@ func TestPC13OpenAPIDocumentsTheLock(t *testing.T) {
 		op   string
 		want []string
 	}{
-		"PUT /v1/me/lock":                      {put, []string{`"204":`, `"400":`, `"403":`, `"429":`, `"503":`, "LockChange", "LockRefusal", "LockedOut"}},
-		"POST /v1/me/lock/check":               {check, []string{`"204":`, `"400":`, `"403":`, `"409":`, `"429":`, `"503":`, "LockCheck", "LockRefusal", "LockedOut"}},
+		"PUT /v1/me/lock":                      {put, []string{`"204":`, `"400":`, `"403":`, `"429":`, `"503":`, "LockChange", "LockRefusal", "LockedOut", "LockUnauthorized"}},
+		"POST /v1/me/lock/check":               {check, []string{`"204":`, `"400":`, `"403":`, `"409":`, `"429":`, `"503":`, "LockCheck", "LockRefusal", "LockedOut", "LockUnauthorized"}},
 		"GET /v1/admin/accounts/{sub}/lock":    {yamlBlock(admin, "    get:"), []string{`"200":`, `"403":`, `"503":`, "LockSet"}},
 		"DELETE /v1/admin/accounts/{sub}/lock": {yamlBlock(admin, "    delete:"), []string{`"204":`, `"403":`, `"503":`}},
 		"the refusals' codes":                  {yamlBlock(doc, "    LockRefusal:"), []string{"enum: [code_form, wrong_code, locked, no_code, current_needed]", "required: [error, detail]", "triesLeft", "retryAfterSeconds"}},
 		"the response of a device held":        {yamlBlock(yamlBlock(doc, "  responses:"), "    LockedOut:"), []string{"Retry-After:", "LockRefusal"}},
+		"the 401 of a bearer in the URL":       {yamlBlock(yamlBlock(doc, "  responses:"), "    LockUnauthorized:"), []string{"?token=", "AccountDeleted"}},
 		"what an admin is told":                {yamlBlock(doc, "    LockSet:"), []string{"required: [set]", "setAt"}},
 		"the body of a change":                 {yamlBlock(doc, "    LockChange:"), []string{"required: [code, device]", "current", "nullable: true"}},
 		"the body of a check":                  {yamlBlock(doc, "    LockCheck:"), []string{"required: [code, device]"}},

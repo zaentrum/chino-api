@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,9 @@ const (
 	phone  = "00112233445566778899aabbccddeeff"
 	tablet = "ffeeddccbbaa99887766554433221100"
 )
+
+// madeUp is the i-th of the device ids a caller makes up, one for each try.
+func madeUp(i int) string { return fmt.Sprintf("%032x", 0xabcdef00+i) }
 
 // quickCodes has t hash its codes at bcrypt's lowest cost: a test that sets
 // and checks many is not about the cost. The cost chino-api keeps a code at
@@ -62,28 +66,55 @@ func locked(t *testing.T, what string, err error) time.Duration {
 	return l.RetryAfter
 }
 
-// triesOf is the count kept of userID's wrong tries from device, and whether
-// a time without tries is set; -1 where no row is kept.
-func triesOf(t *testing.T, st *Store, userID, device string) (tries int, timed bool) {
+// lockedFor fails t unless err says no try is taken for about want: at most
+// want, and no less than a minute under it.
+func lockedFor(t *testing.T, what string, err error, want time.Duration) {
 	t.Helper()
-	err := st.p.QueryRow(context.Background(),
-		`SELECT tries, locked_until IS NOT NULL FROM account_lock_tries WHERE user_id = $1 AND device = $2`,
-		userID, device).Scan(&tries, &timed)
-	if err != nil {
-		return -1, false
+	if wait := locked(t, what, err); wait > want || wait < want-time.Minute {
+		t.Errorf("%s: no try for %v, want %v", what, wait, want)
 	}
-	return tries, timed
 }
 
-// later moves the time without tries of userID's device as if d had passed.
-func later(t *testing.T, st *Store, userID, device string, d time.Duration) {
+// triesOf is the count kept of userID's wrong tries from device; -1 where no
+// row is kept.
+func triesOf(t *testing.T, st *Store, userID, device string) int {
 	t.Helper()
-	tag, err := st.p.Exec(context.Background(),
-		`UPDATE account_lock_tries SET locked_until = locked_until - $3::bigint * interval '1 second'
-		 WHERE user_id = $1 AND device = $2 AND locked_until IS NOT NULL`,
-		userID, device, int64(d/time.Second))
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("no time without tries to move: %v", err)
+	var tries int
+	if err := st.p.QueryRow(context.Background(),
+		`SELECT tries FROM account_lock_tries WHERE user_id = $1 AND device = $2`,
+		userID, device).Scan(&tries); err != nil {
+		return -1
+	}
+	return tries
+}
+
+// countsOf is how many counts are kept of userID's wrong tries, one a
+// device, and the tries they add up to.
+func countsOf(t *testing.T, st *Store, userID string) (rows, tries int) {
+	t.Helper()
+	if err := st.p.QueryRow(context.Background(),
+		`SELECT count(*), COALESCE(sum(tries), 0) FROM account_lock_tries WHERE user_id = $1`,
+		userID).Scan(&rows, &tries); err != nil {
+		t.Fatal(err)
+	}
+	return rows, tries
+}
+
+// later moves every time kept of userID's wrong tries as if d had passed:
+// when each device's last one was, and until when none is taken from the
+// account.
+func later(t *testing.T, st *Store, userID string, d time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := st.p.Exec(ctx,
+		`UPDATE account_lock_tries SET tried_at = tried_at - $2::bigint * interval '1 second' WHERE user_id = $1`,
+		userID, int64(d/time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.p.Exec(ctx,
+		`UPDATE account_locks SET locked_until = locked_until - $2::bigint * interval '1 second' WHERE user_id = $1`,
+		userID, int64(d/time.Second)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -132,9 +163,10 @@ func TestPC13TheCodeIsKeptAsASaltedHash(t *testing.T) {
 }
 
 // Five wrong tries, then fifteen minutes without one, by account and device:
-// a right code is refused then as a wrong one is, another device and another
-// account are not held, and when the time is up the count starts again. The
-// time is the database's.
+// the first four leave 4 down to 1 tries, the fifth is itself answered as no
+// try taken, for the 15 minutes; a right code is refused then as a wrong one
+// is, another device and another account are not held, and when the time is
+// up the count starts again. The time is the database's.
 func TestPC13FiveWrongTriesThenFifteenMinutes(t *testing.T) {
 	quickCodes(t)
 	st := testStore(t)
@@ -145,7 +177,7 @@ func TestPC13FiveWrongTriesThenFifteenMinutes(t *testing.T) {
 	setCode(t, st, "tries-parent", "482913")
 	setCode(t, st, "tries-kid", "1234")
 
-	for left := 4; left >= 0; left-- {
+	for left := 4; left >= 1; left-- {
 		err := st.CheckLock(ctx, "tries-parent", tv, "77777777")
 		wrong(t, "a wrong try", err, left)
 		// No error of a code says the code.
@@ -153,14 +185,17 @@ func TestPC13FiveWrongTriesThenFifteenMinutes(t *testing.T) {
 			t.Errorf("a wrong code's error says the code: %v", err)
 		}
 	}
+	if wait := locked(t, "the fifth wrong try", st.CheckLock(ctx, "tries-parent", tv, "77777777")); wait != 15*time.Minute {
+		t.Errorf("the fifth wrong try: no try for %v, want the 15 minutes", wait)
+	}
 	for _, sent := range []string{"482913", "0000"} {
-		wait := locked(t, "after five wrong tries, "+sent, st.CheckLock(ctx, "tries-parent", tv, sent))
-		if wait > 15*time.Minute || wait < 14*time.Minute {
-			t.Errorf("after five wrong tries, %s: no try for %v, want 15 minutes", sent, wait)
-		}
+		lockedFor(t, "after five wrong tries, "+sent, st.CheckLock(ctx, "tries-parent", tv, sent), 15*time.Minute)
 	}
 	// A change with the right current code is a try too: none is taken.
-	locked(t, "a change after five wrong tries", st.ChangeLock(ctx, "tries-parent", tv, code("9999"), code("482913"), false))
+	lockedFor(t, "a change after five wrong tries", st.ChangeLock(ctx, "tries-parent", tv, code("9999"), code("482913"), false), 15*time.Minute)
+	if tries := triesOf(t, st, "tries-parent", tv); tries != 5 {
+		t.Errorf("a count of %d after five wrong tries and four not taken, want 5", tries)
+	}
 
 	// By device: the same account's phone has its own count.
 	wrong(t, "the phone's first wrong try", st.CheckLock(ctx, "tries-parent", phone, "0000"), 4)
@@ -173,37 +208,273 @@ func TestPC13FiveWrongTriesThenFifteenMinutes(t *testing.T) {
 	}
 
 	// 14 minutes later it is still held, for the minute that is left.
-	later(t, st, "tries-parent", tv, 14*time.Minute)
-	if wait := locked(t, "14 minutes later", st.CheckLock(ctx, "tries-parent", tv, "482913")); wait > time.Minute || wait < 50*time.Second {
-		t.Errorf("14 minutes later: no try for %v, want the minute left", wait)
-	}
+	later(t, st, "tries-parent", 14*time.Minute)
+	lockedFor(t, "14 minutes later", st.CheckLock(ctx, "tries-parent", tv, "482913"), time.Minute)
 	// When the 15 minutes are up the count starts again.
-	later(t, st, "tries-parent", tv, time.Minute)
+	later(t, st, "tries-parent", time.Minute)
 	wrong(t, "the first wrong try after the time is up", st.CheckLock(ctx, "tries-parent", tv, "0000"), 4)
 	if err := st.CheckLock(ctx, "tries-parent", tv, "482913"); err != nil {
 		t.Errorf("the right code after the time is up: %v", err)
 	}
 }
 
-// A right code sets the count to nothing.
-func TestPC13ARightCodeSetsTheCountToNothing(t *testing.T) {
+// A count ends with a right code from its device; with every other count of
+// the account when the code is changed, set anew or cleared by an admin; and
+// by itself 15 minutes after its last wrong try, not after its first. So a
+// count of four left from before never leaves a new code with one try. A
+// count that ended is no row.
+func TestPC13ACountEnds(t *testing.T) {
 	quickCodes(t)
 	st := testStore(t)
 	ctx := context.Background()
-	setCode(t, st, "right-parent", "482913")
-	for left := 4; left >= 1; left-- {
-		wrong(t, "a wrong try", st.CheckLock(ctx, "right-parent", tv, "0000"), left)
+	four := func(user string, devices ...string) {
+		t.Helper()
+		for _, device := range devices {
+			for left := 4; left >= 1; left-- {
+				wrong(t, "a wrong try", st.CheckLock(ctx, user, device, "0000"), left)
+			}
+		}
 	}
-	if tries, _ := triesOf(t, st, "right-parent", tv); tries != 4 {
-		t.Fatalf("%d wrong tries counted, want 4", tries)
+	none := func(what, user string) {
+		t.Helper()
+		if rows, _ := countsOf(t, st, user); rows != 0 {
+			t.Errorf("%s: %d counts of the account are kept, want none", what, rows)
+		}
 	}
-	if err := st.CheckLock(ctx, "right-parent", tv, "482913"); err != nil {
+
+	// A right code.
+	setCode(t, st, "ends-right", "482913")
+	four("ends-right", tv)
+	if err := st.CheckLock(ctx, "ends-right", tv, "482913"); err != nil {
 		t.Fatalf("the right code on the last try: %v", err)
 	}
-	if tries, _ := triesOf(t, st, "right-parent", tv); tries != -1 {
-		t.Errorf("after the right code a count of %d is kept, want none", tries)
+	none("after a right code", "ends-right")
+	wrong(t, "a wrong try after the right code", st.CheckLock(ctx, "ends-right", tv, "0000"), 4)
+
+	// By itself: 14 minutes after the fourth wrong try the fifth is the
+	// fifth; 15 minutes after it, a wrong try is the first again.
+	setCode(t, st, "ends-time", "482913")
+	four("ends-time", tv, phone)
+	later(t, st, "ends-time", 14*time.Minute)
+	locked(t, "a fifth wrong try 14 minutes after the fourth", st.CheckLock(ctx, "ends-time", tv, "0000"))
+	later(t, st, "ends-time", time.Minute)
+	wrong(t, "a wrong try 15 minutes after the fourth", st.CheckLock(ctx, "ends-time", phone, "0000"), 4)
+	// The last wrong try counts, not the first: one a minute for four
+	// minutes, and the count is still there 14 minutes after the fourth.
+	setCode(t, st, "ends-last", "482913")
+	for left := 4; left >= 1; left-- {
+		wrong(t, "a wrong try a minute after the one before", st.CheckLock(ctx, "ends-last", tv, "0000"), left)
+		later(t, st, "ends-last", time.Minute)
 	}
-	wrong(t, "a wrong try after the right code", st.CheckLock(ctx, "right-parent", tv, "0000"), 4)
+	later(t, st, "ends-last", 13*time.Minute)
+	locked(t, "a fifth wrong try 14 minutes after the fourth, 17 after the first", st.CheckLock(ctx, "ends-last", tv, "0000"))
+
+	// An admin clears the code: every count of the account ends, and the
+	// new code has its five tries.
+	setCode(t, st, "ends-cleared", "482913")
+	four("ends-cleared", tv, phone)
+	if err := st.ClearLock(ctx, "ends-cleared"); err != nil {
+		t.Fatal(err)
+	}
+	none("after an admin's clearing", "ends-cleared")
+	if err := st.ChangeLock(ctx, "ends-cleared", phone, code("2468"), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	wrong(t, "the new code's first wrong try on the device that had four", st.CheckLock(ctx, "ends-cleared", tv, "0000"), 4)
+
+	// Set anew by a fresh sign-in, and changed by the current code from
+	// another device: every count ends, the one of a device whose tries
+	// were used up too.
+	for what, change := range map[string]func(user string) error{
+		"a fresh sign-in":  func(user string) error { return st.ChangeLock(ctx, user, phone, code("2468"), nil, true) },
+		"the current code": func(user string) error { return st.ChangeLock(ctx, user, phone, code("2468"), code("482913"), false) },
+		"a removal":        func(user string) error { return st.ChangeLock(ctx, user, phone, nil, code("482913"), false) },
+	} {
+		user := "ends-" + what
+		setCode(t, st, user, "482913")
+		four(user, tv, tablet)
+		locked(t, "the fifth wrong try", st.CheckLock(ctx, user, tv, "0000"))
+		if err := change(user); err != nil {
+			t.Fatalf("a change by %s: %v", what, err)
+		}
+		none("after a change by "+what, user)
+		if what == "a removal" {
+			continue
+		}
+		if err := st.CheckLock(ctx, user, tv, "2468"); err != nil {
+			t.Errorf("the new code, by %s, on the device whose tries were used up: %v", what, err)
+		}
+	}
+}
+
+// The wrong tries of all an account's devices are counted together: ten of
+// them, each from a device its caller made up, and no try is taken from any
+// device of the account for 15 minutes, the eleventh device's neither, a
+// right code's neither. The tenth is itself answered so. A fresh sign-in
+// takes no try: it still sets a new code, which ends every count. The
+// account keeps a row for each of the ten, and none for a try not taken.
+func TestPC13TenWrongTriesOverMadeUpDevicesLockTheAccount(t *testing.T) {
+	quickCodes(t)
+	st := testStore(t)
+	ctx := context.Background()
+	if LockAccountTries != 10 {
+		t.Fatalf("%d wrong tries of all its devices lock an account, want 10", LockAccountTries)
+	}
+	const user = "ten-parent"
+	setCode(t, st, user, "482913")
+	setCode(t, st, "ten-other", "482913")
+
+	// Each try from a new device: the device has 4 tries left each time,
+	// the account 9 down to 1, and the fewer of the two is said.
+	for i, left := range []int{4, 4, 4, 4, 4, 4, 3, 2, 1} {
+		wrong(t, fmt.Sprintf("wrong try %d, from a device made up for it", i+1), st.CheckLock(ctx, user, madeUp(i), "0000"), left)
+	}
+	if wait := locked(t, "the tenth wrong try", st.CheckLock(ctx, user, madeUp(9), "0000")); wait != 15*time.Minute {
+		t.Errorf("the tenth wrong try: no try for %v, want the 15 minutes", wait)
+	}
+	for what, err := range map[string]error{
+		"the right code from an eleventh device":        st.CheckLock(ctx, user, madeUp(10), "482913"),
+		"a wrong code from a twelfth":                   st.CheckLock(ctx, user, madeUp(11), "0000"),
+		"the right code from a device that had a try":   st.CheckLock(ctx, user, madeUp(0), "482913"),
+		"a change with the current code from the tv":    st.ChangeLock(ctx, user, tv, code("2468"), code("482913"), false),
+		"a removal with the current code from the tv":   st.ChangeLock(ctx, user, tv, nil, code("482913"), false),
+		"the right code from a thirteenth, made up too": st.CheckLock(ctx, user, madeUp(12), "482913"),
+	} {
+		lockedFor(t, what, err, 15*time.Minute)
+	}
+	if rows, tries := countsOf(t, st, user); rows != 10 || tries != 10 {
+		t.Errorf("%d counts with %d tries kept of the account, want the ten that were taken", rows, tries)
+	}
+	if err := st.CheckLock(ctx, "ten-other", madeUp(10), "482913"); err != nil {
+		t.Errorf("another account, on a device the first tried from: %v", err)
+	}
+
+	// A change with neither the current code nor a fresh sign-in is refused
+	// as ever; a fresh sign-in sets a new code, and every count is over.
+	if err := st.ChangeLock(ctx, user, madeUp(10), code("2468"), nil, false); !errors.Is(err, ErrCurrentNeeded) {
+		t.Errorf("a change with neither, while no try is taken: %v, want ErrCurrentNeeded", err)
+	}
+	if err := st.ChangeLock(ctx, user, madeUp(10), code("2468"), nil, true); err != nil {
+		t.Fatalf("a new code by a fresh sign-in, while no try is taken: %v", err)
+	}
+	if rows, _ := countsOf(t, st, user); rows != 0 {
+		t.Errorf("%d counts kept after the new code, want none", rows)
+	}
+	if err := st.CheckLock(ctx, user, madeUp(10), "2468"); err != nil {
+		t.Errorf("the new code from the eleventh device: %v", err)
+	}
+	wrong(t, "the old code", st.CheckLock(ctx, user, madeUp(11), "482913"), 4)
+}
+
+// The account's time without tries and a device's each end by themselves,
+// and the later of the two is the one said; a count that ended is not added
+// up, and a right code takes its device's tries out of the sum.
+func TestPC13TheAccountsCountEndsAsADevicesDoes(t *testing.T) {
+	quickCodes(t)
+	st := testStore(t)
+	ctx := context.Background()
+	const user = "sum-parent"
+	setCode(t, st, user, "482913")
+	wrongs := func(device string, n int) {
+		t.Helper()
+		for range n {
+			var w *WrongCode
+			if err := st.CheckLock(ctx, user, device, "0000"); !errors.As(err, &w) {
+				t.Fatalf("a wrong try: %v, want a wrong code", err)
+			}
+		}
+	}
+
+	// The tv's tries are used up; 10 minutes later five more from five
+	// other devices are the account's tenth: the tv, with 5 minutes left of
+	// its own, waits the account's 15.
+	wrongs(tv, 4)
+	locked(t, "the tv's fifth wrong try", st.CheckLock(ctx, user, tv, "0000"))
+	later(t, st, user, 10*time.Minute)
+	lockedFor(t, "the tv, 10 minutes later", st.CheckLock(ctx, user, tv, "482913"), 5*time.Minute)
+	for i := range 4 {
+		wrongs(madeUp(i), 1)
+	}
+	if wait := locked(t, "the account's tenth wrong try", st.CheckLock(ctx, user, madeUp(4), "0000")); wait != 15*time.Minute {
+		t.Errorf("the account's tenth wrong try: no try for %v, want the 15 minutes", wait)
+	}
+	lockedFor(t, "the tv, once the account has its ten", st.CheckLock(ctx, user, tv, "482913"), 15*time.Minute)
+	// 6 minutes later the tv's own count has ended; the account's has 9
+	// minutes left, for the tv as for a device that never tried.
+	later(t, st, user, 6*time.Minute)
+	lockedFor(t, "the tv, its own time up", st.CheckLock(ctx, user, tv, "482913"), 9*time.Minute)
+	lockedFor(t, "a device that never tried", st.CheckLock(ctx, user, tablet, "482913"), 9*time.Minute)
+	// And 9 minutes after that every count has ended.
+	later(t, st, user, 9*time.Minute)
+	if err := st.CheckLock(ctx, user, tv, "482913"); err != nil {
+		t.Fatalf("the right code when every time is up: %v", err)
+	}
+	wrong(t, "a wrong try when every time is up", st.CheckLock(ctx, user, tablet, "0000"), 4)
+
+	// Nine wrong tries, then 15 minutes: the next is the first again.
+	setCode(t, st, user, "482913")
+	for i := range 9 {
+		wrongs(madeUp(i), 1)
+	}
+	later(t, st, user, 15*time.Minute)
+	wrong(t, "a wrong try 15 minutes after the ninth", st.CheckLock(ctx, user, madeUp(9), "0000"), 4)
+
+	// A right code ends its device's count, and those tries are not the
+	// account's any more: four wrong and the right one, twice over, and
+	// nine wrong tries from other devices are all still taken.
+	setCode(t, st, user, "482913")
+	for range 2 {
+		wrongs(tv, 4)
+		if err := st.CheckLock(ctx, user, tv, "482913"); err != nil {
+			t.Fatalf("the right code after four wrong: %v", err)
+		}
+	}
+	for i := range 9 {
+		wrongs(madeUp(i), 1)
+	}
+	if rows, tries := countsOf(t, st, user); rows != 9 || tries != 9 {
+		t.Errorf("%d counts with %d tries, want the nine of the other devices", rows, tries)
+	}
+	// The right code as the account's tenth try: taken, twice over, and no
+	// time without tries is left behind; a wrong code then is the tenth.
+	for _, device := range []string{tablet, tv} {
+		if err := st.CheckLock(ctx, user, device, "482913"); err != nil {
+			t.Fatalf("the right code as the tenth try: %v", err)
+		}
+	}
+	if wait := locked(t, "a wrong code as the tenth try", st.CheckLock(ctx, user, tablet, "0000")); wait != 15*time.Minute {
+		t.Errorf("a wrong code as the tenth try: no try for %v, want the 15 minutes", wait)
+	}
+}
+
+// A count that ended is deleted by the next try, of any account: an account
+// that never comes back leaves no rows.
+func TestPC13CountsThatEndedAreDeleted(t *testing.T) {
+	quickCodes(t)
+	st := testStore(t)
+	ctx := context.Background()
+	setCode(t, st, "swept-gone", "482913")
+	setCode(t, st, "swept-here", "482913")
+	for i := range 3 {
+		wrong(t, "a wrong try", st.CheckLock(ctx, "swept-gone", madeUp(i), "0000"), 4)
+	}
+	wrong(t, "a wrong try", st.CheckLock(ctx, "swept-here", tv, "0000"), 4)
+	later(t, st, "swept-gone", 14*time.Minute)
+	wrong(t, "another account's wrong try, 14 minutes later", st.CheckLock(ctx, "swept-here", tv, "0000"), 3)
+	if rows, _ := countsOf(t, st, "swept-gone"); rows != 3 {
+		t.Errorf("%d counts kept 14 minutes after their last wrong try, want the 3", rows)
+	}
+	later(t, st, "swept-gone", time.Minute)
+	// Any account's try, a right code's too.
+	if err := st.CheckLock(ctx, "swept-here", phone, "482913"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := countsOf(t, st, "swept-gone"); rows != 0 {
+		t.Errorf("%d counts kept 15 minutes after their last wrong try, after another account's try", rows)
+	}
+	if rows, tries := countsOf(t, st, "swept-here"); rows != 1 || tries != 2 {
+		t.Errorf("the other account's own count: %d rows, %d tries; want its 2 tries", rows, tries)
+	}
 }
 
 // atOnce runs each of tries at the same moment and answers what they
@@ -226,7 +497,7 @@ func atOnce(tries []func() error) []error {
 }
 
 // tally sorts what tries at once returned: the tries left of each wrong
-// code, how many were taken for no try, and anything else.
+// code, how many answered that no try is taken, and anything else.
 func tally(errs []error) (left []int, lockedOut int, other []error) {
 	for _, err := range errs {
 		var w *WrongCode
@@ -244,22 +515,21 @@ func tally(errs []error) (left []int, lockedOut int, other []error) {
 	return left, lockedOut, other
 }
 
-// Tries sent at the same moment get no free try: of 24 wrong codes at once
-// five are compared, each the count's next, and the rest are taken for no
-// try; with one try left, one; a wrong current code of a change counts with
-// them.
+// Tries sent at the same moment get no free try. Of 24 wrong codes at once
+// from one device five are taken, each the count's next: four answer their
+// tries left, 4 down to 1, and the count stands at five; with one try left,
+// one is taken; a wrong current code of a change counts with them. Of 30 at
+// once from 30 devices made up for them, ten are taken.
 func TestPC13TriesAtOnceGetNoFreeTry(t *testing.T) {
 	quickCodes(t)
 	st := testStore(t)
 	ctx := context.Background()
-	setCode(t, st, "once-parent", "482913")
-
-	check := func(device string) func() error {
-		return func() error { return st.CheckLock(ctx, "once-parent", device, "0000") }
+	check := func(user, device string) func() error {
+		return func() error { return st.CheckLock(ctx, user, device, "0000") }
 	}
-	change := func(device string) func() error {
+	change := func(user, device string) func() error {
 		return func() error {
-			return st.ChangeLock(ctx, "once-parent", device, code("9999"), code("0000"), false)
+			return st.ChangeLock(ctx, user, device, code("9999"), code("0000"), false)
 		}
 	}
 	many := func(n int, try ...func() error) []func() error {
@@ -270,32 +540,59 @@ func TestPC13TriesAtOnceGetNoFreeTry(t *testing.T) {
 		return out
 	}
 
-	left, lockedOut, other := tally(atOnce(many(24, check(tv))))
-	if len(other) != 0 || lockedOut != 19 || len(left) != 5 || left[0] != 0 || left[1] != 1 || left[2] != 2 || left[3] != 3 || left[4] != 4 {
-		t.Errorf("24 wrong codes at once: compared with %v tries left, %d not taken, %v; want five compared, 0 to 4 left, and 19 not taken", left, lockedOut, other)
+	setCode(t, st, "once-one", "482913")
+	left, lockedOut, other := tally(atOnce(many(24, check("once-one", tv))))
+	if len(other) != 0 || lockedOut != 20 || fmt.Sprint(left) != "[1 2 3 4]" {
+		t.Errorf("24 wrong codes at once: %v tries left, %d answered no try taken, %v; want 1 to 4 left and 20", left, lockedOut, other)
 	}
-	if tries, timed := triesOf(t, st, "once-parent", tv); tries != 5 || !timed {
-		t.Errorf("after them a count of %d, timed %v; want 5 and a time without tries", tries, timed)
+	if rows, tries := countsOf(t, st, "once-one"); rows != 1 || tries != 5 {
+		t.Errorf("after them %d counts with %d tries; want the device's 5, the tries taken", rows, tries)
 	}
-	locked(t, "the right code after them", st.CheckLock(ctx, "once-parent", tv, "482913"))
+	locked(t, "the right code after them", st.CheckLock(ctx, "once-one", tv, "482913"))
 
-	// One try left on the phone: of 12 at once, one is compared.
+	// One try left: of 12 at once, one is taken.
+	setCode(t, st, "once-last", "482913")
 	for range 4 {
-		_ = st.CheckLock(ctx, "once-parent", phone, "0000")
+		_ = st.CheckLock(ctx, "once-last", phone, "0000")
 	}
-	left, lockedOut, other = tally(atOnce(many(12, check(phone))))
-	if len(other) != 0 || lockedOut != 11 || len(left) != 1 || left[0] != 0 {
-		t.Errorf("12 wrong codes at once with one try left: compared with %v left, %d not taken, %v; want one, and 11 not taken", left, lockedOut, other)
+	left, lockedOut, other = tally(atOnce(many(12, check("once-last", phone))))
+	if len(other) != 0 || lockedOut != 12 || len(left) != 0 {
+		t.Errorf("12 wrong codes at once with one try left: %v, %d answered no try taken, %v; want all 12", left, lockedOut, other)
+	}
+	if tries := triesOf(t, st, "once-last", phone); tries != 5 {
+		t.Errorf("after them a count of %d, want 5: one of the 12 taken", tries)
 	}
 
 	// Checks and changes with a wrong current code share the count.
-	left, lockedOut, other = tally(atOnce(many(16, check(tablet), change(tablet))))
-	if len(other) != 0 || lockedOut != 11 || len(left) != 5 {
-		t.Errorf("16 wrong checks and changes at once: %v compared, %d not taken, %v; want 5 and 11", left, lockedOut, other)
+	setCode(t, st, "once-both", "482913")
+	left, lockedOut, other = tally(atOnce(many(16, check("once-both", tablet), change("once-both", tablet))))
+	if len(other) != 0 || lockedOut != 12 || fmt.Sprint(left) != "[1 2 3 4]" {
+		t.Errorf("16 wrong checks and changes at once: %v tries left, %d answered no try taken, %v; want 1 to 4 left and 12", left, lockedOut, other)
 	}
-	if err := st.CheckLock(ctx, "once-parent", "0123456789abcdef0123456789abcdef", "482913"); err != nil {
+	if tries := triesOf(t, st, "once-both", tablet); tries != 5 {
+		t.Errorf("after them a count of %d, want 5", tries)
+	}
+	later(t, st, "once-both", 15*time.Minute)
+	if err := st.CheckLock(ctx, "once-both", tablet, "482913"); err != nil {
 		t.Errorf("the code after wrong changes: %v, want it unchanged", err)
 	}
+
+	// By account: 30 at once, each from a device made up for it. Ten are
+	// taken: nine answer their tries left, the tenth and the 20 not taken
+	// that none is.
+	setCode(t, st, "once-many", "482913")
+	var each []func() error
+	for i := range 30 {
+		each = append(each, check("once-many", madeUp(i)))
+	}
+	left, lockedOut, other = tally(atOnce(each))
+	if len(other) != 0 || lockedOut != 21 || fmt.Sprint(left) != "[1 2 3 4 4 4 4 4 4]" {
+		t.Errorf("30 wrong codes at once from 30 devices: %v tries left, %d answered no try taken, %v; want nine, 1 to 4 left, and 21", left, lockedOut, other)
+	}
+	if rows, tries := countsOf(t, st, "once-many"); rows != 10 || tries != 10 {
+		t.Errorf("after them %d counts with %d tries; want 10 of 1, the tries taken", rows, tries)
+	}
+	locked(t, "the right code from another device after them", st.CheckLock(ctx, "once-many", tv, "482913"))
 }
 
 // While a code is set, a change takes the current code or a fresh sign-in: a
@@ -328,7 +625,7 @@ func TestPC13AChangeTakesTheCurrentCodeOrAFreshSignIn(t *testing.T) {
 			t.Errorf("%s with neither: %v, want ErrCurrentNeeded", what, err)
 		}
 	}
-	if tries, _ := triesOf(t, st, user, tv); tries != -1 {
+	if tries := triesOf(t, st, user, tv); tries != -1 {
 		t.Errorf("a change with neither counted %d tries", tries)
 	}
 	is("after a change with neither", "1234")
@@ -345,7 +642,7 @@ func TestPC13AChangeTakesTheCurrentCodeOrAFreshSignIn(t *testing.T) {
 	if err := st.ChangeLock(ctx, user, tv, code("5678"), code("1234"), false); err != nil {
 		t.Fatalf("a change with the current code: %v", err)
 	}
-	if tries, _ := triesOf(t, st, user, tv); tries != -1 {
+	if tries := triesOf(t, st, user, tv); tries != -1 {
 		t.Errorf("after the right current code a count of %d is kept", tries)
 	}
 	if after, _ := st.LockOf(ctx, user); !after.Set || after.SetAt.Before(before.SetAt) {
@@ -379,7 +676,7 @@ func TestPC13AChangeTakesTheCurrentCodeOrAFreshSignIn(t *testing.T) {
 	if err := st.CheckLock(ctx, user, tablet, "2468"); !errors.Is(err, ErrNoCode) {
 		t.Errorf("a check without a code: %v, want ErrNoCode", err)
 	}
-	if tries, _ := triesOf(t, st, user, tablet); tries != -1 {
+	if tries := triesOf(t, st, user, tablet); tries != -1 {
 		t.Errorf("a check without a code counted %d tries", tries)
 	}
 	if err := st.ChangeLock(ctx, user, tv, nil, nil, false); err != nil {
@@ -463,10 +760,10 @@ func TestPC13TheCodeGoesWithTheAccount(t *testing.T) {
 	ctx := context.Background()
 	rows := func(user string) (codes, counts int) {
 		t.Helper()
-		if err := st.p.QueryRow(ctx, `SELECT (SELECT count(*) FROM account_locks WHERE user_id = $1),
-			(SELECT count(*) FROM account_lock_tries WHERE user_id = $1)`, user).Scan(&codes, &counts); err != nil {
+		if err := st.p.QueryRow(ctx, `SELECT count(*) FROM account_locks WHERE user_id = $1`, user).Scan(&codes); err != nil {
 			t.Fatal(err)
 		}
+		counts, _ = countsOf(t, st, user)
 		return codes, counts
 	}
 	for _, user := range []string{"gone-kid", "gone-parent"} {
@@ -511,8 +808,8 @@ func TestPC13TheCodeGoesWithTheAccount(t *testing.T) {
 	}
 }
 
-// An admin's clearing removes the code, also where there is none; the counts
-// of wrong tries stay.
+// An admin's clearing removes the code, also where there is none, and
+// nobody else's.
 func TestPC13AnAdminClearsTheCode(t *testing.T) {
 	quickCodes(t)
 	st := testStore(t)
@@ -520,6 +817,7 @@ func TestPC13AnAdminClearsTheCode(t *testing.T) {
 	setCode(t, st, "clear-parent", "482913")
 	setCode(t, st, "clear-other", "482913")
 	wrong(t, "a wrong try", st.CheckLock(ctx, "clear-parent", tv, "0000"), 4)
+	wrong(t, "another account's wrong try", st.CheckLock(ctx, "clear-other", tv, "0000"), 4)
 	for range 2 {
 		if err := st.ClearLock(ctx, "clear-parent"); err != nil {
 			t.Fatalf("clearing: %v", err)
@@ -531,11 +829,11 @@ func TestPC13AnAdminClearsTheCode(t *testing.T) {
 	if err := st.CheckLock(ctx, "clear-parent", tv, "482913"); !errors.Is(err, ErrNoCode) {
 		t.Errorf("a check after clearing: %v, want ErrNoCode", err)
 	}
-	if tries, _ := triesOf(t, st, "clear-parent", tv); tries != 1 {
-		t.Errorf("after clearing a count of %d is kept, want the 1 there was", tries)
-	}
 	if state, _ := st.LockOf(ctx, "clear-other"); !state.Set {
 		t.Error("clearing one account's code cleared another's")
+	}
+	if tries := triesOf(t, st, "clear-other", tv); tries != 1 {
+		t.Errorf("clearing one account's code left another's count at %d, want its 1", tries)
 	}
 	// The person sets a new one, with nothing: there is none.
 	if err := st.ChangeLock(ctx, "clear-parent", tv, code("2468"), nil, false); err != nil {

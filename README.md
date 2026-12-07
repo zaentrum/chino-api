@@ -247,30 +247,47 @@ are:
 | Answer | When |
 |---|---|
 | `400 {"error": "code_form", "detail": "…"}` | `code` or `current` is not a string of 4 to 8 digits, or a change does not name `code`; this is no try |
-| `403 {"error": "wrong_code", "values": {"triesLeft": 3}, "detail": "…"}` | a wrong `code` to the check, or a wrong `current`: the tries the device has left, 4 down to 0 |
-| `429 {"error": "locked", "values": {"retryAfterSeconds": 900}, "detail": "…"}`, with `Retry-After` | the device sent 5 wrong codes for this account: no try is taken for 15 minutes |
+| `403 {"error": "wrong_code", "values": {"triesLeft": 3}, "detail": "…"}` | a wrong `code` to the check, or a wrong `current`: the tries left before none is taken, 4 down to 1 |
+| `429 {"error": "locked", "values": {"retryAfterSeconds": 900}, "detail": "…"}`, with `Retry-After` | the fifth wrong code of a device, or the tenth of all the account's devices, and every try for 15 minutes after it: no try is taken |
 | `409 {"error": "no_code", "detail": "…"}` | the check, for an account without a code: it is chosen without one |
 | `403 {"error": "current_needed", "detail": "…"}` | a change while a code is set, with neither `current` nor a fresh sign-in; this is no try |
 | `bad json`, or a line about `device`, as plain text, `400` | a body that is no JSON object, names a field twice or is longer than 1024 bytes; a `device` that is not 32 hex digits |
+| a line of plain text, `401` | no bearer, or one in the URL: these four routes take the bearer in the `Authorization` header alone and refuse the deprecated `?token=`, also where a header came with it |
 
 - **Wrong tries** are counted by account and device (migration 009,
-  `account_lock_tries`). A try is counted before the code is compared, so
-  tries sent at the same moment get no free one, and a caller who goes before
-  the answer has used the try. After 5 wrong tries every check, and every
-  change with a `current`, answers `429` for 15 minutes on the database's
-  clock, whatever is sent: a right code is not compared either. Then the
-  count starts again. A right code sets the count to nothing.
+  `account_lock_tries`). The first four answer `403` with the tries left; the
+  fifth answers `429` itself, and from then every check from that device, and
+  every change with a `current`, answers `429` for 15 minutes on the
+  database's clock, whatever is sent: a right code is not compared either.
+- **By account as well.** The wrong tries of all an account's devices are
+  added up: the tenth answers `429`, and no try is taken from any device of
+  the account for 15 minutes. So a caller that makes up a device for every
+  try has ten tries, not five for each; an account leaves at most ten rows
+  and has at most ten wrong codes compared before it waits.
+  `retryAfterSeconds` is the time to the later end where both a device and
+  the account wait, and `triesLeft` the fewer of the device's and the
+  account's.
+- **A count ends** with a right code from its device; with every count of the
+  account when the code is set, changed or removed, or an admin clears it;
+  and by itself, 15 minutes after its last wrong try, when the next try of
+  any account deletes its row. So a count left from before never leaves a
+  new code with fewer than its five tries.
+- **Tries at once.** A try is counted before the code is compared, in a
+  transaction that holds the account's row: tries sent at the same moment,
+  from one device or many, are the counts' next ones, none is compared past
+  the last, and a caller who goes before the answer has used the try.
 - **A change** needs `current` while a code is set, unless the bearer's
-  sign-in is fresh: its `auth_time` claim is at most 5 minutes before now, and
-  not after it. That is the sign-in's time, not the token's: a token an app
-  renewed is no fresher than the sign-in it goes back to, and one without the
-  claim is of no fresh sign-in. A fresh sign-in takes no try and sets the
-  device's count to nothing, as a right code does, so someone who forgot the
-  code signs in again and chooses a new one. A `current` that is sent is
-  checked with a fresh sign-in too. An account without a code takes a first
-  one as it comes.
-- **An admin** sees whether a code is set, never the code, and clears it;
-  the counts of wrong tries stay as they are.
+  sign-in is fresh: its `auth_time` claim is at most 5 minutes before the
+  server's clock; one up to a minute after it, an issuer's clock that runs
+  ahead, counts as now, and one further ahead is not fresh. That is the
+  sign-in's time, not the token's: a token an app renewed is no fresher than
+  the sign-in it goes back to, and one without the claim is of no fresh
+  sign-in. A fresh sign-in takes no try, so it passes while none is taken:
+  someone who forgot the code signs in again and chooses a new one. A
+  `current` that is sent is checked with a fresh sign-in too. An account
+  without a code takes a first one as it comes.
+- **An admin** sees whether a code is set, never the code, and clears it,
+  which ends every count of the account.
 - **Once the account's deletion has begun** the lock's writes answer `401`
   `account_deleted`, as every write of the person's.
 - **Without a database** the four routes answer `503`.

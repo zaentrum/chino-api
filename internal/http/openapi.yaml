@@ -237,11 +237,14 @@ paths:
         with the account, and never answers it. code sets or changes the
         code; null removes it. While a code is set, the change takes the
         current one, or a bearer whose sign-in (its auth_time claim) is at
-        most 5 minutes old, which stands in for it and takes no try; a
-        current code that is sent is checked with such a bearer too. An
-        account without a code takes a first one as it comes. A wrong current
-        code is a wrong try, counted with those of the check, by account and
-        device.
+        most 5 minutes old, which stands in for it and takes no try, so it
+        passes while no try is taken; an auth_time up to a minute after the
+        server's clock counts as now. A current code that is sent is checked
+        with such a bearer too. An account without a code takes a first one
+        as it comes. A wrong current code is a wrong try, counted with those
+        of the check. A change that is written ends every count of the
+        account's wrong tries. The bearer comes in the Authorization header:
+        the deprecated ?token= is refused here.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -265,11 +268,11 @@ paths:
               example: { error: code_form, detail: a code is 4 to 8 digits }
             text/plain:
               schema: { type: string, example: bad json }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/LockUnauthorized" }
         "403":
           description: >-
             wrong_code: current is not the account's code; values.triesLeft
-            says how many tries the device has left, 4 down to 0, and nothing
+            says how many tries are left, 4 down to 1, and nothing
             changed. current_needed: the account has a code, and the change
             came with neither current nor a sign-in at most 5 minutes old;
             this is no try.
@@ -296,11 +299,19 @@ paths:
       description: >-
         For an app, with the bearer of the account a person chooses on a
         device that holds several: the app makes the account the active one
-        only after 204. A wrong code is counted by account and device. After
-        5 wrong tries no try is taken for 15 minutes, on the server's clock:
-        every check, and every change with a current code, answers 429 then,
-        a right code as a wrong one, and nothing is compared. Then the count
-        starts again; a right code sets it to nothing.
+        only after 204. A wrong code is counted by account and device: the
+        first four answer 403 with the tries left, and the fifth 429. From
+        then no try is taken from that device for 15 minutes, on the server's
+        clock: every check, and every change with a current code, answers
+        429, a right code as a wrong one, and nothing is compared. The wrong
+        tries of all the account's devices are counted together as well: the
+        tenth answers 429, and no try is taken from any device of the account
+        for 15 minutes, so a caller that makes up a device for every try has
+        ten tries, not five for each. A count ends with a right code from its
+        device; with every count of the account when the code is set, changed
+        or removed, or an admin clears it; and by itself, 15 minutes after
+        its last wrong try. The bearer comes in the Authorization header: the
+        deprecated ?token= is refused here.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -321,11 +332,13 @@ paths:
               example: { error: code_form, detail: a code is 4 to 8 digits }
             text/plain:
               schema: { type: string, example: bad json }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/LockUnauthorized" }
         "403":
           description: >-
             wrong_code: not the account's code; values.triesLeft says how
-            many tries the device has left, 4 down to 0.
+            many tries are left before none is taken, from this device or
+            from the account's devices together, whichever is fewer: 4 down
+            to 1.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LockRefusal" }
@@ -1748,7 +1761,7 @@ paths:
                 none:
                   value: { set: false }
         "401":
-          description: No bearer, or one that is not valid
+          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
         "403":
           description: The bearer does not carry the admin role
         "503":
@@ -1757,14 +1770,14 @@ paths:
       summary: Clear an account's code (admin)
       description: >-
         For an admin, for a person who forgot their code: the account then
-        opens without one until the person sets a new one. The counts of
-        wrong tries stay as they are.
+        opens without one until the person sets a new one. Every count of
+        the account's wrong tries ends with it.
       security: [{ bearerAuth: [] }]
       responses:
         "204":
           description: The code is cleared; also when there was none
         "401":
-          description: No bearer, or one that is not valid
+          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
         "403":
           description: The bearer does not carry the admin role
         "503":
@@ -1849,10 +1862,12 @@ components:
           schema: { type: string, example: account busy }
     LockedOut:
       description: >-
-        locked: the device has sent 5 wrong codes for this account, and no
-        try is taken for 15 minutes from the fifth, whatever is sent: a right
-        code is not compared either. values.retryAfterSeconds and Retry-After
-        say how long is left.
+        locked: no try is taken. The device has sent 5 wrong codes for this
+        account, or the account's devices 10 together; this is the answer to
+        the fifth and the tenth themselves, and to everything sent for 15
+        minutes after it: a right code is not compared either.
+        values.retryAfterSeconds and Retry-After say how long is left, to the
+        later end where both the device and the account wait.
       headers:
         Retry-After:
           description: Seconds until a try is taken again
@@ -1861,6 +1876,18 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/LockRefusal" }
           example: { error: locked, values: { retryAfterSeconds: 900 }, detail: "too many wrong codes: no try is taken until the time is up" }
+    LockUnauthorized:
+      description: >-
+        No bearer, one that is not valid, or one in the URL, as plain text:
+        the lock's routes take the bearer in the Authorization header alone,
+        and refuse the deprecated ?token= also where a header came with it.
+        Or account_deleted, a write for an account whose deletion has begun.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/AccountDeleted" }
+          example: { error: account_deleted, detail: "the account's deletion has begun: nothing more is kept for it" }
+        text/plain:
+          schema: { type: string, example: "missing bearer token: this route takes none in the URL" }
     Unauthorized:
       description: >-
         No bearer, or one that is not valid, as plain text; or account_deleted,
@@ -2394,7 +2421,8 @@ components:
           pattern: "^[0-9]{4,8}$"
           description: >-
             The code as it is now: needed while a code is set, unless the
-            bearer's sign-in is at most 5 minutes old
+            bearer's sign-in is at most 5 minutes old; checked where it is
+            sent
         device:
           type: string
           pattern: "^[0-9a-fA-F]{32}$"
@@ -2424,7 +2452,7 @@ components:
           type: object
           description: wrong_code and locked alone
           properties:
-            triesLeft: { type: integer, description: "wrong_code: the tries the device has left, 4 down to 0" }
+            triesLeft: { type: integer, description: "wrong_code: the tries left before none is taken, 4 down to 1" }
             retryAfterSeconds: { type: integer, description: "locked: the seconds until a try is taken again, 900 down to 1" }
         detail: { type: string }
     LockSet:

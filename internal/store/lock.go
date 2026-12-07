@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -15,32 +14,54 @@ import (
 // code of 4 to 8 digits, which an app asks for where several accounts share
 // a device. chino-api keeps the code as a salted hash, bcrypt at lockCost,
 // by the account's subject, with when it was set (account_locks), and counts
-// the wrong tries by account and device (account_lock_tries). Both go with
-// the account (DeleteUserData), and nothing is kept for one whose deletion
-// has begun: every write here runs in asAccount.
+// the wrong tries (account_lock_tries). Both go with the account
+// (DeleteUserData), and nothing is kept for one whose deletion has begun:
+// every write of a person's here runs in asAccount.
 //
 // Neither the code nor its hash leaves this file. What it answers is whether
 // a code is set and since when (LockOf), and whether a code sent is the one
 // kept (CheckLock, ChangeLock); its errors name the case and never carry
 // what was sent or what is kept.
 //
-// A try is counted before it is compared (takeTry): it takes the row of its
-// account and device and writes the count in one transaction, committed
-// before the hash is looked at. So two tries sent at the same moment are the
-// count's next two, neither is compared past the last, and a caller who goes
-// before the answer has used the try all the same. The code is then compared
-// in bcrypt's own constant time, with no transaction and no connection held,
-// and a right one sets the count to nothing.
+// The counts. Wrong tries are counted by account and device: how many, and
+// when the last was. A count ends, and its row goes,
 //
-// After LockTries wrong tries no try is taken for LockedFor, measured on the
-// database's clock: a right code is not compared either, so the answer is
-// the same whatever was sent. Then the count starts again.
+//   - with a right code from its device;
+//   - with every other count of the account, when the code is set, changed
+//     or removed, or an admin clears it;
+//   - by itself, LockedFor after its last wrong try: from then it counts as
+//     none, and the next try of any account deletes it (sweepTries).
+//
+// After LockTries wrong tries from a device no try from it is taken until
+// its count ends, LockedFor after the last of them. The counts of an
+// account's devices that have not ended are also added up: when they are
+// LockAccountTries, no try is taken from any device of the account for
+// LockedFor (account_locks.locked_until). So a caller who makes up a device
+// for each try has ten tries, not five for each device; an account leaves at
+// most ten rows here, and has at most ten wrong codes compared, before it
+// waits. Every time is the database's.
+//
+// A try is counted before it is compared (takeTry): one transaction holds
+// the account's row, reads its counts and writes the try into them, and is
+// committed before the hash is looked at. So tries sent at the same moment,
+// from one device or from many, are the counts' next ones, none is compared
+// past the last, and a caller who goes before the answer has used the try
+// all the same. The code is then compared in bcrypt's own constant time,
+// with no transaction and no connection held. While no try is taken, a right
+// code is not compared either: the answer is the same whatever was sent.
+//
+// Every transaction here takes the account's row before the rows of its
+// counts, so that two of them never wait on each other.
 
 const (
 	// LockTries is how many wrong tries an account's code takes from one
-	// device before none is taken for LockedFor.
+	// device before none is taken from it until its count ends.
 	LockTries = 5
-	// LockedFor is how long no try is taken after LockTries wrong ones.
+	// LockAccountTries is how many wrong tries an account's code takes from
+	// all its devices together before none is taken from any of them.
+	LockAccountTries = 10
+	// LockedFor is how long after its last wrong try a count ends, and so how
+	// long no try is taken after the last one a device or an account had.
 	LockedFor = 15 * time.Minute
 	// lockRounds is how often a change is tried where another change of the
 	// same account's code keeps coming between its look and its write.
@@ -71,13 +92,16 @@ var errLockMoved = errors.New("the account's code changed meanwhile")
 var errNoDatabase = errors.New("no database")
 
 // WrongCode: the code sent is not the account's. TriesLeft is how many tries
-// the device has left before none is taken; 0 for the last one.
+// are left before none is taken, from this device or from the account's
+// devices together, whichever is fewer: 1 or more.
 type WrongCode struct{ TriesLeft int }
 
 func (*WrongCode) Error() string { return "wrong code" }
 
-// LockedOut: the device has sent LockTries wrong codes, and no try is taken
-// for RetryAfter more, in whole seconds, 1 or more.
+// LockedOut: no try is taken for RetryAfter more, in whole seconds, 1 or
+// more: the device has sent LockTries wrong codes, or the account's devices
+// LockAccountTries together. It is also the answer to the wrong code that
+// was the last of them, with LockedFor.
 type LockedOut struct{ RetryAfter time.Duration }
 
 func (*LockedOut) Error() string { return "locked out" }
@@ -108,21 +132,34 @@ func (s *Store) LockOf(ctx context.Context, userID string) (LockState, error) {
 
 // CheckLock is nil where code is userID's code, sent from device, and the
 // count of that device's wrong tries is nothing again. Else ErrNoCode for an
-// account without a code, *WrongCode for another code, and *LockedOut where
-// no try is taken, whatever code is: it is not compared then.
+// account without a code, *WrongCode for another code, and *LockedOut for
+// the wrong code that is the last one taken and wherever no try is taken,
+// whatever code is: it is not compared then.
 func (s *Store) CheckLock(ctx context.Context, userID, device, code string) error {
 	if s == nil || s.p == nil || userID == "" {
 		return errNoDatabase
 	}
-	hash, n, err := s.takeTry(ctx, userID, device)
+	t, err := s.takeTry(ctx, userID, device)
 	if err != nil {
 		return err
 	}
-	if !matches(hash, code) {
-		return &WrongCode{TriesLeft: LockTries - n}
+	if !matches(t.hash, code) {
+		return t.wrong()
 	}
 	return s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-		return forgetTries(ctx, tx, userID, device)
+		// The account's row, held as takeTry holds it: a try taken at the
+		// same moment reads the counts this leaves. A right code is no wrong
+		// try, so the account's time without tries, where this try began
+		// it, is taken back.
+		if _, err := tx.Exec(ctx,
+			`UPDATE account_locks
+			 SET locked_until = CASE WHEN locked_until = $2::timestamptz THEN NULL ELSE locked_until END
+			 WHERE user_id = $1`, userID, t.until); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`DELETE FROM account_lock_tries WHERE user_id = $1 AND device = $2`, userID, device)
+		return err
 	})
 }
 
@@ -130,11 +167,11 @@ func (s *Store) CheckLock(ctx context.Context, userID, device, code string) erro
 // While a code is set, the change needs the current one or a sign-in that
 // is fresh: a current that is sent is a try from device, counted and
 // answered as CheckLock's (*WrongCode, *LockedOut), fresh or not; without
-// it, fresh stands in for the code and takes no try, and a change that is
-// not fresh is ErrCurrentNeeded. Either sets the count of device to
-// nothing, as a right code does. An account without a code takes a first
-// one as it comes. ErrAccountDeleted once the account's deletion has begun,
-// for a change of nothing too (asAccount).
+// it, fresh stands in for the code and takes no try, so it passes while none
+// is taken, and a change that is not fresh is ErrCurrentNeeded. An account
+// without a code takes a first one as it comes. A change that is written
+// ends every count of the account. ErrAccountDeleted once the account's
+// deletion has begun, for a change of nothing too (asAccount).
 func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, current *string, fresh bool) error {
 	if s == nil || s.p == nil || userID == "" {
 		return errNoDatabase
@@ -154,17 +191,17 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 		switch {
 		case !set:
 		case byCurrent:
-			var n int
-			kept, n, err = s.takeTry(ctx, userID, device)
+			t, err := s.takeTry(ctx, userID, device)
 			if errors.Is(err, ErrNoCode) {
 				continue // removed since the look
 			}
 			if err != nil {
 				return err
 			}
-			if !matches(kept, *current) {
-				return &WrongCode{TriesLeft: LockTries - n}
+			if !matches(t.hash, *current) {
+				return t.wrong()
 			}
+			kept = t.hash
 		case !fresh:
 			return ErrCurrentNeeded
 		}
@@ -177,41 +214,43 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 			}
 			hash = string(made)
 		}
+		// The write, and whether it is only for the code that was looked
+		// at: one that writes no row then has found another.
+		var (
+			write string
+			args  = []any{userID}
+			seen  bool
+		)
+		switch {
+		case !set && code == nil:
+			// No code, and none to remove.
+		case !set:
+			write, args, seen = `INSERT INTO account_locks (user_id, code_hash, set_at) VALUES ($1, $2, now())
+				ON CONFLICT (user_id) DO NOTHING`, append(args, hash), true
+		case byCurrent && code == nil:
+			write, args, seen = `DELETE FROM account_locks WHERE user_id = $1 AND code_hash = $2`, append(args, kept), true
+		case byCurrent:
+			write, args, seen = `UPDATE account_locks SET code_hash = $3, set_at = now(), locked_until = NULL
+				WHERE user_id = $1 AND code_hash = $2`, append(args, kept, hash), true
+		case code == nil:
+			write = `DELETE FROM account_locks WHERE user_id = $1`
+		default:
+			write, args = `INSERT INTO account_locks (user_id, code_hash, set_at) VALUES ($1, $2, now())
+				ON CONFLICT (user_id) DO UPDATE
+				  SET code_hash = EXCLUDED.code_hash, set_at = EXCLUDED.set_at, locked_until = NULL`, append(args, hash)
+		}
 		err = s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-			if !set {
-				if code == nil {
-					return nil // no code, and none to remove
-				}
-				tag, err := tx.Exec(ctx,
-					`INSERT INTO account_locks (user_id, code_hash, set_at) VALUES ($1, $2, now())
-					 ON CONFLICT (user_id) DO NOTHING`, userID, hash)
-				return written(tag, err)
+			if write == "" {
+				return nil
 			}
-			// By the current code or a fresh sign-in: the device's count is
-			// nothing.
-			if err := forgetTries(ctx, tx, userID, device); err != nil {
+			tag, err := tx.Exec(ctx, write, args...)
+			if err != nil {
 				return err
 			}
-			switch {
-			case byCurrent && code == nil:
-				tag, err := tx.Exec(ctx,
-					`DELETE FROM account_locks WHERE user_id = $1 AND code_hash = $2`, userID, kept)
-				return written(tag, err)
-			case byCurrent:
-				tag, err := tx.Exec(ctx,
-					`UPDATE account_locks SET code_hash = $3, set_at = now()
-					 WHERE user_id = $1 AND code_hash = $2`, userID, kept, hash)
-				return written(tag, err)
-			case code == nil:
-				_, err := tx.Exec(ctx, `DELETE FROM account_locks WHERE user_id = $1`, userID)
-				return err
-			default:
-				_, err := tx.Exec(ctx,
-					`INSERT INTO account_locks (user_id, code_hash, set_at) VALUES ($1, $2, now())
-					 ON CONFLICT (user_id) DO UPDATE
-					   SET code_hash = EXCLUDED.code_hash, set_at = EXCLUDED.set_at`, userID, hash)
-				return err
+			if seen && tag.RowsAffected() == 0 {
+				return errLockMoved
 			}
+			return endCounts(ctx, tx, userID)
 		})
 		if !errors.Is(err, errLockMoved) {
 			return err
@@ -220,16 +259,18 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 	return errors.New("the account's code was changed by another request each time this one looked")
 }
 
-// ClearLock removes userID's code, for an admin: nil where there was none
-// too, and for an account whose deletion has begun, whose code went with it.
-// The counts of wrong tries stay.
+// ClearLock removes userID's code, for an admin, and ends every count of the
+// account: nil where there was none too, and for an account whose deletion
+// has begun, whose code went with it.
 func (s *Store) ClearLock(ctx context.Context, userID string) error {
 	if s == nil || s.p == nil || userID == "" {
 		return errNoDatabase
 	}
 	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM account_locks WHERE user_id = $1`, userID)
-		return err
+		if _, err := tx.Exec(ctx, `DELETE FROM account_locks WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		return endCounts(ctx, tx, userID)
 	})
 	if errors.Is(err, ErrAccountDeleted) {
 		return nil
@@ -237,73 +278,119 @@ func (s *Store) ClearLock(ctx context.Context, userID string) error {
 	return err
 }
 
-// takeTry counts a try at userID's code from device, before it is compared,
-// and answers the hash to compare it with and which try it is, 1 to
-// LockTries. ErrNoCode for an account without a code, which counts nothing;
-// *LockedOut while no try is taken. The LockTries-th try starts that time as
-// it is taken: should it be the right code, the count goes with it.
-func (s *Store) takeTry(ctx context.Context, userID, device string) (hash string, n int, err error) {
-	err = s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT code_hash FROM account_locks WHERE user_id = $1`, userID).Scan(&hash)
+// endCounts ends every count of userID's wrong tries. The account's time
+// without tries goes with the row of its code, or is taken off it by the
+// statement that wrote the new one.
+func endCounts(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM account_lock_tries WHERE user_id = $1`, userID)
+	return err
+}
+
+// sweepTries deletes the counts that ended, those whose last wrong try is $1
+// seconds ago or more, of every account, passing over a row another
+// transaction holds: it never waits.
+const sweepTries = `DELETE FROM account_lock_tries
+	WHERE (user_id, device) IN (
+	  SELECT user_id, device FROM account_lock_tries
+	  WHERE tried_at <= now() - $1::bigint * interval '1 second'
+	  FOR UPDATE SKIP LOCKED)`
+
+// taken is a try that was taken: the hash to compare it with; how many tries
+// are left after it, should it be wrong, 0 where it is the last one; and the
+// account's time without tries, where this try began it.
+type taken struct {
+	hash  string
+	left  int
+	until *time.Time
+}
+
+// wrong is what a taken try that was not the code answers: the tries left,
+// or, for the last one, that none is taken for LockedFor from it.
+func (t taken) wrong() error {
+	if t.left <= 0 {
+		return &LockedOut{RetryAfter: LockedFor}
+	}
+	return &WrongCode{TriesLeft: t.left}
+}
+
+// takeTry counts a try at userID's code from device, before it is compared.
+// ErrNoCode for an account without a code, which counts nothing; *LockedOut
+// while no try is taken, from the device or from the account, with the time
+// to the later end of the two. The try that is the device's LockTries-th or
+// the account's LockAccountTries-th starts that time as it is taken: should
+// it be the right code, CheckLock and ChangeLock take it back.
+func (s *Store) takeTry(ctx context.Context, userID, device string) (taken, error) {
+	// The counts that ended go, in a statement of its own: it holds no row
+	// while this try waits for another.
+	if _, err := s.p.Exec(ctx, sweepTries, lockedSeconds); err != nil {
+		return taken{}, err
+	}
+	var (
+		t    taken
+		wait float64 // seconds for which no try is taken; 0 where this one is
+	)
+	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
+		// The account's row, held from here to the transaction's end: a try
+		// sent at the same moment, from any device, waits on it, and reads
+		// the counts this one leaves.
+		var account float64 // what is left of the account's time without tries
+		err := tx.QueryRow(ctx,
+			`SELECT code_hash, COALESCE(extract(epoch FROM locked_until - now()), 0)::float8
+			 FROM account_locks WHERE user_id = $1 FOR UPDATE`, userID).Scan(&t.hash, &account)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoCode
 		}
 		if err != nil {
 			return err
 		}
-		// The row of this account and device, made where there is none, and
-		// held from here to the transaction's end: a try sent at the same
-		// moment waits on it, and reads the count this one leaves.
+		// The counts that have not ended: of all the account's devices, and
+		// of this one, with what is left of its time.
 		var (
-			tries int
-			timed bool    // a time without tries was set
-			left  float64 // what is left of it, in seconds
+			all, mine int
+			left      float64
 		)
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO account_lock_tries AS t (user_id, device, tries) VALUES ($1, $2, 0)
-			 ON CONFLICT (user_id, device) DO UPDATE SET tries = t.tries
-			 RETURNING tries, locked_until IS NOT NULL,
-			           COALESCE(extract(epoch FROM locked_until - now()), 0)::float8`,
-			userID, device).Scan(&tries, &timed, &left); err != nil {
+			`SELECT COALESCE(sum(tries), 0)::int,
+			        COALESCE(sum(tries) FILTER (WHERE device = $2), 0)::int,
+			        COALESCE(max(extract(epoch FROM tried_at - now()) + $3::bigint) FILTER (WHERE device = $2), 0)::float8
+			 FROM account_lock_tries
+			 WHERE user_id = $1 AND tried_at > now() - $3::bigint * interval '1 second'`,
+			userID, device, lockedSeconds).Scan(&all, &mine, &left); err != nil {
 			return err
 		}
-		if left > 0 {
-			return &LockedOut{RetryAfter: time.Duration(math.Ceil(left)) * time.Second}
+		if mine < LockTries {
+			left = 0
 		}
-		if timed {
-			tries = 0 // the time is up: the count starts again
+		if wait = math.Max(account, left); wait > 0 {
+			return nil
 		}
-		n = tries + 1
-		_, err = tx.Exec(ctx,
-			`UPDATE account_lock_tries
-			 SET tries = $3,
-			     locked_until = CASE WHEN $4::boolean THEN now() + $5::bigint * interval '1 second' END
-			 WHERE user_id = $1 AND device = $2`,
-			userID, device, n, n >= LockTries, lockedSeconds)
-		return err
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO account_lock_tries (user_id, device, tries, tried_at) VALUES ($1, $2, $3, now())
+			 ON CONFLICT (user_id, device) DO UPDATE
+			   SET tries = EXCLUDED.tries, tried_at = EXCLUDED.tried_at`,
+			userID, device, mine+1); err != nil {
+			return err
+		}
+		t.left = min(LockTries-(mine+1), LockAccountTries-(all+1))
+		if all+1 < LockAccountTries {
+			return nil
+		}
+		var until time.Time
+		if err := tx.QueryRow(ctx,
+			`UPDATE account_locks SET locked_until = now() + $2::bigint * interval '1 second'
+			 WHERE user_id = $1 RETURNING locked_until`, userID, lockedSeconds).Scan(&until); err != nil {
+			return err
+		}
+		t.until = &until
+		return nil
 	})
 	if err != nil {
-		return "", 0, err
+		return taken{}, err
 	}
-	return hash, n, nil
-}
-
-// forgetTries sets the count of userID's wrong tries from device to nothing.
-func forgetTries(ctx context.Context, tx pgx.Tx, userID, device string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM account_lock_tries WHERE user_id = $1 AND device = $2`, userID, device)
-	return err
-}
-
-// written is err, or errLockMoved where the statement of tag wrote no row:
-// the code it was to write over was not the one kept any more.
-func written(tag pgconn.CommandTag, err error) error {
-	if err != nil {
-		return err
+	if wait > 0 {
+		return taken{}, &LockedOut{RetryAfter: time.Duration(math.Ceil(wait)) * time.Second}
 	}
-	if tag.RowsAffected() == 0 {
-		return errLockMoved
-	}
-	return nil
+	return t, nil
 }
 
 // matches reports whether code is the code hash was made of: bcrypt hashes

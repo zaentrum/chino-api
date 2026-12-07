@@ -49,9 +49,10 @@ type accountWrite struct {
 }
 
 // accountWrites are every write of a person's - those that add a row, those
-// that remove one or rename a list, a change of no setting, and the
-// account's code, set, tried and removed - each after the write it undoes,
-// and the default list before the writes to it.
+// that remove one or rename a list, and a change of no setting - each after
+// the write it undoes, and the default list before the writes to it; and the
+// account's code, removed, then set and tried, so that it is there after
+// them, as the rows of the others are.
 func accountWrites() []accountWrite {
 	on := true
 	return []accountWrite{
@@ -121,6 +122,9 @@ func accountWrites() []accountWrite {
 			_, err := st.ChangeSettings(ctx, u, SettingsChange{})
 			return err
 		}},
+		{"the account's code removed", func(ctx context.Context, st *Store, u, _ string) error {
+			return st.ChangeLock(ctx, u, phone, nil, nil, true)
+		}},
 		{"the account's code", func(ctx context.Context, st *Store, u, _ string) error {
 			return st.ChangeLock(ctx, u, phone, code("2468"), nil, true)
 		}},
@@ -131,9 +135,6 @@ func accountWrites() []accountWrite {
 				return nil
 			}
 			return err
-		}},
-		{"the account's code removed", func(ctx context.Context, st *Store, u, _ string) error {
-			return st.ChangeLock(ctx, u, phone, nil, nil, true)
 		}},
 	}
 }
