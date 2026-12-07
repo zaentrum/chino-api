@@ -38,6 +38,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/me/continue-watching` | bearer JWT | resume list |
 | `POST /api/v1/me/available` | bearer JWT | which of the titles a client keeps the viewer may watch now, in one request ([below](#downloads)) |
 | `GET /api/v1/me/settings` · `PATCH /api/v1/me/settings` | bearer JWT | the settings the account keeps ([below](#the-accounts-settings)) |
+| `PUT /api/v1/me/lock` · `POST /api/v1/me/lock/check` | bearer JWT | the code that guards the account on a device several accounts share: set, changed or removed, and checked ([below](#the-account-lock)) |
 | `GET /api/v1/me/watchlists` | bearer JWT | named watchlists; with `include=counts` each list's titles by kind ([below](#lists-by-kind)) |
 | `GET /api/v1/me/watchlists/{listId}` | bearer JWT | a list's titles; with `kind=movie` or `kind=series` those of that kind |
 | `GET/POST /api/v1/items/{id}/progress` | bearer JWT | playback progress, a file's ([below](#one-file-several-episodes)); the resume point, none for a finished title ([below](#finished-titles)); a late position never over a newer one ([below](#downloads)) |
@@ -54,6 +55,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | the item's processing steps, from katalog-manager |
 | `DELETE /api/v1/admin/accounts/{sub}/data` | bearer JWT with the admin role and the account deletion token | what chino keeps of an account an admin deletes on the portal's People page, for portal-api |
 | `DELETE /api/v1/admin/accounts/{sub}/deleted?deletion=…` | bearer JWT with the admin role and the account deletion token | that deletion, forgotten, where portal-api then cannot delete the account: the person writes again at once ([below](#deleting-an-account)) |
+| `GET /api/v1/admin/accounts/{sub}/lock` · `DELETE /api/v1/admin/accounts/{sub}/lock` | bearer JWT with the admin role | whether an account has a code and since when, never the code; the code cleared ([below](#the-account-lock)) |
 | `GET /api/v1/items/{id}/play/info` | bearer JWT or stream token | how the item plays for the client's `caps`; a packaged title's `qualities` |
 | `GET /api/v1/items/{id}/play/master.m3u8` | bearer JWT or stream token | the HLS master for the client's `caps` and `q` |
 | `POST /api/v1/items/{id}/play/prewarm` | bearer JWT or stream token | warm the variant the client starts on |
@@ -119,7 +121,8 @@ app that makes accounts to offer it — with `DELETE /api/v1/me` and their
 bearer, in the `Authorization` header (a `?token=` bearer is refused: a link
 someone could be sent). chino-api deletes what it keeps of them — playback
 progress, watch history, named watchlists and their items, likes, the legacy
-watchlist rows, the settings their account keeps — and asks portal-api, with the person's bearer and the
+watchlist rows, the settings their account keeps, their account's code and the
+counts of its wrong tries — and asks portal-api, with the person's bearer and the
 account deletion token (`ACCOUNT_DELETION_TOKEN`, sent as
 `X-Account-Deletion-Token`), to delete their account in the platform's realm
 (`DELETE /api/portal/me`). The rows are deleted in a transaction committed
@@ -218,6 +221,59 @@ or deleting a list answers without one, and `GET /api/config` says
 `features.watchlist_kinds: false`, so the apps leave the setting out. With
 sign-in off (`OIDC_ENABLED=false`) a request has no account: the routes
 answer `401`, and `features.watchlist_kinds` is `false` as well.
+
+### The account lock
+
+A person may guard their account with a code of 4 to 8 digits. Where several
+accounts are signed in on one device, an app asks for the code of the account
+being chosen and has chino-api check it, with that account's bearer; it opens
+the account only after `204`. The code is the account's: one code, on every
+device. chino-api keeps it as a salted hash (bcrypt, cost 10) by the account's
+subject, with when it was set (migration 009, `account_locks`), deletes it
+with the account's data, and never answers it, or the hash: the code comes in
+a request's body alone, and no answer, error or log line carries it.
+
+| Route | For | What it does |
+|---|---|---|
+| `PUT /api/v1/me/lock` | the person, with their own bearer | sets, changes or removes the code: `{"code": "482913", "current": "1234", "device": "…"}`; `code` null removes it. `204` |
+| `POST /api/v1/me/lock/check` | an app, with the bearer of the account being chosen | checks `{"code": "1234", "device": "…"}`: `204` when it is right, `409` `no_code` when the account has none |
+| `GET /api/v1/admin/accounts/{sub}/lock` | an admin | `{"set": true, "setAt": "2026-11-03T18:42:00Z"}`, or `{"set": false}` |
+| `DELETE /api/v1/admin/accounts/{sub}/lock` | an admin | clears the code: `204`, also when there was none |
+
+`device` is the app's installation id, 16 random bytes in hex. The refusals
+are a code, the values it needs and a line for the log, as the settings'
+are:
+
+| Answer | When |
+|---|---|
+| `400 {"error": "code_form", "detail": "…"}` | `code` or `current` is not a string of 4 to 8 digits, or a change does not name `code`; this is no try |
+| `403 {"error": "wrong_code", "values": {"triesLeft": 3}, "detail": "…"}` | a wrong `code` to the check, or a wrong `current`: the tries the device has left, 4 down to 0 |
+| `429 {"error": "locked", "values": {"retryAfterSeconds": 900}, "detail": "…"}`, with `Retry-After` | the device sent 5 wrong codes for this account: no try is taken for 15 minutes |
+| `409 {"error": "no_code", "detail": "…"}` | the check, for an account without a code: it is chosen without one |
+| `403 {"error": "current_needed", "detail": "…"}` | a change while a code is set, with neither `current` nor a fresh sign-in; this is no try |
+| `bad json`, or a line about `device`, as plain text, `400` | a body that is no JSON object, names a field twice or is longer than 1024 bytes; a `device` that is not 32 hex digits |
+
+- **Wrong tries** are counted by account and device (migration 009,
+  `account_lock_tries`). A try is counted before the code is compared, so
+  tries sent at the same moment get no free one, and a caller who goes before
+  the answer has used the try. After 5 wrong tries every check, and every
+  change with a `current`, answers `429` for 15 minutes on the database's
+  clock, whatever is sent: a right code is not compared either. Then the
+  count starts again. A right code sets the count to nothing.
+- **A change** needs `current` while a code is set, unless the bearer's
+  sign-in is fresh: its `auth_time` claim is at most 5 minutes before now, and
+  not after it. That is the sign-in's time, not the token's: a token an app
+  renewed is no fresher than the sign-in it goes back to, and one without the
+  claim is of no fresh sign-in. A fresh sign-in takes no try and sets the
+  device's count to nothing, as a right code does, so someone who forgot the
+  code signs in again and chooses a new one. A `current` that is sent is
+  checked with a fresh sign-in too. An account without a code takes a first
+  one as it comes.
+- **An admin** sees whether a code is set, never the code, and clears it;
+  the counts of wrong tries stay as they are.
+- **Once the account's deletion has begun** the lock's writes answer `401`
+  `account_deleted`, as every write of the person's.
+- **Without a database** the four routes answer `503`.
 
 ### Lists by kind
 

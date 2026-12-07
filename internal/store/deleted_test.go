@@ -49,8 +49,9 @@ type accountWrite struct {
 }
 
 // accountWrites are every write of a person's - those that add a row, those
-// that remove one or rename a list, and a change of no setting - each after
-// the write it undoes, and the default list before the writes to it.
+// that remove one or rename a list, a change of no setting, and the
+// account's code, set, tried and removed - each after the write it undoes,
+// and the default list before the writes to it.
 func accountWrites() []accountWrite {
 	on := true
 	return []accountWrite{
@@ -119,6 +120,20 @@ func accountWrites() []accountWrite {
 		{"a change of no setting", func(ctx context.Context, st *Store, u, _ string) error {
 			_, err := st.ChangeSettings(ctx, u, SettingsChange{})
 			return err
+		}},
+		{"the account's code", func(ctx context.Context, st *Store, u, _ string) error {
+			return st.ChangeLock(ctx, u, phone, code("2468"), nil, true)
+		}},
+		{"a wrong try at the code", func(ctx context.Context, st *Store, u, _ string) error {
+			// A wrong code's answer is the write having gone in.
+			err := st.CheckLock(ctx, u, phone, "0000")
+			if w := (*WrongCode)(nil); errors.As(err, &w) {
+				return nil
+			}
+			return err
+		}},
+		{"the account's code removed", func(ctx context.Context, st *Store, u, _ string) error {
+			return st.ChangeLock(ctx, u, phone, nil, nil, true)
 		}},
 	}
 }
@@ -209,6 +224,7 @@ func keptIDs(t *testing.T, st *Store, userID string) int {
 // deletion's end, and after its commit is refused and adds nothing: each of
 // the writes of a person's.
 func TestAWriteWithNoRowDuringTheDeletionIsRefused(t *testing.T) {
+	quickCodes(t)
 	st := testStore(t)
 	ctx := context.Background()
 	for i, w := range accountWrites() {

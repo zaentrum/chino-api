@@ -105,6 +105,10 @@ func seedUser(t *testing.T, st *Store, userID string) {
 	if _, err := st.ChangeSettings(ctx, userID, SettingsChange{WatchlistByKind: &on}); err != nil {
 		t.Fatal(err)
 	}
+	// The account's code, and a wrong try at it.
+	quickCodes(t)
+	setCode(t, st, userID, "482913")
+	wrong(t, "a wrong try", st.CheckLock(ctx, userID, tv, "0000"), 4)
 }
 
 // rowsOf counts userID's rows in each table.
@@ -112,13 +116,15 @@ func rowsOf(t *testing.T, st *Store, userID string) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	for table, q := range map[string]string{
-		"playback_progress": `SELECT count(*) FROM playback_progress WHERE user_id = $1`,
-		"watched_history":   `SELECT count(*) FROM watched_history WHERE user_id = $1`,
-		"likes":             `SELECT count(*) FROM likes WHERE user_id = $1`,
-		"watchlist":         `SELECT count(*) FROM watchlist WHERE user_id = $1`,
-		"watchlists":        `SELECT count(*) FROM watchlists WHERE user_id = $1`,
-		"watchlist_items":   `SELECT count(*) FROM watchlist_items i JOIN watchlists l ON l.id = i.list_id WHERE l.user_id = $1`,
-		"account_settings":  `SELECT count(*) FROM account_settings WHERE user_id = $1`,
+		"playback_progress":  `SELECT count(*) FROM playback_progress WHERE user_id = $1`,
+		"watched_history":    `SELECT count(*) FROM watched_history WHERE user_id = $1`,
+		"likes":              `SELECT count(*) FROM likes WHERE user_id = $1`,
+		"watchlist":          `SELECT count(*) FROM watchlist WHERE user_id = $1`,
+		"watchlists":         `SELECT count(*) FROM watchlists WHERE user_id = $1`,
+		"watchlist_items":    `SELECT count(*) FROM watchlist_items i JOIN watchlists l ON l.id = i.list_id WHERE l.user_id = $1`,
+		"account_settings":   `SELECT count(*) FROM account_settings WHERE user_id = $1`,
+		"account_locks":      `SELECT count(*) FROM account_locks WHERE user_id = $1`,
+		"account_lock_tries": `SELECT count(*) FROM account_lock_tries WHERE user_id = $1`,
 	} {
 		var n int
 		if err := st.p.QueryRow(context.Background(), q, userID).Scan(&n); err != nil {

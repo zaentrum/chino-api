@@ -9,8 +9,8 @@ import (
 
 // A person's data, deleted: what chino-api keeps of a signed-in person, by
 // their subject — playback progress, watch history, named watchlists and
-// their items, likes, the legacy single-watchlist rows, and the settings
-// their account keeps. The bug-report
+// their items, likes, the legacy single-watchlist rows, the settings
+// their account keeps, and their account's code with its wrong tries. The bug-report
 // ledger (feedback_reports) holds no person's data: a fingerprint and a work
 // package.
 //
@@ -73,6 +73,10 @@ func (s *Store) DeleteUserData(ctx context.Context, userID string) (*Deletion, e
 		{&d.Deleted.Likes, `DELETE FROM likes WHERE user_id = $1`},
 		{&d.Deleted.LegacyWatchlist, `DELETE FROM watchlist WHERE user_id = $1`},
 		{&d.Deleted.Settings, `DELETE FROM account_settings WHERE user_id = $1`},
+		// The account's code and the counts of its wrong tries (lock.go),
+		// which the answer does not count: it says nothing of a code.
+		{new(int64), `DELETE FROM account_lock_tries WHERE user_id = $1`},
+		{new(int64), `DELETE FROM account_locks WHERE user_id = $1`},
 	}
 	for _, step := range steps {
 		tag, err := tx.Exec(ctx, step.sql, userID)

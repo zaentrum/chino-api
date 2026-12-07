@@ -113,6 +113,11 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 			// signs in on (settings.go).
 			r.Get("/me/settings", getSettings(st))
 			r.Patch("/me/settings", patchSettings(st))
+			// The account lock: the person's own code, set, changed or
+			// removed, and checked for an app before the account opens on a
+			// device several accounts share (lock.go).
+			r.Put("/me/lock", putLock(st))
+			r.Post("/me/lock/check", postLockCheck(st))
 			r.Get("/me/continue-watching", continueWatching(st, kc))
 			// Mints a long-lived stream token (TTL 6 h) the player
 			// uses on <video src> URLs so OIDC silent-renew can't
@@ -226,6 +231,10 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 			// The same deletion, forgotten where portal-api then fails to
 			// delete the account itself: the person writes again at once.
 			r.Delete("/admin/accounts/{sub}/deleted", forgetDeletion(st, admin, cfg.AccountDeletionToken))
+			// Admin: whether an account has a code, and clearing it for a
+			// person who forgot it (lock.go).
+			r.Get("/admin/accounts/{sub}/lock", getAccountLock(st, admin))
+			r.Delete("/admin/accounts/{sub}/lock", deleteAccountLock(st, admin))
 		})
 
 		// Live catalog stream (SSE), in its OWN group — the default

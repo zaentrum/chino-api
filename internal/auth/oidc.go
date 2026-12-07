@@ -22,6 +22,7 @@ const (
 	subjectKey ctxKey = iota
 	rolesKey
 	ratingKey
+	signInKey
 )
 
 type Verifier struct {
@@ -259,6 +260,10 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 		ctx = context.WithValue(ctx, rolesKey, realmRoles(tok))
 		if age, capped := maxRatingOf(tok); capped {
 			ctx = WithMaxRating(ctx, age)
+		}
+		// When the person signed in, where the token says it (signin.go).
+		if at, ok := authTimeOf(tok); ok {
+			ctx = context.WithValue(ctx, signInKey, at)
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

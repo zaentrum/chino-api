@@ -226,6 +226,125 @@ paths:
           content:
             text/plain:
               schema: { type: string, example: list not found }
+  /v1/me/lock:
+    put:
+      summary: Set, change or remove the code that guards the signed-in person's account
+      description: >-
+        A person may guard their account with a code of 4 to 8 digits, which
+        an app asks for where several accounts are signed in on one device.
+        The code is the account's: one code, on every device. chino-api keeps
+        it as a salted hash (bcrypt, cost 10) with when it was set, deletes it
+        with the account, and never answers it. code sets or changes the
+        code; null removes it. While a code is set, the change takes the
+        current one, or a bearer whose sign-in (its auth_time claim) is at
+        most 5 minutes old, which stands in for it and takes no try; a
+        current code that is sent is checked with such a bearer too. An
+        account without a code takes a first one as it comes. A wrong current
+        code is a wrong try, counted with those of the check, by account and
+        device.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LockChange" }
+      responses:
+        "204":
+          description: The code is set, changed or removed; removing where there is none is no error
+        "400":
+          description: >-
+            code_form: code or current is not a string of 4 to 8 digits, or
+            code is not named; this is no try. A body that is no JSON object,
+            names a field twice, has more than white space after the object,
+            or is longer than 1024 bytes is answered "bad json", and a device
+            that is not 32 hex digits a line that says so, each as plain
+            text.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockRefusal" }
+              example: { error: code_form, detail: a code is 4 to 8 digits }
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            wrong_code: current is not the account's code; values.triesLeft
+            says how many tries the device has left, 4 down to 0, and nothing
+            changed. current_needed: the account has a code, and the change
+            came with neither current nor a sign-in at most 5 minutes old;
+            this is no try.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockRefusal" }
+              examples:
+                wrong_code:
+                  value: { error: wrong_code, values: { triesLeft: 3 }, detail: that is not the account's code }
+                current_needed:
+                  value: { error: current_needed, detail: "the account has a code: changing it takes the current one, or a sign-in at most 5 minutes old" }
+        "429": { $ref: "#/components/responses/LockedOut" }
+        "503":
+          description: >-
+            A server without a database, which keeps no code, as plain text;
+            or "account busy", with Retry-After, where the request waited on
+            the account's deletion under way.
+          content:
+            text/plain:
+              schema: { type: string, example: "no database: this server keeps no account codes" }
+  /v1/me/lock/check:
+    post:
+      summary: Check the code of the account being chosen
+      description: >-
+        For an app, with the bearer of the account a person chooses on a
+        device that holds several: the app makes the account the active one
+        only after 204. A wrong code is counted by account and device. After
+        5 wrong tries no try is taken for 15 minutes, on the server's clock:
+        every check, and every change with a current code, answers 429 then,
+        a right code as a wrong one, and nothing is compared. Then the count
+        starts again; a right code sets it to nothing.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LockCheck" }
+      responses:
+        "204":
+          description: The code is right
+        "400":
+          description: >-
+            code_form: code is not a string of 4 to 8 digits; this is no try.
+            "bad json" and the device's line as plain text, as for PUT
+            /v1/me/lock.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockRefusal" }
+              example: { error: code_form, detail: a code is 4 to 8 digits }
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            wrong_code: not the account's code; values.triesLeft says how
+            many tries the device has left, 4 down to 0.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockRefusal" }
+              example: { error: wrong_code, values: { triesLeft: 4 }, detail: that is not the account's code }
+        "409":
+          description: "no_code: the account has no code, and is chosen without one"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockRefusal" }
+              example: { error: no_code, detail: "the account has no code: it is chosen without one" }
+        "429": { $ref: "#/components/responses/LockedOut" }
+        "503":
+          description: >-
+            A server without a database, which keeps no code, as plain text;
+            or "account busy", with Retry-After, where the request waited on
+            the account's deletion under way.
+          content:
+            text/plain:
+              schema: { type: string, example: "no database: this server keeps no account codes" }
   /v1/me/available:
     post:
       summary: Which of the titles a client keeps the viewer may watch now
@@ -1604,6 +1723,55 @@ paths:
           description: The bearer does not carry the admin role, or the deletion token is missing or wrong
         "501":
           description: Account deletion is not set up (no ACCOUNT_DELETION_TOKEN)
+  /v1/admin/accounts/{sub}/lock:
+    parameters:
+      - in: path
+        name: sub
+        required: true
+        description: The account's subject (its id in the platform's realm)
+        schema: { type: string }
+    get:
+      summary: Whether an account has a code, and since when (admin)
+      description: >-
+        For an admin: whether the account is guarded by a code and when it
+        was set. Never the code, nor anything made of it.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Whether a code is set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockSet" }
+              examples:
+                set:
+                  value: { set: true, setAt: "2026-11-03T18:42:00Z" }
+                none:
+                  value: { set: false }
+        "401":
+          description: No bearer, or one that is not valid
+        "403":
+          description: The bearer does not carry the admin role
+        "503":
+          description: A server without a database, which keeps no code, as plain text
+    delete:
+      summary: Clear an account's code (admin)
+      description: >-
+        For an admin, for a person who forgot their code: the account then
+        opens without one until the person sets a new one. The counts of
+        wrong tries stay as they are.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204":
+          description: The code is cleared; also when there was none
+        "401":
+          description: No bearer, or one that is not valid
+        "403":
+          description: The bearer does not carry the admin role
+        "503":
+          description: >-
+            A server without a database, which keeps no code, as plain text;
+            or "account busy", with Retry-After, where the request waited on
+            the account's deletion under way.
 components:
   parameters:
     DeletionToken:
@@ -1679,6 +1847,20 @@ components:
       content:
         text/plain:
           schema: { type: string, example: account busy }
+    LockedOut:
+      description: >-
+        locked: the device has sent 5 wrong codes for this account, and no
+        try is taken for 15 minutes from the fifth, whatever is sent: a right
+        code is not compared either. values.retryAfterSeconds and Retry-After
+        say how long is left.
+      headers:
+        Retry-After:
+          description: Seconds until a try is taken again
+          schema: { type: integer, example: 900 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/LockRefusal" }
+          example: { error: locked, values: { retryAfterSeconds: 900 }, detail: "too many wrong codes: no try is taken until the time is up" }
     Unauthorized:
       description: >-
         No bearer, or one that is not valid, as plain text; or account_deleted,
@@ -2197,6 +2379,60 @@ components:
           properties:
             name: { type: string, description: The field the store does not keep }
         detail: { type: string }
+    LockChange:
+      type: object
+      required: [code, device]
+      properties:
+        code:
+          type: string
+          nullable: true
+          pattern: "^[0-9]{4,8}$"
+          description: The new code, 4 to 8 digits; null removes the code
+        current:
+          type: string
+          nullable: true
+          pattern: "^[0-9]{4,8}$"
+          description: >-
+            The code as it is now: needed while a code is set, unless the
+            bearer's sign-in is at most 5 minutes old
+        device:
+          type: string
+          pattern: "^[0-9a-fA-F]{32}$"
+          description: The app's installation id, 16 random bytes in hex, which the wrong tries are counted by
+    LockCheck:
+      type: object
+      required: [code, device]
+      properties:
+        code:
+          type: string
+          pattern: "^[0-9]{4,8}$"
+        device:
+          type: string
+          pattern: "^[0-9a-fA-F]{32}$"
+          description: The app's installation id, 16 random bytes in hex, which the wrong tries are counted by
+    LockRefusal:
+      type: object
+      required: [error, detail]
+      description: >-
+        ADR-0023, part 4: the case's code, the values its sentence needs, and
+        a line of English for the log and for details, never a sentence for
+        a person, and never the code that was sent. A code that needs no
+        values sends no values.
+      properties:
+        error: { type: string, enum: [code_form, wrong_code, locked, no_code, current_needed] }
+        values:
+          type: object
+          description: wrong_code and locked alone
+          properties:
+            triesLeft: { type: integer, description: "wrong_code: the tries the device has left, 4 down to 0" }
+            retryAfterSeconds: { type: integer, description: "locked: the seconds until a try is taken again, 900 down to 1" }
+        detail: { type: string }
+    LockSet:
+      type: object
+      required: [set]
+      properties:
+        set: { type: boolean, description: Whether the account has a code }
+        setAt: { type: string, format: date-time, description: "When the code was set, in UTC; left out without one" }
     DeletionNotKept:
       type: object
       required: [error, detail]
