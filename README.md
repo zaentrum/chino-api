@@ -377,13 +377,23 @@ else's is as one there is not; a change portal-api did not make is `502` (it
 did not answer) or `503` (none configured), `{"error":"notices_unavailable"}`,
 and the notice stays as it was. A notice carries `id`, `addon`, `addonTitle`
 and `addonIcon` (whom it is from), `title` (at most 80 characters), `body` (at
-most 280, line breaks allowed), `link` and `itemId` (`""` for none),
-`createdAt`, and `readAt` (`null` while unread); the spec has the schema.
+most 280, line breaks allowed), `link` and `itemId` (`""` for none), `open`
+(`null` for none), `createdAt`, and `readAt` (`null` while unread); the spec
+has the schema.
 
 A client shows the title, the body and whom it is from as plain text, never as
 markup; follows `link` only to its own server — a path, or an http(s) URL on
 the server's origin; opens `itemId` with the item routes, which hold a capped
 viewer to their cap; and shows the unread count where the person looks first.
+`open`, in place of a link, is a page of the addon's own the notice opens
+(chapter 19, section 19.5.6): `{"key": …, "with": {…}}`, the key of the addon's
+page for one thing and the values it takes, as text, which portal-api checked
+against the addon's declaration as the notice was posted. A client opens it
+with portal-api's `GET /api/portal/contributions/chino/{addon}/{key}`, the
+values in the query, where the server's list of contributions still names
+that page for the person, and else only marks the notice read; a title, where
+the notice has one, comes first. chino-api passes `open` on as portal-api
+serves it.
 
 ### Playback
 

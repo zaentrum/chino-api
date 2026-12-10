@@ -29,8 +29,10 @@ import (
 // never fails for them; a change portal-api cannot make answers 503 (none
 // configured) or 502 (it did not answer), and the app keeps the notice as it
 // was. What a notice says is the addon's plain text: an app shows it as text,
-// follows its link only to its own server, and opens its itemId through the
-// item routes, which hold a capped viewer to their cap.
+// follows its link only to its own server, opens its itemId through the item
+// routes, which hold a capped viewer to their cap, and opens the page its
+// open names — one of its addon's own, as portal-api checked it — through
+// portal-api's routes for the apps, where the server still offers it.
 
 // noticeID is what a notice's id may be on the way to portal-api: letters,
 // digits and dashes — portal-api's ids are UUIDs — so nothing that reads as

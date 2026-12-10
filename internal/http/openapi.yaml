@@ -2008,7 +2008,7 @@ components:
                 False, a client asks nothing of them.
     Notice:
       type: object
-      required: [id, addon, addonTitle, title, body, link, itemId, createdAt, readAt]
+      required: [id, addon, addonTitle, title, body, link, itemId, open, createdAt, readAt]
       description: >
         What an addon told the person, as portal-api keeps it. Plain text,
         shown as text: a title of at most 80 characters, a body of at most
@@ -2029,6 +2029,27 @@ components:
         itemId:
           type: string
           description: "'' for none; else a title's id, opened with the item routes"
+        open:
+          type: object
+          nullable: true
+          required: [key, with]
+          description: >
+            null for none; else the page of the addon's own the notice opens,
+            in place of a link: the key of the addon's page for one thing and
+            the values it takes, which portal-api checked against the addon's
+            declaration as the notice was posted. A client opens it with
+            portal-api's GET /api/portal/contributions/chino/{addon}/{key},
+            the values in the query, where the server's list of
+            contributions still names that page for the person; else opening
+            the notice only marks it read. A title, where it has one, comes
+            first.
+          properties:
+            key: { type: string, description: "The key of the addon's page for one thing", example: title }
+            with:
+              type: object
+              additionalProperties: { type: string }
+              description: The values the page takes, by name, as text
+              example: { kind: movie, id: "4711" }
         createdAt: { type: string, format: date-time }
         readAt: { type: string, format: date-time, nullable: true, description: null while unread }
     NoticeList:

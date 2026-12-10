@@ -164,19 +164,30 @@ func (c *Client) SlotExtensions(ctx context.Context, slot, bearer string) []Exte
 
 // Notice mirrors portal-api's model.Notice: what an addon told the
 // signed-in person. Its text is the addon's plain text; link and itemId are
-// "" for none, readAt null while unread. Times pass through as portal-api
-// writes them (RFC 3339).
+// "" for none, open and readAt null for none and while unread. Times pass
+// through as portal-api writes them (RFC 3339).
 type Notice struct {
-	ID         string  `json:"id"`
-	Addon      string  `json:"addon"`
-	AddonTitle string  `json:"addonTitle"`
-	AddonIcon  string  `json:"addonIcon"`
-	Title      string  `json:"title"`
-	Body       string  `json:"body"`
-	Link       string  `json:"link"`
-	ItemID     string  `json:"itemId"`
-	CreatedAt  string  `json:"createdAt"`
-	ReadAt     *string `json:"readAt"`
+	ID         string      `json:"id"`
+	Addon      string      `json:"addon"`
+	AddonTitle string      `json:"addonTitle"`
+	AddonIcon  string      `json:"addonIcon"`
+	Title      string      `json:"title"`
+	Body       string      `json:"body"`
+	Link       string      `json:"link"`
+	ItemID     string      `json:"itemId"`
+	Open       *NoticeOpen `json:"open"`
+	CreatedAt  string      `json:"createdAt"`
+	ReadAt     *string     `json:"readAt"`
+}
+
+// NoticeOpen mirrors portal-api's model.NoticeOpen: the page of the addon's
+// own a notice opens, in place of a link (19.C6) — the key of the addon's page
+// for one thing, and the values it takes, by name, as text. An app asks
+// portal-api for that page's content with them, where the server still
+// offers the page to the person.
+type NoticeOpen struct {
+	Key  string            `json:"key"`
+	With map[string]string `json:"with"`
 }
 
 // NoticeList is the signed-in person's notices, newest first, and how many
