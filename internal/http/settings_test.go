@@ -234,7 +234,9 @@ func Test16C25ADatabaseErrorKeepsItsDetailToTheServer(t *testing.T) {
 // openapi.yaml documents GET /api/config field for field: every field it
 // answers, the features among them, is a property of AppConfig, and every
 // property of AppConfig a field it answers, each a line of its own at the
-// indent of its level; an object's fields as the object's properties.
+// indent of its level; an object's fields as the object's properties. The
+// configuration names a redirect URI, as the field for it is left out where
+// none is named (3.C21).
 func Test16C25OpenAPIDocumentsTheConfig(t *testing.T) {
 	doc := string(openapi)
 	if !slices.Contains(strings.Split(yamlBlock(doc, "  /config:"), "\n"), `              schema: { $ref: "#/components/schemas/AppConfig" }`) {
@@ -242,7 +244,7 @@ func Test16C25OpenAPIDocumentsTheConfig(t *testing.T) {
 	}
 	var answer map[string]json.RawMessage
 	w := httptest.NewRecorder()
-	appConfig(config.Config{}, false)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	appConfig(config.Config{OIDCRedirectURIsMobile: []string{"org.example.app:/oauth/callback"}}, false)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
 		t.Fatal(err)
 	}

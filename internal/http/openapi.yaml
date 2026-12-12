@@ -1976,6 +1976,24 @@ components:
             mobile: { type: string, description: OIDC_CLIENT_ID_MOBILE }
             web: { type: string, description: OIDC_CLIENT_ID_WEB }
             portal: { type: string, description: OIDC_CLIENT_ID_PORTAL }
+        oidcRedirectUris:
+          type: object
+          description: >-
+            The redirect URIs registered for a platform's client. Left out
+            where OIDC_REDIRECT_URIS_MOBILE names none.
+          required: [mobile]
+          properties:
+            mobile:
+              type: array
+              minItems: 1
+              items: { type: string }
+              description: >-
+                OIDC_REDIRECT_URIS_MOBILE, for the client oidcClientId.mobile.
+                A phone app signs in through its own, its app id and
+                :/oauth/callback, where this names it, and else through
+                cloud.nalet.chino:/oauth/callback; it never takes one from here
+                that isn't its own.
+              example: ["io.github.zaentrum.chino:/oauth/callback", "cloud.nalet.chino:/oauth/callback"]
         features:
           type: object
           description: What this server offers; a client shows each only where it is true

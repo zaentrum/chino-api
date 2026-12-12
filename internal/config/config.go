@@ -105,6 +105,15 @@ type Config struct {
 	// adopts this at runtime via /api/config — on a SHARED realm the
 	// deployment points it at the per-instance client instead.
 	OIDCClientIDPortal string
+	// OIDCRedirectURIsMobile are the redirect URIs registered for the phone
+	// app's client, OIDCClientIDMobile (OIDC_REDIRECT_URIS_MOBILE, separated
+	// by commas). GET /api/config names them as oidcRedirectUris.mobile, and
+	// a phone app signs in through its own where it is among them (3.C21); a
+	// provider takes the exact string only, so an app can't tell otherwise.
+	// Name one here only once it is registered. Empty: the field is left
+	// out, and every app uses the one it had before,
+	// cloud.nalet.chino:/oauth/callback.
+	OIDCRedirectURIsMobile []string
 
 	// PublicBaseURL, when set, is the canonical external origin of this
 	// chino-api (e.g. https://chino.example.com). GET /api/config reports
@@ -189,6 +198,8 @@ func Load() Config {
 		OIDCClientIDWeb:    envDefault("OIDC_CLIENT_ID_WEB", "chino"),
 		OIDCClientIDPortal: envDefault("OIDC_CLIENT_ID_PORTAL", "zaentrum-web"),
 		PublicBaseURL:      envDefault("PUBLIC_BASE_URL", ""),
+
+		OIDCRedirectURIsMobile: splitCSV(envDefault("OIDC_REDIRECT_URIS_MOBILE", "")),
 
 		OpenProjectURL:       envBase("OPENPROJECT_URL", "https://openproject.example"),
 		OpenProjectToken:     envDefault("OPENPROJECT_TOKEN", ""),

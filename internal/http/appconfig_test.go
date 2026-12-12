@@ -83,3 +83,36 @@ func TestRC19C4AppConfigSaysWhetherTheAddonsAddToTheApps(t *testing.T) {
 		}
 	}
 }
+
+// 3.C21: oidcRedirectUris.mobile names the redirect URIs registered for the
+// phone app's client, in the order and the spelling they were given in: a
+// provider compares letter by letter, and so does the app. With none named
+// the field is missing, as it is on a server from before it, and not an empty
+// list or a null.
+func Test3C21AppConfigNamesThePhoneAppsRedirectURIs(t *testing.T) {
+	answer := func(uris []string) map[string]json.RawMessage {
+		rec := httptest.NewRecorder()
+		appConfig(config.Config{OIDCClientIDMobile: "chino-mobile", OIDCRedirectURIsMobile: uris}, false)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%v: %d %v", uris, rec.Code, err)
+		}
+		return doc
+	}
+
+	const own, earlier = "io.github.zaentrum.chino:/oauth/callback", "cloud.nalet.chino:/oauth/callback"
+	doc := answer([]string{own, earlier})
+	if got, want := string(doc["oidcRedirectUris"]), `{"mobile":["`+own+`","`+earlier+`"]}`; got != want {
+		t.Errorf("oidcRedirectUris = %s, want %s", got, want)
+	}
+	var ids map[string]string
+	if err := json.Unmarshal(doc["oidcClientId"], &ids); err != nil || ids["mobile"] != "chino-mobile" {
+		t.Errorf("oidcClientId = %s (%v): the client's name stays where it was", doc["oidcClientId"], err)
+	}
+
+	for _, none := range [][]string{nil, {}} {
+		if got, ok := answer(none)["oidcRedirectUris"]; ok {
+			t.Errorf("%v: oidcRedirectUris = %s, want no field", none, got)
+		}
+	}
+}

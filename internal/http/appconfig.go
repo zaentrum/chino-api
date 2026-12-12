@@ -30,7 +30,7 @@ func appConfig(cfg config.Config, keepsSettings bool) http.HandlerFunc {
 		} else {
 			w.Header().Set("Cache-Control", "private, max-age=300")
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		doc := map[string]any{
 			"product":      "chino",
 			"apiBase":      publicAPIBase(cfg, r),
 			"oidcIssuer":   cfg.OIDCIssuer,
@@ -62,7 +62,15 @@ func appConfig(cfg config.Config, keepsSettings bool) http.HandlerFunc {
 				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,
 				"extensions":      cfg.ExtensionsEnabled,
 			},
-		})
+		}
+		// The redirect URIs registered for the phone app's client (3.C21): an
+		// app signs in through its own where it is named here, and through
+		// the one every app had before where it isn't, or where the field is
+		// missing, as on an older server. So nothing named, no field.
+		if len(cfg.OIDCRedirectURIsMobile) > 0 {
+			doc["oidcRedirectUris"] = map[string][]string{"mobile": cfg.OIDCRedirectURIsMobile}
+		}
+		writeJSON(w, http.StatusOK, doc)
 	}
 }
 

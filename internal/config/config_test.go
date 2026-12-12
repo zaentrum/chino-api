@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // katalog-manager is where KATALOG_MANAGER_URL says; unset (or blank), where
 // ANALYZER_BASE_URL, its former name, says; else its Service in the namespace.
@@ -66,6 +69,29 @@ func TestRC19C4ExtensionsEnabled(t *testing.T) {
 		t.Setenv("EXTENSIONS_ENABLED", tc.value)
 		if got := Load().ExtensionsEnabled; got != tc.want {
 			t.Errorf("EXTENSIONS_ENABLED %q: %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}
+
+// 3.C21: the redirect URIs registered for the phone app's client are those
+// OIDC_REDIRECT_URIS_MOBILE names, separated by commas, each as it is written
+// but for the spaces around it; unset or blank, none.
+func Test3C21RedirectURIsMobile(t *testing.T) {
+	const own, earlier = "io.github.zaentrum.chino:/oauth/callback", "cloud.nalet.chino:/oauth/callback"
+	for _, tc := range []struct {
+		value string
+		want  []string
+	}{
+		{"", nil},
+		{"  ", nil},
+		{" , ", nil},
+		{own, []string{own}},
+		{own + "," + earlier, []string{own, earlier}},
+		{" " + own + " ,, " + earlier + ",", []string{own, earlier}},
+	} {
+		t.Setenv("OIDC_REDIRECT_URIS_MOBILE", tc.value)
+		if got := Load().OIDCRedirectURIsMobile; !slices.Equal(got, tc.want) {
+			t.Errorf("OIDC_REDIRECT_URIS_MOBILE %q: %q, want %q", tc.value, got, tc.want)
 		}
 	}
 }

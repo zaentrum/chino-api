@@ -841,6 +841,13 @@ under it, which a portal-api of the same release serves. `true` unless
 `EXTENSIONS_ENABLED` is `false` (or `0`, `no`, `off`); a client asks nothing of
 those routes while it is `false`.
 
+`oidcRedirectUris.mobile` names the redirect URIs registered for the phone app's
+client (`oidcClientId.mobile`): those of `OIDC_REDIRECT_URIS_MOBILE`, and no field
+where it names none. An identity provider takes the exact string only, so a phone
+app signs in through its own, its app id and `:/oauth/callback`, where it is named
+here, and else through `cloud.nalet.chino:/oauth/callback`. Register a URI with the
+provider first, and name it here after.
+
 ## Configuration
 
 Configured entirely through environment variables (see `internal/config`).
@@ -852,6 +859,7 @@ An upstream's base address (`KATALOG_BASE_URL`, `STREAM_BASE_URL`,
 |---|---|
 | `ADDR` | listen address (default `:8080`) |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_ENABLED` | OIDC JWT validation |
+| `OIDC_REDIRECT_URIS_MOBILE` | the redirect URIs registered for the phone app's client, separated by commas (`/api/config`'s `oidcRedirectUris.mobile`; empty by default, and the field is left out) |
 | `KATALOG_BASE_URL` | catalog metadata service |
 | `STREAM_BASE_URL` | chino-stream (HLS / trickplay / play info) |
 | `ARTWORK_BASE_URL` | katalog-manager, for artwork |
