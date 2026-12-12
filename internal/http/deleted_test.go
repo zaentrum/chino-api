@@ -343,6 +343,81 @@ func TestAFailedAdminDeletionLocksNobodyOut(t *testing.T) {
 	}
 }
 
+// Against Postgres: an admin's deletion and its undo name the account by its
+// subject as it is, also where portal-api escaped an @ or a colon of it in
+// the path, as the lock's routes do; a subject that is another's escaped
+// text, % and all, is an account of its own, named by its % escaped.
+func TestAnAdminsDeletionNamesTheAccountByItsSubjectAsItIs(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	h := deletionRouter(t, is, "http://portal-api.invalid", st)
+	const sub, escapedText = "f:9:del@1", "f:9:del%401"
+	bearers := map[string]http.Header{}
+	save := func(s, item string) *httptest.ResponseRecorder {
+		return send(h, http.MethodPost, "/api/v1/items/"+item+"/progress", bearers[s], `{"position_sec":600,"duration_sec":5400}`)
+	}
+	for _, s := range []string{sub, escapedText} {
+		bearers[s] = bearerWith(t, is, s, nil)
+		if w := save(s, "m1"); w.Code != http.StatusNoContent {
+			t.Fatalf("%s, before the deletion: %d %s", s, w.Code, w.Body)
+		}
+	}
+	portalAPI := http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "admin-1", "chino", realm("zaentrum-admin", "zaentrum-user"))}}
+	portalAPI.Set(portal.DeletionHeader, deletionToken)
+	deleteData := func(path string) (float64, string) {
+		t.Helper()
+		w := do(h, http.MethodDelete, "/api/v1/admin/accounts/"+path+"/data", portalAPI)
+		got := answer(t, w)
+		deleted, _ := got["deleted"].(map[string]any)
+		deletion, _ := got["deletion"].(string)
+		if w.Code != http.StatusOK || len(deletion) != 32 {
+			t.Fatalf("the data of %s: %d %s", path, w.Code, w.Body)
+		}
+		progress, _ := deleted["progress"].(float64)
+		return progress, deletion
+	}
+	progressOf := func(s, item string) int {
+		t.Helper()
+		pos, err := st.GetProgress(context.Background(), s, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pos
+	}
+
+	// The subject's colons and @ escaped: that account's data goes, and
+	// nothing of the account whose subject is the escaped text.
+	if progress, deletion := deleteData("f%3A9%3Adel%401"); progress != 1 {
+		t.Errorf("the deletion of %s, its subject escaped, counted %v rows of progress, want 1", sub, progress)
+	} else {
+		if w := save(sub, "m2"); w.Code != http.StatusUnauthorized || w.Body.String() != accountDeletedAnswer {
+			t.Errorf("%s, while its deletion goes on: %d %q", sub, w.Code, w.Body)
+		}
+		if w := save(escapedText, "m2"); w.Code != http.StatusNoContent {
+			t.Errorf("%s, after the deletion of %s: %d %s", escapedText, sub, w.Code, w.Body)
+		}
+		if pos := progressOf(escapedText, "m1"); pos != 600 {
+			t.Errorf("%s lost its progress to the deletion of %s: %d", escapedText, sub, pos)
+		}
+		// Undone by another spelling of the same subject: the person writes
+		// again at once.
+		if w := do(h, http.MethodDelete, "/api/v1/admin/accounts/f:9:del%401/deleted?deletion="+deletion, portalAPI); w.Code != http.StatusNoContent {
+			t.Errorf("the undo, the @ escaped: %d %s", w.Code, w.Body)
+		}
+		if w := save(sub, "m2"); w.Code != http.StatusNoContent {
+			t.Errorf("%s, after the undo: %d %s", sub, w.Code, w.Body)
+		}
+	}
+
+	// And the other account by its own subject, its % escaped.
+	if progress, _ := deleteData("f%3A9%3Adel%25401"); progress != 2 {
+		t.Errorf("the deletion of %s counted %v rows of progress, want 2", escapedText, progress)
+	}
+	if pos := progressOf(sub, "m2"); pos != 600 {
+		t.Errorf("%s lost its progress to the deletion of %s: %d", sub, escapedText, pos)
+	}
+}
+
 // Against Postgres: the person deletes their own account between an admin's
 // deletion of their data and portal-api's undo of it. The undo names the
 // admin's deletion, whose id is no longer the one kept: it answers that

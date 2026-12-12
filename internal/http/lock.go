@@ -253,7 +253,8 @@ func lockAnswer(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // accountOf is the account an admin's route names, its {sub} as the caller
-// meant it. chi routes a request by its path as it was sent wherever that
+// meant it: on the lock's two routes, and on the deletion's data and its
+// undo (account.go). chi routes a request by its path as it was sent wherever that
 // differs from the plain one (URL.RawPath): an @, a colon, = or + sent as an
 // escape. The parameter then comes still escaped, kid%401 for kid@1, and
 // names no account. So it is unescaped there, and only there: a path

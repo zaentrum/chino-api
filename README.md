@@ -161,7 +161,10 @@ after them take at most 55 seconds:
 
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the
-same token: `DELETE /api/v1/admin/accounts/{sub}/data`. Bug reports already
+same token: `DELETE /api/v1/admin/accounts/{sub}/data`. On it, as on
+`…/deleted` below and the lock's two routes, the account is named by its
+subject as it is, also where the caller escaped an `@`, a colon, `=` or `+`
+of it in the path. Bug reports already
 sent to the tracker are not deleted with an account, and the request log keeps
 no bearer (it shows `REDACTED`).
 

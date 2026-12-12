@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/logline"
 	"github.com/zaentrum/chino-api/internal/portal"
@@ -170,7 +168,7 @@ func deleteAccountData(st *store.Store, admin adminAccess, token string) http.Ha
 		if !fromPortal(w, r, admin, token) {
 			return
 		}
-		d, err := st.DeleteUserData(r.Context(), chi.URLParam(r, "sub"))
+		d, err := st.DeleteUserData(r.Context(), accountOf(r))
 		if err == nil {
 			err = d.Commit(r.Context())
 		}
@@ -209,7 +207,7 @@ func forgetDeletion(st *store.Store, admin adminAccess, token string) http.Handl
 			http.Error(w, "deletion is required", http.StatusBadRequest)
 			return
 		}
-		err := st.ForgetDeletion(r.Context(), chi.URLParam(r, "sub"), deletion)
+		err := st.ForgetDeletion(r.Context(), accountOf(r), deletion)
 		switch {
 		case errors.Is(err, store.ErrDeletionNotKept):
 			writeJSON(w, http.StatusConflict, deletionNotKept)

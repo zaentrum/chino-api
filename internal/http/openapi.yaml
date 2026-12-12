@@ -1695,7 +1695,9 @@ paths:
         - in: path
           name: sub
           required: true
-          description: The account's subject (its id in the platform's realm)
+          description: >-
+            The account's subject (its id in the platform's realm), as it is:
+            an @, a colon, = or + in it may be sent escaped
           schema: { type: string }
         - $ref: "#/components/parameters/DeletionToken"
       responses:
@@ -1737,7 +1739,9 @@ paths:
         - in: path
           name: sub
           required: true
-          description: The account's subject (its id in the platform's realm)
+          description: >-
+            The account's subject (its id in the platform's realm), as it is:
+            an @, a colon, = or + in it may be sent escaped
           schema: { type: string }
         - in: query
           name: deletion
