@@ -215,14 +215,27 @@ func height(raw json.RawMessage) (int, bool) {
 	return 0, false
 }
 
-// wrongClaims holds a sync.Once for each claim gone wrong, by its name.
-var wrongClaims sync.Map
+// saidOnce holds a sync.Once for each claim gone wrong, by its name: the
+// five rights' (wrongClaim) and the cap's (maxRatingIn), each said once in
+// the process.
+var saidOnce sync.Map
+
+// sayOnce runs say the first time it is asked for the claim name, and never
+// again until SayAgain.
+func sayOnce(name string, say func()) {
+	once, _ := saidOnce.LoadOrStore(name, new(sync.Once))
+	once.(*sync.Once).Do(say)
+}
+
+// SayAgain has each claim gone wrong said once more, the next time it comes:
+// for a test that counts those lines, which an earlier test of the same
+// process, or the same test run before, may have said already.
+func SayAgain() { saidOnce.Clear() }
 
 // wrongClaim says once, for the claim name, that sub's token carries raw,
 // which is not what the realm puts there, and what the person is held to.
 func wrongClaim(name, sub string, raw json.RawMessage, held string) {
-	once, _ := wrongClaims.LoadOrStore(name, new(sync.Once))
-	once.(*sync.Once).Do(func() {
+	sayOnce(name, func() {
 		slog.Warn("a "+name+" claim is not what the realm puts there: its person is held to the strictest value, "+held+" (said once)",
 			"sub", sub, "claim", logline.Quote(string(raw)))
 	})

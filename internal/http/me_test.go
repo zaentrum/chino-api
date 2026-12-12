@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/chino-api/internal/auth"
 )
 
 // P.C4: chino-api reads the five rights from every bearer, says them in
@@ -154,6 +156,7 @@ func TestPC4AMissingClaimLimitsNothing(t *testing.T) {
 // no whole number from 1 up counts as 1. (The cap's, as built, is
 // TestTheStreamTokenCarriesTheBearersCap.)
 func TestPC4AClaimGoneWrongCountsAsTheStrictestValue(t *testing.T) {
+	auth.SayAgain()
 	logged := levelled(t)
 	is := newIssuer(t)
 	h := oidcRouter(t, is)

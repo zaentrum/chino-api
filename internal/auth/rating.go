@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
-	"sync"
 )
 
 // A kid's account is capped at an age: its access token carries the claim
@@ -20,8 +19,6 @@ import (
 // MaxRatingClaim is the claim of an access token that caps its viewer at an
 // age.
 const MaxRatingClaim = "max_rating"
-
-var malformedCap sync.Once
 
 // MaxRatingFromContext is the age the request's viewer is capped at: the
 // max_rating claim of the bearer it was verified with, or the cap of its
@@ -47,7 +44,7 @@ func maxRatingIn(claims map[string]json.RawMessage, sub string) (age int, capped
 	if age, ok := wholeYears(raw); ok {
 		return age, true
 	}
-	malformedCap.Do(func() {
+	sayOnce(MaxRatingClaim, func() {
 		slog.Warn("a max_rating claim is no whole number of years: its viewer is held to the strictest cap, 0 (said once)",
 			"sub", sub, "claim", string(raw))
 	})

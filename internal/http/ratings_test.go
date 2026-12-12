@@ -67,6 +67,7 @@ func bearerWith(t *testing.T, is *issuer, sub string, claim any) http.Header {
 // none without the claim, the age of one, the strictest cap for a claim
 // that is no whole number of years, said once.
 func TestTheStreamTokenCarriesTheBearersCap(t *testing.T) {
+	auth.SayAgain()
 	var logged bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
