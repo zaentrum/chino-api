@@ -128,11 +128,12 @@ the five, only the cap holds a person to anything yet. The stream token
 carries three of them: its user part is the subject and a mark for each the
 person has, in this order: `;libraries=` and the ids joined by commas,
 `;max_height=` and the height, then `;max_rating=` and the age, the cap's
-last, as chino-stream and katalog-manager read it. None is minted for a
+last, as chino-stream and katalog-manager read it, each library once and at
+most 64 of them ([stream tokens](#stream-tokens)). None is minted for a
 subject that holds a `;`, which would read back as a shorter subject with
-marks of its own, or a `|`, which ends the user part: `POST
-/api/v1/me/stream-token` answers `403` then, as plain text (an identity
-provider's subjects are UUIDs). A request made with a stream token has no
+marks of its own, or a `|`, which ends the user part, or that is longer than
+255 bytes: `POST /api/v1/me/stream-token` answers `403` then, as plain text
+(an identity provider's subjects are UUIDs). A request made with a stream token has no
 downloads or streams of the person's: chino-api holds it to the strictest of
 both, downloads off and one stream.
 
@@ -701,7 +702,14 @@ hours, so a play URL stays the same while the sign-in renews itself. It is
 bound to the person, not to a title, and a capped viewer's `max_rating` rides
 in it, signed with the rest. It opens the media and artwork routes, portraits,
 `/api/v1/events` and `/api/v1/play/events` — the rows marked "or stream token"
-above — and nothing under `/api/v1/me`. chino-api mints and checks it;
+above — and nothing under `/api/v1/me`. It goes in the `?stream=` query of
+every segment request, so it is bounded: it names at most 64 libraries,
+each once, and is minted for a subject of at most 255 bytes, so no token is
+longer than 3,323 bytes. A person whose right `libraries` names more than 64
+gets no token: `POST /api/v1/me/stream-token` answers `403` with a sentence
+that says the account has more libraries than a stream pass can hold and that
+an admin can narrow them, as plain text. Never a token with some of them left
+out, which would hide titles without a word. chino-api mints and checks it;
 chino-stream and katalog-manager check it with the same key,
 `STREAM_SIGNING_KEY` (base64, at least 16 bytes; on the platform the Secret
 `zaentrum-stream-signing`). A service started without it makes a key of its

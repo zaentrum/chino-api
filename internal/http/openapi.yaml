@@ -181,6 +181,62 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountRefusal" }
+  /v1/me/stream-token:
+    post:
+      summary: A stream token, for the addresses a client cannot put a header on
+      description: >-
+        Mints a stream token (the streamToken scheme) for the signed-in
+        person, valid 6 hours, so that a play address stays the same while
+        the sign-in renews itself. It opens the media and artwork routes,
+        portraits, /v1/events and /v1/play/events, and nothing under /v1/me.
+        It carries the person's libraries, highest quality and rating cap as
+        their bearer says them, and no downloads or streams. It travels in
+        the ?stream= query of every segment request, so it is bounded: it
+        names at most 64 libraries, each once, and is minted for a subject
+        of at most 255 bytes, so no token is longer than 3,323 bytes. A
+        person whose right libraries names more than 64 libraries gets none,
+        never a token with some of them left out, which would hide titles
+        without a word: an admin narrows their libraries. None is minted for
+        an account whose deletion has begun; where the database does not
+        answer the account's check, the token is minted all the same.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The stream token and when it runs out
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stream_token, expires_at]
+                properties:
+                  stream_token: { type: string, maxLength: 3323, description: "base64url(the user part and its marks, |, the expiry) . base64url(HMAC-SHA256)" }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            No token, as plain text, with a sentence that says why: the
+            person's right libraries names more than 64 libraries, more than
+            a token holds, and an admin can narrow them; or the account's
+            subject holds a ; or a |, which would read back as another
+            account or end the token's user part, or is longer than 255
+            bytes (an identity provider's subjects are UUIDs).
+          content:
+            text/plain:
+              schema: { type: string }
+              examples:
+                libraries:
+                  value: "This account has more libraries than a stream pass can hold (64), so it can't play here. An admin can narrow its libraries."
+                subject:
+                  value: "no stream token for this account: its subject holds a ; or a |, or is longer than 255 bytes"
+        "500":
+          description: >-
+            "database error", as plain text: the caller went before the
+            account's check ended; or "no stream token": the token could not
+            be made
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "503": { $ref: "#/components/responses/AccountBusy" }
   /v1/me/settings:
     get:
       summary: The settings the signed-in person's account keeps

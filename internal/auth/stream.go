@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,12 +61,50 @@ func NewSigner(keyB64 string) (*Signer, error) {
 }
 
 // ErrPassSubject refuses a stream token for a subject that holds a ";" or a
-// "|": a ";" would read back as a mark, the account another one, and a "|"
-// ends the user part, so no token is minted for it.
-var ErrPassSubject = errors.New("no stream token for a subject that holds a ; or a |")
+// "|", or is longer than MaxSubject: a ";" would read back as a mark, the
+// account another one, a "|" ends the user part, and a longer one is no
+// OpenID Connect subject, past what the pass's length is bounded by. No
+// token is minted for it.
+var ErrPassSubject = errors.New("no stream token for a subject that holds a ; or a |, or is longer than 255 bytes")
+
+// ErrPassLibraries refuses a stream token for a person whose right libraries
+// names more than MaxPassLibraries libraries. A pass with some of them left
+// out would hide titles without a word, so none is minted: an admin narrows
+// the person's libraries.
+var ErrPassLibraries = errors.New("no stream token for a person with more libraries than a pass holds")
+
+// The bounds of a stream pass. It travels in the ?stream= query of every
+// segment request, so it is kept within what proxies and players keep of an
+// address: it names at most MaxPassLibraries libraries, and its whole length
+// is at most MaxPassLength bytes.
+const (
+	// MaxPassLibraries is how many libraries a pass names at most. The
+	// catalog keeps at most 50.
+	MaxPassLibraries = 64
+	// MaxSubject is the longest subject a pass is minted for, in bytes, as
+	// OpenID Connect allows 255 characters of ASCII.
+	MaxSubject = 255
+	// maxLibraryID is the longest library id (libraryID).
+	maxLibraryID = 32
+	// maxDigits is the most digits of a number a mark or the expiry holds:
+	// an int64's.
+	maxDigits = 19
+	// maxUserPart is the longest user part: the subject, the libraries'
+	// mark with MaxPassLibraries ids of maxLibraryID and the commas between
+	// them, the height's mark and the cap's.
+	maxUserPart = MaxSubject +
+		len(librariesMark) + MaxPassLibraries*maxLibraryID + MaxPassLibraries - 1 +
+		len(maxHeightMark) + maxDigits + len(streamCapMark) + maxDigits
+	// maxPayload is the longest payload: the user part, "|" and the expiry.
+	maxPayload = maxUserPart + 1 + maxDigits
+	// MaxPassLength is the longest pass, in bytes: the payload in base64url
+	// without padding, ".", and the MAC's 32 bytes the same way (43): 3,323
+	// bytes.
+	MaxPassLength = (maxPayload*4+2)/3 + 1 + (32*4+2)/3
+)
 
 // Mint returns a signed token for userID valid until exp; ErrPassSubject for
-// a subject that holds a ";" or a "|".
+// a subject that holds a ";" or a "|", or is longer than MaxSubject.
 func (s *Signer) Mint(userID string, ttl time.Duration) (token string, exp time.Time, err error) {
 	return s.MintPass(userID, Rights{}, ttl)
 }
@@ -87,11 +126,28 @@ func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (to
 // rights gets the token Mint makes. A subject that holds a ";" would read
 // back as a shorter one with marks of its own, "x;libraries=kids" as the
 // account x, and one that holds a "|" ends the user part where the
-// verifiers look for the expiry: for either it is ErrPassSubject, and no
-// token.
+// verifiers look for the expiry: for either, and for one longer than
+// MaxSubject, it is ErrPassSubject, and no token. Libraries are named once
+// each; more than MaxPassLibraries are ErrPassLibraries, and no token. So no
+// pass is longer than MaxPassLength.
 func (s *Signer) MintPass(userID string, r Rights, ttl time.Duration) (token string, exp time.Time, err error) {
-	if strings.ContainsAny(userID, ";|") {
+	if strings.ContainsAny(userID, ";|") || len(userID) > MaxSubject {
 		return "", time.Time{}, ErrPassSubject
+	}
+	if r.Libraries != nil {
+		ids := make([]string, 0, len(r.Libraries))
+		for _, id := range r.Libraries {
+			if !libraryID.MatchString(id) {
+				return "", time.Time{}, errors.New("no stream token for a library id that is none")
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > MaxPassLibraries {
+			return "", time.Time{}, ErrPassLibraries
+		}
+		r.Libraries = ids
 	}
 	token, exp = s.mint(userID+passMarks(r), ttl)
 	return token, exp, nil

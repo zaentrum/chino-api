@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -103,6 +105,60 @@ func TestPC4TheRightsAreReadFromTheClaims(t *testing.T) {
 func fromPass(r Rights) Rights {
 	r.FromPass, r.NoDownloads, r.MaxStreams = true, true, intp(1)
 	return r
+}
+
+// manyLibraries is n library ids of 32 characters, the longest there are,
+// each its own.
+func manyLibraries(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("l%031d", i)
+	}
+	return ids
+}
+
+// A pass names at most 64 libraries: 64 are minted and read back, 65 are
+// ErrPassLibraries and no token, never a pass with one left out. A library
+// named twice is named once. The longest pass there can be (a subject of 255
+// bytes, 64 libraries of 32 characters, the height and a cap of the most
+// digits) is within MaxPassLength, 3,323 bytes; a longer subject is
+// ErrPassSubject.
+func TestAPassNamesAtMost64Libraries(t *testing.T) {
+	s, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if MaxPassLibraries != 64 || MaxPassLength != 3323 {
+		t.Fatalf("MaxPassLibraries %d, MaxPassLength %d; want 64 and 3323", MaxPassLibraries, MaxPassLength)
+	}
+	at64 := manyLibraries(64)
+	tok, _, err := s.MintPass("kid-1", Rights{Libraries: at64}, time.Hour)
+	if _, back, verr := s.VerifyPass(tok); err != nil || verr != nil || !reflect.DeepEqual(back.Libraries, at64) {
+		t.Errorf("64 libraries: %v, %v; read back %d of them", err, verr, len(back.Libraries))
+	}
+	for name, libraries := range map[string][]string{
+		"65 libraries":          manyLibraries(65),
+		"65 short ones":         strings.Split("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,"+strings.Join(manyLibraries(39), ","), ","),
+		"65, one of them twice": append(manyLibraries(65), "l"+fmt.Sprintf("%031d", 3)),
+	} {
+		if tok, _, err := s.MintPass("kid-1", Rights{Libraries: libraries}, time.Hour); !errors.Is(err, ErrPassLibraries) || tok != "" {
+			t.Errorf("%s: %q, %v; want no token and ErrPassLibraries", name, tok, err)
+		}
+	}
+	twice := append(manyLibraries(64), at64[0], at64[63])
+	tok, _, err = s.MintPass("kid-1", Rights{Libraries: twice}, time.Hour)
+	if _, back, verr := s.VerifyPass(tok); err != nil || verr != nil || !reflect.DeepEqual(back.Libraries, at64) {
+		t.Errorf("64 libraries, two of them twice: %v, %v; read back %v", err, verr, back.Libraries)
+	}
+
+	longest, _, err := s.MintPass(strings.Repeat("s", MaxSubject),
+		Rights{Libraries: at64, MaxHeight: intp(2160), MaxRating: intp(math.MaxInt32)}, 100*365*24*time.Hour)
+	if err != nil || len(longest) > MaxPassLength || len(longest) < MaxPassLength-100 {
+		t.Errorf("the longest pass: %d bytes (%v), want at most %d", len(longest), err, MaxPassLength)
+	}
+	if tok, _, err := s.MintPass(strings.Repeat("s", MaxSubject+1), Rights{}, time.Hour); !errors.Is(err, ErrPassSubject) || tok != "" {
+		t.Errorf("a subject of 256 bytes: %q, %v; want no token and ErrPassSubject", tok, err)
+	}
 }
 
 // No pass is minted for a subject that holds a ";", which would read back as
