@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/chino-api/internal/auth"
 )
 
 // P.C4: chino-api reads the five rights from every bearer, says them in
@@ -218,6 +221,54 @@ func TestNoStreamPassForASubjectThatLooksLikeAMark(t *testing.T) {
 	}
 	if w := do(h, http.MethodPost, "/api/v1/me/stream-token", bearerWith(t, is, "0b6f3c2e-8a1d-4e5f-9c7b-2d4a6e8f0a1c", 12)); w.Code != http.StatusOK {
 		t.Errorf("a subject of an identity provider: %d %s", w.Code, w.Body)
+	}
+}
+
+// A person whose right libraries names 64 libraries gets a pass that names
+// them, within auth.MaxPassLength; one whose right names 65 gets none: 403
+// and the sentence that says why, as plain text, never a pass with one left
+// out. A person without the right, every library, gets a pass.
+func TestAStreamPassNamesAtMost64Libraries(t *testing.T) {
+	is := newIssuer(t)
+	h := oidcRouter(t, is)
+	_ = levelled(t)
+	ids := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("l%031d", i)
+		}
+		return out
+	}
+	mint := func(claims map[string]any) *httptest.ResponseRecorder {
+		return do(h, http.MethodPost, "/api/v1/me/stream-token",
+			http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "kid-1", "chino", claims)}})
+	}
+	w := mint(map[string]any{"libraries": ids(64)})
+	token, _ := answer(t, w)["stream_token"].(string)
+	if w.Code != http.StatusOK || token == "" || len(token) > auth.MaxPassLength {
+		t.Errorf("64 libraries: %d, a pass of %d bytes; want 200 and at most %d", w.Code, len(token), auth.MaxPassLength)
+	}
+	w = mint(map[string]any{"libraries": ids(65)})
+	if w.Code != http.StatusForbidden || w.Body.String() != errPassLibraries+"\n" || strings.Contains(w.Body.String(), "stream_token") {
+		t.Errorf("65 libraries: %d %q, want 403 %q", w.Code, w.Body, errPassLibraries)
+	}
+	if !strings.Contains(errPassLibraries, "more libraries than a stream pass can hold (64)") || !strings.Contains(errPassLibraries, "An admin can narrow its libraries") {
+		t.Errorf("the sentence: %q", errPassLibraries)
+	}
+	if w := mint(nil); w.Code != http.StatusOK {
+		t.Errorf("every library: %d %s", w.Code, w.Body)
+	}
+}
+
+// POST /api/v1/me/stream-token is described, with what it answers: the
+// pass, and 403 for a subject a pass cannot carry and for more libraries
+// than a pass holds, the limit said.
+func TestOpenAPIDescribesTheStreamToken(t *testing.T) {
+	op := yamlBlock(yamlBlock(string(openapi), "  /v1/me/stream-token:"), "    post:")
+	for _, want := range []string{"stream_token", "expires_at", `"401":`, `"403":`, `"503":`, "64 libraries", "255 bytes", "3,323 bytes"} {
+		if !strings.Contains(op, want) {
+			t.Errorf("POST /v1/me/stream-token in openapi.yaml lacks %q:\n%s", want, op)
+		}
 	}
 }
 
