@@ -1689,7 +1689,10 @@ paths:
         once: where portal-api then cannot delete the account, the person,
         who still has it, cannot write for up to an hour, until portal-api
         has the deletion forgotten (DELETE /v1/admin/accounts/{sub}/deleted),
-        as it is to do.
+        as it is to do. The account's code (PUT /v1/me/lock) is not deleted
+        here: it stays for a person who still has their account, and goes
+        with the deletion's id, after the hour, where the deletion was not
+        forgotten. deleted counts no code.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path

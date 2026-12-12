@@ -631,9 +631,13 @@ func TestPC13ABusyLockAnswers503(t *testing.T) {
 	}
 }
 
-// Against Postgres: the code is deleted with the account, by the person's
-// own deletion and by an admin's, and nobody else's; after it nothing more
-// is kept or checked for the account.
+// Against Postgres: the code is deleted with the account by the person's
+// own deletion, and nobody else's; an admin's deletion, which portal-api
+// asks for before it deletes the account, keeps it until the account is gone
+// (the store's TestAnAdminsDeletionKeepsTheCodeUntilTheAccountIsGone).
+// After either nothing more is kept or checked for the account, and where
+// portal-api has the admin's deletion forgotten, the person, who still has
+// their account, has its code.
 func TestPC13TheCodeIsDeletedWithTheAccount(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
@@ -661,11 +665,16 @@ func TestPC13TheCodeIsDeletedWithTheAccount(t *testing.T) {
 	// An admin deletes one, through portal-api.
 	withToken := admin.Clone()
 	withToken.Set(portal.DeletionHeader, deletionToken)
-	if w := do(h, http.MethodDelete, "/api/v1/admin/accounts/parent-1/data", withToken); w.Code != http.StatusOK {
+	w := do(h, http.MethodDelete, "/api/v1/admin/accounts/parent-1/data", withToken)
+	deletion, _ := answer(t, w)["deletion"].(string)
+	if w.Code != http.StatusOK || deletion == "" {
 		t.Fatalf("an admin's deletion: %d %s", w.Code, w.Body)
 	}
-	if set("kid-1") || set("parent-1") {
-		t.Errorf("a code is kept of a deleted account: the person's own %v, the admin's %v", set("kid-1"), set("parent-1"))
+	if set("kid-1") {
+		t.Error("a code is kept of an account its person deleted")
+	}
+	if !set("parent-1") {
+		t.Error("an admin's deletion took the code before the account was gone")
 	}
 	if !set("guest-1") {
 		t.Error("another account's code went with them")
@@ -680,6 +689,13 @@ func TestPC13TheCodeIsDeletedWithTheAccount(t *testing.T) {
 			}
 		}
 	}
+	// portal-api could not delete the account, and has the deletion
+	// forgotten: the person checks their code as before.
+	if w := do(h, http.MethodDelete, "/api/v1/admin/accounts/parent-1/deleted?deletion="+deletion, withToken); w.Code != http.StatusNoContent {
+		t.Fatalf("the admin's deletion, forgotten: %d %s", w.Code, w.Body)
+	}
+	done(t, "the code checked after the deletion was forgotten", send(h, http.MethodPost, lockCheckRoute, people["parent-1"],
+		lockJSON(map[string]any{"code": "482913", "device": tvDevice})))
 	done(t, "an admin clearing a deleted account's code", do(h, http.MethodDelete, accountLockRoute("kid-1"), admin))
 }
 

@@ -36,7 +36,9 @@ import (
 // itself; where that later step fails, the person still has their account,
 // and portal-api has the id forgotten (ForgetDeletion), naming the deletion by
 // its value: an id another deletion has kept since, the person's own among
-// them, stays. Reads run without the lock. A bug report and a stream token
+// them, stays. So an admin's deletion keeps the account's code until the
+// account is gone, its id past the hour (DeleteUserDataBeforeAccount,
+// sweepDeleted). Reads run without the lock. A bug report and a stream token
 // are refused alike (CheckAccount).
 
 // ErrAccountDeleted refuses a write for an account whose deletion has begun:
@@ -97,18 +99,32 @@ func accountLock(userID string) int64 {
 	return int64(binary.BigEndian.Uint64(sum[:8]))
 }
 
-// sweepDeleted removes the ids kept longer than $1 seconds, passing over a
-// row another transaction holds: it never waits.
-const sweepDeleted = `DELETE FROM deleted_accounts
-	WHERE user_id IN (
-	  SELECT user_id FROM deleted_accounts
-	  WHERE deleted_at <= now() - $1::bigint * interval '1 second'
-	  FOR UPDATE SKIP LOCKED)`
+// sweepDeleted is the start of a statement that removes the ids kept longer
+// than $1 seconds, passing over a row another transaction holds (it never
+// waits for one), and with each id the account's code and the counts of its
+// wrong tries (lock.go). An admin's deletion keeps those
+// (DeleteUserDataBeforeAccount) until its id is past its hour without being
+// forgotten: the account is gone then. The person's own deletion took them
+// already. The statement goes on with its query.
+const sweepDeleted = `WITH swept AS (
+	  DELETE FROM deleted_accounts
+	  WHERE user_id IN (
+	    SELECT user_id FROM deleted_accounts
+	    WHERE deleted_at <= now() - $1::bigint * interval '1 second'
+	    FOR UPDATE SKIP LOCKED)
+	  RETURNING user_id),
+	swept_codes AS (
+	  DELETE FROM account_locks WHERE user_id IN (SELECT user_id FROM swept)),
+	swept_tries AS (
+	  DELETE FROM account_lock_tries WHERE user_id IN (SELECT user_id FROM swept))
+	`
+
+// sweep is sweepDeleted alone.
+const sweep = sweepDeleted + `SELECT 1`
 
 // checkDeleted is whether the deletion of the account $2 began less than $1
 // seconds ago, the older ids removed in the same statement.
-const checkDeleted = `WITH swept AS (` + sweepDeleted + `)
-	SELECT EXISTS (
+const checkDeleted = sweepDeleted + `SELECT EXISTS (
 	  SELECT 1 FROM deleted_accounts
 	  WHERE user_id = $2 AND deleted_at > now() - $1::bigint * interval '1 second')`
 
@@ -200,7 +216,7 @@ func markDeleted(ctx context.Context, tx pgx.Tx, userID, deletion string) error 
 	if err := lockAccount(ctx, tx, userID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, sweepDeleted, keptSeconds); err != nil {
+	if _, err := tx.Exec(ctx, sweep, keptSeconds); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx,

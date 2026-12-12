@@ -10,7 +10,9 @@ import (
 // A person's data, deleted: what chino-api keeps of a signed-in person, by
 // their subject — playback progress, watch history, named watchlists and
 // their items, likes, the legacy single-watchlist rows, the settings
-// their account keeps, and their account's code with its wrong tries. The bug-report
+// their account keeps, and their account's code with its wrong tries (with
+// an admin's deletion, once the account is gone:
+// DeleteUserDataBeforeAccount). The bug-report
 // ledger (feedback_reports) holds no person's data: a fingerprint and a work
 // package.
 //
@@ -45,8 +47,31 @@ type Deletion struct {
 // DeleteUserData begins the deletion of userID's account (markDeleted),
 // deletes their rows and answers the open deletion: until it is committed or
 // rolled back, a write for userID waits. A nil Store — no database — has
-// nothing to delete, and its deletion commits as a no-op.
+// nothing to delete, and its deletion commits as a no-op. It is the person's
+// own deletion, committed once the account itself is gone: the account's
+// code goes with the rest.
 func (s *Store) DeleteUserData(ctx context.Context, userID string) (*Deletion, error) {
+	return s.deleteUserData(ctx, userID, true)
+}
+
+// DeleteUserDataBeforeAccount is DeleteUserData for an admin's deletion,
+// which is committed before portal-api deletes the account itself: it
+// deletes every row of the person's but the account's code and the counts of
+// its wrong tries. Those stay until the account is gone. Where portal-api
+// then cannot delete the account, it has the deletion forgotten
+// (ForgetDeletion), and the person, who still has their account, still has
+// its code, as a shared device needs it. Where it is not forgotten, the
+// account is gone: the code and its counts are deleted with the deletion's
+// id, once that is past DeletedAccountKept (sweepDeleted). Until then a
+// check and a change of the code are refused as every write is
+// (ErrAccountDeleted); an admin's clearing clears it (ClearLock).
+func (s *Store) DeleteUserDataBeforeAccount(ctx context.Context, userID string) (*Deletion, error) {
+	return s.deleteUserData(ctx, userID, false)
+}
+
+// deleteUserData is DeleteUserData, the account's code and its counts
+// deleted too where lockToo is true.
+func (s *Store) deleteUserData(ctx context.Context, userID string, lockToo bool) (*Deletion, error) {
 	if userID == "" {
 		return nil, errors.New("no subject")
 	}
@@ -73,10 +98,17 @@ func (s *Store) DeleteUserData(ctx context.Context, userID string) (*Deletion, e
 		{&d.Deleted.Likes, `DELETE FROM likes WHERE user_id = $1`},
 		{&d.Deleted.LegacyWatchlist, `DELETE FROM watchlist WHERE user_id = $1`},
 		{&d.Deleted.Settings, `DELETE FROM account_settings WHERE user_id = $1`},
+	}
+	if lockToo {
 		// The account's code and the counts of its wrong tries (lock.go),
 		// which the answer does not count: it says nothing of a code.
-		{new(int64), `DELETE FROM account_lock_tries WHERE user_id = $1`},
-		{new(int64), `DELETE FROM account_locks WHERE user_id = $1`},
+		steps = append(steps, []struct {
+			count *int64
+			sql   string
+		}{
+			{new(int64), `DELETE FROM account_lock_tries WHERE user_id = $1`},
+			{new(int64), `DELETE FROM account_locks WHERE user_id = $1`},
+		}...)
 	}
 	for _, step := range steps {
 		tag, err := tx.Exec(ctx, step.sql, userID)

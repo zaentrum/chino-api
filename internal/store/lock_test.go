@@ -1002,6 +1002,100 @@ func TestPC13TheCodeGoesWithTheAccount(t *testing.T) {
 	}
 }
 
+// An admin's deletion that fails half-way leaves the account its code. It
+// deletes the data before portal-api deletes the account, and keeps the code
+// and the counts of its wrong tries: while it goes on they are refused as
+// every write is; once it is forgotten (portal-api could not delete the
+// account) the code is the account's as before, its count too. A deletion
+// that is not forgotten is the account gone: its code and counts go with its
+// id, after the hour, at the next write of any account. An admin's clearing
+// clears a code so kept.
+func TestAnAdminsDeletionKeepsTheCodeUntilTheAccountIsGone(t *testing.T) {
+	quickCodes(t)
+	st := testStore(t)
+	ctx := context.Background()
+	rows := func(user string) (codes, counts int) {
+		t.Helper()
+		if err := st.p.QueryRow(ctx, `SELECT count(*) FROM account_locks WHERE user_id = $1`, user).Scan(&codes); err != nil {
+			t.Fatal(err)
+		}
+		counts, _ = countsOf(t, st, user)
+		return codes, counts
+	}
+	adminDeletes := func(user string) string {
+		t.Helper()
+		d, err := st.DeleteUserDataBeforeAccount(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	for _, user := range []string{"half-kid", "half-parent", "half-guest", "half-other"} {
+		setCode(t, st, user, "482913")
+		wrong(t, "a wrong try", st.CheckLock(ctx, user, phone, "0000"), 4)
+	}
+
+	// Half-way: the data is deleted, the code and its count are kept and
+	// refused until the deletion is forgotten; then the code is the
+	// account's, and its count goes on where it was.
+	deletion := adminDeletes("half-kid")
+	if codes, counts := rows("half-kid"); codes != 1 || counts != 1 {
+		t.Errorf("after an admin's deletion: %d codes and %d counts kept, want 1 and 1", codes, counts)
+	}
+	if err := st.CheckLock(ctx, "half-kid", tv, "482913"); !errors.Is(err, ErrAccountDeleted) {
+		t.Errorf("a check while the deletion goes on: %v, want ErrAccountDeleted", err)
+	}
+	if err := st.ForgetDeletion(ctx, "half-kid", deletion); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := st.LockOf(ctx, "half-kid"); err != nil || !state.Set {
+		t.Errorf("after the deletion was forgotten: %+v, %v; want the code set", state, err)
+	}
+	wrong(t, "a wrong try after the deletion was forgotten", st.CheckLock(ctx, "half-kid", phone, "0000"), 3)
+	if err := st.CheckLock(ctx, "half-kid", tv, "482913"); err != nil {
+		t.Errorf("the right code after the deletion was forgotten: %v", err)
+	}
+
+	// Not forgotten: past the hour the account is gone, and its code and
+	// counts go with its id at the next write, of any account.
+	adminDeletes("half-parent")
+	deletedAgo(t, st, "half-parent", DeletedAccountKept-time.Minute)
+	if err := st.CheckAccount(ctx, "half-other"); err != nil {
+		t.Fatal(err)
+	}
+	if codes, counts := rows("half-parent"); codes != 1 || counts != 1 {
+		t.Errorf("a minute before the hour's end: %d codes and %d counts kept, want 1 and 1", codes, counts)
+	}
+	deletedAgo(t, st, "half-parent", DeletedAccountKept+time.Minute)
+	if err := st.CheckAccount(ctx, "half-other"); err != nil {
+		t.Fatal(err)
+	}
+	if codes, counts := rows("half-parent"); codes != 0 || counts != 0 {
+		t.Errorf("past the hour, not forgotten: %d codes and %d counts kept, want none", codes, counts)
+	}
+	if codes, counts := rows("half-other"); codes != 1 || counts != 1 {
+		t.Errorf("another account's, after the sweep: %d codes and %d counts, want 1 and 1", codes, counts)
+	}
+
+	// An admin's clearing while the deletion goes on clears.
+	deletion = adminDeletes("half-guest")
+	if err := st.ClearLock(ctx, "half-guest"); err != nil {
+		t.Fatal(err)
+	}
+	if codes, counts := rows("half-guest"); codes != 0 || counts != 0 {
+		t.Errorf("cleared while the deletion goes on: %d codes and %d counts kept, want none", codes, counts)
+	}
+	if err := st.ForgetDeletion(ctx, "half-guest", deletion); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := st.LockOf(ctx, "half-guest"); err != nil || state.Set {
+		t.Errorf("cleared, and the deletion forgotten: %+v, %v; want no code", state, err)
+	}
+}
+
 // An admin's clearing removes the code, also where there is none, and
 // nobody else's.
 func TestPC13AnAdminClearsTheCode(t *testing.T) {

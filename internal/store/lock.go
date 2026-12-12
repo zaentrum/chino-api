@@ -14,9 +14,11 @@ import (
 // code of 4 to 8 digits, which an app asks for where several accounts share
 // a device. chino-api keeps the code as a salted hash, bcrypt at lockCost,
 // by the account's subject, with when it was set (account_locks), and counts
-// the wrong tries (account_lock_tries). Both go with the account
-// (DeleteUserData), and nothing is kept for one whose deletion has begun:
-// every write of a person's here runs in asAccount.
+// the wrong tries (account_lock_tries). Both go with the account: with the
+// person's own deletion (DeleteUserData), and with an admin's once the
+// account is gone, its deletion's id past its hour and not forgotten
+// (DeleteUserDataBeforeAccount). Nothing is kept for an account whose
+// deletion has begun: every write of a person's here runs in asAccount.
 //
 // Neither the code nor its hash leaves this file. What it answers is whether
 // a code is set and since when (LockOf), and whether a code sent is the one
@@ -313,20 +315,23 @@ func (s *Store) ChangeLock(ctx context.Context, userID, device string, code, cur
 }
 
 // ClearLock removes userID's code, for an admin, and ends every count of the
-// account: nil where there was none too, and for an account whose deletion
-// has begun, whose code went with it.
+// account: nil where there was none too. For an account whose deletion has
+// begun it removes them all the same, as it only removes: an admin's
+// deletion keeps them until the account is gone
+// (DeleteUserDataBeforeAccount), and a clearing answered nil has cleared.
 func (s *Store) ClearLock(ctx context.Context, userID string) error {
 	if s == nil || s.p == nil || userID == "" {
 		return errNoDatabase
 	}
-	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
+	clear := func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM account_locks WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
 		return endCounts(ctx, tx, userID)
-	})
+	}
+	err := s.asAccount(ctx, userID, clear)
 	if errors.Is(err, ErrAccountDeleted) {
-		return nil
+		return pgx.BeginTxFunc(ctx, s.p, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, clear)
 	}
 	return err
 }

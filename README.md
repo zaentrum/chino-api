@@ -202,7 +202,9 @@ deletion then fails, the person still has their account, and portal-api is
 to ask for that deletion to be forgotten, with the same bearer and token and
 the value as a query parameter: `DELETE
 /api/v1/admin/accounts/{sub}/deleted?deletion=…` answers `204`, and the
-person writes again at once; their data stays deleted. Only that deletion is
+person writes again at once; their data stays deleted, and the account's
+code, which an admin's deletion keeps until the account is gone, is still
+the account's ([the account lock](#the-account-lock)). Only that deletion is
 forgotten: where the id kept is another deletion's (the person's own, made
 since), is past its hour, or none is kept, it answers `409`
 `{"error": "deletion_not_kept", "detail": "…"}` and the id stays. Without
@@ -251,8 +253,16 @@ being chosen and has chino-api check it, with that account's bearer; it opens
 the account only after `204`. The code is the account's: one code, on every
 device. chino-api keeps it as a salted hash (bcrypt, cost 10) by the account's
 subject, with when it was set (migration 009, `account_locks`), deletes it
-with the account's data, and never answers it, or the hash: the code comes in
-a request's body alone, and no answer, error or log line carries it.
+with the account, and never answers it, or the hash: the code comes in
+a request's body alone, and no answer, error or log line carries it. The
+person's own deletion takes it with their data. An admin's deletion keeps it
+until the account is gone: portal-api deletes the data first and the account
+after, and where that fails and it has the deletion forgotten (below), the
+person still has their account, its code with it. A deletion not forgotten
+is the account gone: the code and the counts of its wrong tries are deleted
+with the deletion's id, after its hour. Until then a check or a change of
+the code is refused as every write of the account is (`401`
+`account_deleted`); an admin's clearing clears it.
 
 | Route | For | What it does |
 |---|---|---|

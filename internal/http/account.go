@@ -41,6 +41,10 @@ import (
 // person still has their account, and portal-api asks chino-api to forget the
 // deletion with DELETE /api/v1/admin/accounts/{sub}/deleted?deletion=, the
 // value the data's answer gave, so that their writes go in again at once.
+// So the admin's deletion keeps the account's code, which a shared device
+// guards it with, until the account is gone: it is deleted with the
+// deletion's id once that is past its hour and was not forgotten
+// (store.DeleteUserDataBeforeAccount).
 
 // deletionFinish bounds what a person's deletion does once it has begun, on
 // a context of its own: the calls by which portal-api deletes the account,
@@ -168,7 +172,7 @@ func deleteAccountData(st *store.Store, admin adminAccess, token string) http.Ha
 		if !fromPortal(w, r, admin, token) {
 			return
 		}
-		d, err := st.DeleteUserData(r.Context(), accountOf(r))
+		d, err := st.DeleteUserDataBeforeAccount(r.Context(), accountOf(r))
 		if err == nil {
 			err = d.Commit(r.Context())
 		}
