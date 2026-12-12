@@ -1,7 +1,7 @@
 // Package gitlab is a minimal client over GitLab's REST API v4, enough for
 // the feedback endpoint to file reports into one project as issues
-// (16.C26): open an issue, upload a screenshot to the project and add a
-// note to an issue. It authenticates with a project access token in the
+// (16.C26): open an issue, upload a screenshot to the project, add a note to
+// an issue, and read the project's numeric id. It authenticates with a project access token in the
 // PRIVATE-TOKEN header, never in an address.
 package gitlab
 
@@ -60,11 +60,50 @@ func New(baseURL, project, token string) *Client {
 // not take.
 func answerRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// Issue is an issue of the project: its number in the project and its
-// address.
+// Issue is an issue of the project: its number in the project, its address
+// and the project's numeric id, which no other project of the GitLab ever
+// has, also one made again at the same path.
 type Issue struct {
-	IID    int    `json:"iid"`
-	WebURL string `json:"web_url"`
+	IID       int    `json:"iid"`
+	WebURL    string `json:"web_url"`
+	ProjectID int64  `json:"project_id"`
+}
+
+// In is the client for the project of the numeric id projectID, with the
+// same GitLab and token: its calls name the project by that id, so they
+// reach that project and no other made at its path since.
+func (c *Client) In(projectID int64) *Client {
+	in := *c
+	in.Project = strconv.FormatInt(projectID, 10)
+	return &in
+}
+
+// ProjectID is the numeric id of the project now at the client's path (or of
+// its id). GitLab's 401, 403 and 404 are ErrRefused: the token is not taken,
+// or the project is not there for it.
+func (c *Client) ProjectID(ctx context.Context) (int64, error) {
+	resp, err := c.do(ctx, http.MethodGet, "", "", nil)
+	if err != nil {
+		return 0, fmt.Errorf("gitlab: get project: %w", err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return 0, fmt.Errorf("gitlab: get project: %w: %s", ErrRefused, respError(resp))
+	default:
+		return 0, fmt.Errorf("gitlab: get project: %s", respError(resp))
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return 0, fmt.Errorf("gitlab: decode project response: %w", err)
+	}
+	if out.ID <= 0 {
+		return 0, errors.New("gitlab: project response without id")
+	}
+	return out.ID, nil
 }
 
 // UploadFile uploads a file to the project and returns the markdown GitLab

@@ -31,9 +31,11 @@ type tracker interface {
 	// report's answer then has no url.
 	file(ctx context.Context, username string, rep *feedbackReport, shot screenshot) (opened, error)
 	// recur adds a note that the report rep of username recurred, seen count
-	// times, to ticket id and answers its address, "" as file does;
-	// errTicketGone where the ticket is no longer there.
-	recur(ctx context.Context, id int, username string, rep *feedbackReport, count int) (string, error)
+	// times, to ticket id, filed in the GitLab project of the numeric id
+	// project (0 for OpenProject's, which has none), and answers its
+	// address, "" as file does; errTicketGone where the ticket is no longer
+	// there, or no longer in the project the tracker names.
+	recur(ctx context.Context, id int, project int64, username string, rep *feedbackReport, count int) (string, error)
 }
 
 // screenshot is a report's screenshot: nil data without one.
@@ -50,17 +52,19 @@ func (s screenshot) ext() string {
 	return "jpg"
 }
 
-// opened is a ticket a tracker opened: its number, its address, and
-// shotErr, the screenshot the tracker did not take, the ticket filed
-// without it.
+// opened is a ticket a tracker opened: its number, its address, the numeric
+// id of the GitLab project it is in (0 for OpenProject), and shotErr, the
+// screenshot the tracker did not take, the ticket filed without it.
 type opened struct {
 	id      int
 	url     string
+	project int64
 	shotErr error
 }
 
 // errTicketGone is a recurrence's ticket that is no longer there (deleted in
-// the tracker): the handler opens a new one.
+// the tracker), or is not in the project the tracker names now (one made
+// again at its path): the handler opens a new one.
 var errTicketGone = errors.New("the ticket is no longer there")
 
 // refused is a tracker's refusal of its token or its project, err its
@@ -171,7 +175,7 @@ func (o openProjectTracker) file(ctx context.Context, username string, rep *feed
 	return f, nil
 }
 
-func (o openProjectTracker) recur(ctx context.Context, id int, username string, rep *feedbackReport, count int) (string, error) {
+func (o openProjectTracker) recur(ctx context.Context, id int, _ int64, username string, rep *feedbackReport, count int) (string, error) {
 	if err := o.c.AddComment(ctx, id, recurredComment(username, rep, count)); err != nil {
 		if errors.Is(err, openproject.ErrNotFound) {
 			return "", errTicketGone
@@ -186,7 +190,11 @@ func (o openProjectTracker) recur(ctx context.Context, id int, username string, 
 // sent (gitLabWriting), with the labels report, the face and the way it
 // came; then uploads its screenshot to the project and shows it in the
 // issue's first note. It answers no address: the apps never see which
-// tracker a report went into. id is its identity (gitLabIdentity).
+// tracker a report went into. id is its identity (gitLabIdentity), which
+// names the project by its path; the row also keeps the project's numeric
+// id, which GitLab gives no other project, also none made again at the same
+// path, and a recurrence joins its issue only in the project of that id.
+// Every call after the issue is opened names the project by that id.
 type gitLabTracker struct {
 	c  *gitlab.Client
 	id string
@@ -205,19 +213,38 @@ func (g gitLabTracker) file(ctx context.Context, username string, rep *feedbackR
 	if err != nil {
 		return opened{}, err
 	}
-	f := opened{id: issue.IID}
+	f := opened{id: issue.IID, project: max(issue.ProjectID, 0)}
 	if shot.data != nil {
-		md, err := g.c.UploadFile(ctx, "screenshot."+shot.ext(), shot.contentType, shot.data)
+		c := g.c
+		if f.project > 0 {
+			c = c.In(f.project)
+		}
+		md, err := c.UploadFile(ctx, "screenshot."+shot.ext(), shot.contentType, shot.data)
 		if err == nil {
-			err = g.c.AddNote(ctx, issue.IID, md)
+			err = c.AddNote(ctx, issue.IID, md)
 		}
 		f.shotErr = err
 	}
 	return f, nil
 }
 
-func (g gitLabTracker) recur(ctx context.Context, id int, username string, rep *feedbackReport, count int) (string, error) {
-	if err := g.c.AddNote(ctx, id, gitLabWriting.comment(username, rep, count)); err != nil {
+// recur asks GitLab for the numeric id of the project now at the path, and
+// adds the note to issue id in the project of that id only where it is the
+// id the issue was filed in: a project made again at the path, or a row
+// that keeps no id (filed before it was kept), is errTicketGone, and the
+// handler opens a new issue there.
+func (g gitLabTracker) recur(ctx context.Context, id int, project int64, username string, rep *feedbackReport, count int) (string, error) {
+	now, err := g.c.ProjectID(ctx)
+	if errors.Is(err, gitlab.ErrRefused) {
+		return "", refused{err}
+	}
+	if err != nil {
+		return "", err
+	}
+	if project <= 0 || project != now {
+		return "", errTicketGone
+	}
+	if err := g.c.In(now).AddNote(ctx, id, gitLabWriting.comment(username, rep, count)); err != nil {
 		switch {
 		case errors.Is(err, gitlab.ErrNotFound):
 			return "", errTicketGone

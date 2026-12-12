@@ -843,8 +843,16 @@ markdown, is one line with a zero-width space after `@` and `&`. The answer has 
 recurrence joins its ticket only in the tracker it was filed in (the row's
 `tracker`: `openproject`, as for every row of before, or a hash of the
 GitLab's address and project), so after a switch the same failure opens a new
-ticket. A GitLab that refuses the token or the project (401, 403 or 404 on a
-new issue, 401 or 403 on a note) is logged at ERROR, once a minute at most. A `FEEDBACK_KIND` that
+ticket. In GitLab it joins its issue only in the project it was filed in: the
+row keeps the project's numeric id, as GitLab answered the new issue
+(migration 010), and a recurrence asks GitLab for the id of the project at the
+path first. A project deleted and made again at the same path has another id,
+and starts its issue numbers again, so there the same failure opens a new
+issue instead of a note on another report's; so does a row of before, which
+keeps no id. The screenshot and every note go to the project by its id. A
+GitLab that refuses the token or the project (401, 403 or 404 on a new issue
+or on the project's id, 401 or 403 on a note) is logged at ERROR, once a
+minute at most. A `FEEDBACK_KIND` that
 is neither `openproject` nor `gitlab`, or `gitlab` without its address,
 project or token, or with an address that is not https (http only on
 localhost), names a user, a query or a fragment, or ends in `/api/v4`, or a

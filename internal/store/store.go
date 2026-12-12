@@ -431,9 +431,13 @@ type FeedbackReportRow struct {
 	Fingerprint   string
 	Tracker       string
 	WorkPackageID int
-	Count         int
-	FirstSeen     time.Time
-	LastSeen      time.Time
+	// ProjectID is the numeric id of the GitLab project the issue was filed
+	// in, as GitLab answered it (migration 010); 0 for OpenProject, and for
+	// a row of before.
+	ProjectID int64
+	Count     int
+	FirstSeen time.Time
+	LastSeen  time.Time
 }
 
 // GetFeedbackReport returns the dedup row for a fingerprint, or nil
@@ -446,10 +450,10 @@ func (s *Store) GetFeedbackReport(ctx context.Context, fingerprint string) (*Fee
 	}
 	var r FeedbackReportRow
 	err := s.p.QueryRow(ctx,
-		`SELECT fingerprint, tracker, work_package_id, count, first_seen, last_seen
+		`SELECT fingerprint, tracker, work_package_id, COALESCE(project_id, 0), count, first_seen, last_seen
 		 FROM feedback_reports
 		 WHERE fingerprint = $1`, fingerprint).
-		Scan(&r.Fingerprint, &r.Tracker, &r.WorkPackageID, &r.Count, &r.FirstSeen, &r.LastSeen)
+		Scan(&r.Fingerprint, &r.Tracker, &r.WorkPackageID, &r.ProjectID, &r.Count, &r.FirstSeen, &r.LastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -460,23 +464,26 @@ func (s *Store) GetFeedbackReport(ctx context.Context, fingerprint string) (*Fee
 }
 
 // UpsertFeedbackReport points a fingerprint at a (new) ticket of the
-// tracker of that identity and resets the recurrence counter. Used both for first-time reports and
-// for re-pointing after the old ticket was deleted in its tracker, aged out
-// of the dedup window, or was filed in another tracker.
-func (s *Store) UpsertFeedbackReport(ctx context.Context, fingerprint, tracker string, workPackageID int) error {
+// tracker of that identity, in the GitLab project of the numeric id
+// projectID (0 for none: OpenProject's), and resets the recurrence counter.
+// Used both for first-time reports and for re-pointing after the old ticket
+// was deleted in its tracker, aged out of the dedup window, was filed in
+// another tracker, or in a project no longer at the tracker's path.
+func (s *Store) UpsertFeedbackReport(ctx context.Context, fingerprint, tracker string, workPackageID int, projectID int64) error {
 	if s == nil || s.p == nil || fingerprint == "" {
 		return nil
 	}
 	_, err := s.p.Exec(ctx,
-		`INSERT INTO feedback_reports (fingerprint, tracker, work_package_id, count, first_seen, last_seen)
-		 VALUES ($1, $2, $3, 1, now(), now())
+		`INSERT INTO feedback_reports (fingerprint, tracker, work_package_id, project_id, count, first_seen, last_seen)
+		 VALUES ($1, $2, $3, NULLIF($4::bigint, 0), 1, now(), now())
 		 ON CONFLICT (fingerprint) DO UPDATE
 		   SET tracker         = EXCLUDED.tracker,
 		       work_package_id = EXCLUDED.work_package_id,
+		       project_id      = EXCLUDED.project_id,
 		       count           = 1,
 		       first_seen      = now(),
 		       last_seen       = now()`,
-		fingerprint, tracker, workPackageID)
+		fingerprint, tracker, workPackageID, projectID)
 	return err
 }
 

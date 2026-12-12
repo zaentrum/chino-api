@@ -162,23 +162,24 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 					storeFailed(w, r, err)
 					return
 				}
-				url, err := tr.recur(ctx, row.WorkPackageID, username, rep, count)
+				url, err := tr.recur(ctx, row.WorkPackageID, row.ProjectID, username, rep, count)
 				switch {
 				case err == nil:
 					writeJSON(w, http.StatusOK, feedbackAnswer(row.WorkPackageID, url, true))
 					return
 				case errors.Is(err, errTicketGone):
-					// Ticket was deleted in the tracker — fall through to
-					// open a fresh one; UpsertFeedbackReport below
-					// re-points the row and resets the count.
+					// Ticket was deleted in the tracker, or its GitLab
+					// project is no longer the one at the path — fall
+					// through to open a fresh one; UpsertFeedbackReport
+					// below re-points the row and resets the count.
 				default:
 					feedbackFailed(w, r, name, refusals, err)
 					return
 				}
 			}
 			// Row absent, aged out of the window, of another tracker, or its
-			// ticket deleted: create a new ticket below and (re-)point the
-			// row.
+			// ticket deleted or in a project no longer at the path: create a
+			// new ticket below and (re-)point the row.
 		}
 
 		f, err := tr.file(ctx, username, rep, screenshot{data: shot, contentType: shotType})
@@ -191,7 +192,7 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 			logFailureAt(slog.LevelWarn, r, name, fmt.Sprintf("the screenshot of %s %d, filed without it", noun, f.id), f.shotErr)
 		}
 		if rep.Fingerprint != "" && rep.Kind != "manual" {
-			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, tr.identity(), f.id); err != nil {
+			if err := st.UpsertFeedbackReport(ctx, rep.Fingerprint, tr.identity(), f.id, f.project); err != nil {
 				// Non-fatal: worst case the next recurrence opens a dup.
 				logFailureAt(slog.LevelWarn, r, "the database", fmt.Sprintf("the fingerprint of %s %d, filed all the same", noun, f.id), err)
 			}

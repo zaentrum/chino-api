@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -37,21 +38,29 @@ type gitLabCall struct {
 	token, authorization string // PRIVATE-TOKEN, Authorization
 	contentType          string
 	body                 []byte
+	// project is the path, in lower case, of the project the call named, by
+	// its path or by its id (byID); "" for none there.
+	project string
+	byID    bool
 }
 
-// fakeProject is a project of the fake GitLab: its last issue's number, and
-// the issues no longer there.
+// fakeProject is a project of the fake GitLab: its numeric id, its last
+// issue's number, and the issues no longer there.
 type fakeProject struct {
+	id   int64
+	path string
 	last int
 	gone map[int]bool
 }
 
 // fakeGitLab is a GitLab with the project group/reports, and any other
 // project added, which takes the token gitLabToken in PRIVATE-TOKEN alone
-// (401 otherwise): it opens issues numbered from a project's last+1 (7),
-// uploads files and takes notes on issues, and keeps every request it is
-// sent. uploadStatus, issueStatus and noteStatus fail an upload, an issue or
-// a note with that status.
+// (401 otherwise): it answers a project's id, opens issues numbered from a
+// project's last+1 (7), uploads files and takes notes on issues, and keeps
+// every request it is sent. A project is named by its path or its numeric
+// id, which no other project has, also one made again at its path (remake).
+// uploadStatus, issueStatus and noteStatus fail an upload, an issue or a
+// note with that status.
 type fakeGitLab struct {
 	srv          *httptest.Server
 	mu           sync.Mutex
@@ -60,11 +69,13 @@ type fakeGitLab struct {
 	issueStatus  int
 	noteStatus   int
 	projects     map[string]*fakeProject // by path, in lower case as GitLab takes it
+	byID         map[int64]*fakeProject  // every project there is, by its id
+	lastID       int64
 }
 
 func newFakeGitLab(t *testing.T) *fakeGitLab {
 	t.Helper()
-	g := &fakeGitLab{projects: map[string]*fakeProject{}}
+	g := &fakeGitLab{projects: map[string]*fakeProject{}, byID: map[int64]*fakeProject{}}
 	g.project(gitLabProject)
 	g.srv = httptest.NewServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.srv.Close)
@@ -78,9 +89,28 @@ func (g *fakeGitLab) project(path string) *fakeProject {
 	defer g.mu.Unlock()
 	p := g.projects[strings.ToLower(path)]
 	if p == nil {
-		p = &fakeProject{last: 6, gone: map[int]bool{}}
-		g.projects[strings.ToLower(path)] = p
+		p = g.add(path)
 	}
+	return p
+}
+
+// remake deletes the project of that path and makes a new one there, of a
+// new id, with six issues of its own.
+func (g *fakeGitLab) remake(path string) *fakeProject {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old := g.projects[strings.ToLower(path)]; old != nil {
+		delete(g.byID, old.id)
+	}
+	return g.add(path)
+}
+
+// add makes a project at path, with g.mu held.
+func (g *fakeGitLab) add(path string) *fakeProject {
+	g.lastID++
+	p := &fakeProject{id: g.lastID, path: strings.ToLower(path), last: 6, gone: map[int]bool{}}
+	g.projects[p.path] = p
+	g.byID[p.id] = p
 	return p
 }
 
@@ -88,15 +118,24 @@ func (g *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.calls = append(g.calls, gitLabCall{r.Method, r.URL.EscapedPath(), r.URL.RawQuery,
-		r.Header.Get("PRIVATE-TOKEN"), r.Header.Get("Authorization"), r.Header.Get("Content-Type"), body})
+	segment, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/v4/projects/"), "/")
+	path, _ := url.PathUnescape(segment)
+	p := g.projects[strings.ToLower(path)]
+	id, err := strconv.ParseInt(segment, 10, 64)
+	byID := err == nil
+	if byID {
+		p = g.byID[id]
+	}
+	call := gitLabCall{r.Method, r.URL.EscapedPath(), r.URL.RawQuery,
+		r.Header.Get("PRIVATE-TOKEN"), r.Header.Get("Authorization"), r.Header.Get("Content-Type"), body, "", byID}
+	if p != nil {
+		call.project = p.path
+	}
+	g.calls = append(g.calls, call)
 	if r.Header.Get("PRIVATE-TOKEN") != gitLabToken {
 		http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
-	segment, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/v4/projects/"), "/")
-	path, _ := url.PathUnescape(segment)
-	p := g.projects[strings.ToLower(path)]
 	if p == nil {
 		http.Error(w, `{"message":"404 Project Not Found"}`, http.StatusNotFound)
 		return
@@ -109,6 +148,8 @@ func (g *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	issue, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rest, "/issues/"), "/notes"))
 	switch {
+	case r.Method == http.MethodGet && rest == "/":
+		answer(http.StatusOK, map[string]any{"id": p.id, "path_with_namespace": p.path})
 	case r.Method == http.MethodPost && rest == "/uploads":
 		if g.uploadStatus != 0 {
 			http.Error(w, upstreamText, g.uploadStatus)
@@ -121,8 +162,8 @@ func (g *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.last++
-		answer(http.StatusCreated, map[string]any{"id": 1000 + p.last, "iid": p.last,
-			"web_url": g.srv.URL + "/" + path + "/-/issues/" + strconv.Itoa(p.last)})
+		answer(http.StatusCreated, map[string]any{"id": 1000 + p.last, "iid": p.last, "project_id": p.id,
+			"web_url": g.srv.URL + "/" + p.path + "/-/issues/" + strconv.Itoa(p.last)})
 	case issue > 0 && (issue > p.last || p.gone[issue]):
 		http.Error(w, `{"message":"404 Not found"}`, http.StatusNotFound)
 	case r.Method == http.MethodPost && rest == "/issues/"+strconv.Itoa(issue)+"/notes":
@@ -241,12 +282,25 @@ func tokenOnlyInItsHeader(t *testing.T, calls []gitLabCall) {
 }
 
 // calledAs fails t unless calls are, in order, the methods and paths under
-// the project's API that want lists, as "POST /issues".
+// the API of project that want lists, as "POST /issues": "GET " is the
+// project's own; a call that named project by its numeric id is written
+// with {id}, as "POST {id}/issues/7/notes"; and a call of another project,
+// or of none there, with its path in brackets.
 func calledAs(t *testing.T, what string, calls []gitLabCall, project string, want ...string) {
 	t.Helper()
 	var got []string
 	for _, c := range calls {
-		got = append(got, c.method+" "+strings.TrimPrefix(c.path, "/api/v4/projects/"+url.PathEscape(project)))
+		_, rest, _ := strings.Cut(strings.TrimPrefix(c.path, "/api/v4/projects/"), "/")
+		if rest != "" {
+			rest = "/" + rest
+		}
+		switch {
+		case c.project != strings.ToLower(project):
+			rest = "[" + c.path + "]"
+		case c.byID:
+			rest = "{id}" + rest
+		}
+		got = append(got, c.method+" "+rest)
 	}
 	if strings.Join(got, ", ") != strings.Join(want, ", ") {
 		t.Errorf("%s: GitLab was sent %q, want %q", what, got, want)
@@ -274,7 +328,7 @@ func Test16C26AReportBecomesAnIssueInTheGitLabProject(t *testing.T) {
 		t.Errorf("answered #%d duplicate %v, want #7, not a duplicate", id, dup)
 	}
 	calls := g.took()
-	calledAs(t, "a report", calls, gitLabProject, "POST /issues", "POST /uploads", "POST /issues/7/notes")
+	calledAs(t, "a report", calls, gitLabProject, "POST /issues", "POST {id}/uploads", "POST {id}/issues/7/notes")
 	if len(calls) != 3 {
 		t.FailNow()
 	}
@@ -331,7 +385,7 @@ func Test16C26AScreenshotGitLabDoesNotTakeIsLeftOut(t *testing.T) {
 		t.Errorf("answered #%d, want #7", id)
 	}
 	calls := g.took()
-	calledAs(t, "a report", calls, gitLabProject, "POST /issues", "POST /uploads")
+	calledAs(t, "a report", calls, gitLabProject, "POST /issues", "POST {id}/uploads")
 	tokenOnlyInItsHeader(t, calls)
 	_, desc, labels := issueOf(t, calls[0])
 	if strings.Contains(desc, "/uploads/") || strings.Contains(desc, "Screenshot") {
@@ -716,9 +770,9 @@ func Test16C26ARecurrenceJoinsItsGitLabIssue(t *testing.T) {
 		t.Errorf("again: %d #%d duplicate %v, want 200 #7, a duplicate", w.Code, id, dup)
 	}
 	calls = g.took()
-	calledAs(t, "again", calls, gitLabProject, "POST /issues/7/notes")
+	calledAs(t, "again", calls, gitLabProject, "GET ", "POST {id}/issues/7/notes")
 	tokenOnlyInItsHeader(t, calls)
-	note := noteOf(t, calls[0])
+	note := noteOf(t, calls[len(calls)-1])
 	actsInGitLab(t, "the note", note)
 	if want := "**Recurred** — reported by ada via mobile (error), app version 2.0.0 /close @\u200ball \\&#64;root. Seen 2 times total."; note != want {
 		t.Errorf("again: the note %q, want %q", note, want)
@@ -787,7 +841,7 @@ func Test16C26AfterASwitchToGitLabTheSameFailureIsANewIssue(t *testing.T) {
 	if id, dup := answered(t, w); w.Code != http.StatusOK || id != 8 || !dup {
 		t.Errorf("again: %d #%d duplicate %v, want 200 #8, a duplicate", w.Code, id, dup)
 	}
-	calledAs(t, "again", g.took(), gitLabProject, "POST /issues/8/notes")
+	calledAs(t, "again", g.took(), gitLabProject, "GET ", "POST {id}/issues/8/notes")
 }
 
 // 16.C26, against Postgres: a failure filed as issue 7 of one GitLab project,
@@ -826,7 +880,7 @@ func Test16C26AfterASwitchOfGitLabProjectTheSameFailureIsANewIssue(t *testing.T)
 	if id, dup := answered(t, w); w.Code != http.StatusOK || id != 8 || !dup {
 		t.Errorf("again, the project in other case: %d #%d duplicate %v, want 200 #8, a duplicate", w.Code, id, dup)
 	}
-	calledAs(t, "again", g.took(), "Group/Other", "POST /issues/8/notes")
+	calledAs(t, "again", g.took(), "Group/Other", "GET ", "POST {id}/issues/8/notes")
 }
 
 // 16.C26, against Postgres: a GitLab that refuses the token on a
@@ -840,11 +894,15 @@ func Test16C26ATokenRefusedOnARecurrenceIsLoggedAtError(t *testing.T) {
 	logged := levelled(t)
 	bearer := is.token(t, "viewer-1", "chino")
 	for i, c := range []struct {
-		name string
-		cfg  func(*config.Config, *fakeGitLab)
+		name  string
+		cfg   func(*config.Config, *fakeGitLab)
+		calls []string
 	}{
-		{"an expired token (401)", func(cfg *config.Config, _ *fakeGitLab) { cfg.OpenProjectToken = "an-expired-token" }},
-		{"a token without the right (403)", func(_ *config.Config, g *fakeGitLab) { g.noteStatus = http.StatusForbidden }},
+		// The expired token is refused at the first call, the project's id.
+		{"an expired token (401)", func(cfg *config.Config, _ *fakeGitLab) { cfg.OpenProjectToken = "an-expired-token" },
+			[]string{"GET ", "GET "}},
+		{"a token without the right (403)", func(_ *config.Config, g *fakeGitLab) { g.noteStatus = http.StatusForbidden },
+			[]string{"GET ", "POST {id}/issues/7/notes", "GET ", "POST {id}/issues/7/notes"}},
 	} {
 		rep := `{"source":"web","kind":"error","title":"TypeError","description":"TypeError","fingerprint":"` +
 			strings.Repeat(strconv.Itoa(i), 64) + `"}`
@@ -862,7 +920,7 @@ func Test16C26ATokenRefusedOnARecurrenceIsLoggedAtError(t *testing.T) {
 				t.Errorf("%s: a recurrence %d %q, want 502", c.name, w.Code, w.Body)
 			}
 		}
-		calledAs(t, c.name, g.took(), gitLabProject, "POST /issues/7/notes", "POST /issues/7/notes")
+		calledAs(t, c.name, g.took(), gitLabProject, c.calls...)
 		loggedAt(t, logged, "ERROR", "POST /api/v1/feedback: the tracker (GitLab) refused the token or the project: ")
 		if lines := logged.lines(); len(lines) != 1 {
 			t.Errorf("%s: logged %d lines for two recurrences, want 1: %q", c.name, len(lines), lines)
@@ -871,4 +929,56 @@ func Test16C26ATokenRefusedOnARecurrenceIsLoggedAtError(t *testing.T) {
 			t.Errorf("%s: a token is in the log: %q", c.name, logged.String())
 		}
 	}
+}
+
+// Against Postgres: a project deleted and made again at the same path starts
+// its issue numbers again, and its #7 is another report. A recurrence of a
+// failure filed as #7 of the project before is a new issue in the project
+// now, not a note on its #7: the row keeps the numeric id of the project the
+// issue was filed in, and joins only an issue of the project of that id. The
+// row then points at the new issue, and the next recurrence joins it, its
+// note sent to the project by its id. A row that keeps no id, filed before
+// the id was kept, opens a new issue too.
+func TestARecurrenceJoinsItsIssueOnlyInTheProjectItWasFiledIn(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	g := newFakeGitLab(t)
+	_ = logs(t)
+	h := gitLabRouter(t, gitLabConfig(is, g.srv.URL), st)
+	bearer := is.token(t, "viewer-1", "chino")
+	fingerprint := strings.Repeat("9a", 32)
+	rep := `{"source":"web","kind":"error","title":"TypeError","description":"TypeError","fingerprint":"` + fingerprint + `"}`
+
+	if id, dup := answered(t, report(h, bearer, rep, false)); id != 7 || dup {
+		t.Fatalf("first: #%d duplicate %v, want #7", id, dup)
+	}
+	g.took()
+	before := g.project(gitLabProject)
+	again := g.remake(gitLabProject)
+	again.last = 7 // the new project's #7 is another report
+	w := report(h, bearer, rep, false)
+	if id, dup := answered(t, w); w.Code != http.StatusCreated || id != 8 || dup {
+		t.Errorf("after the project was made again: %d #%d duplicate %v, want 201 #8, a new issue", w.Code, id, dup)
+	}
+	calledAs(t, "after the project was made again", g.took(), gitLabProject, "GET ", "POST /issues")
+
+	w = report(h, bearer, rep, false)
+	if id, dup := answered(t, w); w.Code != http.StatusOK || id != 8 || !dup {
+		t.Errorf("again: %d #%d duplicate %v, want 200 #8, a duplicate", w.Code, id, dup)
+	}
+	calls := g.took()
+	calledAs(t, "again", calls, gitLabProject, "GET ", "POST {id}/issues/8/notes")
+	if last := calls[len(calls)-1]; last.path != "/api/v4/projects/"+strconv.FormatInt(again.id, 10)+"/issues/8/notes" || again.id == before.id {
+		t.Errorf("the note went to %s, want the project of id %d (the one before was %d)", last.path, again.id, before.id)
+	}
+
+	// A row that keeps no project's id, as one filed before it was kept.
+	if err := st.UpsertFeedbackReport(context.Background(), fingerprint, gitLabIdentity(g.srv.URL, gitLabProject), 8, 0); err != nil {
+		t.Fatal(err)
+	}
+	w = report(h, bearer, rep, false)
+	if id, dup := answered(t, w); w.Code != http.StatusCreated || id != 9 || dup {
+		t.Errorf("a row without the project's id: %d #%d duplicate %v, want 201 #9, a new issue", w.Code, id, dup)
+	}
+	calledAs(t, "a row without the project's id", g.took(), gitLabProject, "GET ", "POST /issues")
 }

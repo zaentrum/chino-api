@@ -90,7 +90,8 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   its screenshot and without it, fail it, redirect it, refuse its token or
   project, limit it, write what the app sends so that GitLab acts on none of
   it, join a recurrence to its issue, and open a new issue for a failure filed
-  in OpenProject or another GitLab project before; the GitLab client
+  in OpenProject or another GitLab project before, or in a project made again
+  at the same path (`TestARecurrenceJoinsItsIssueOnlyInTheProjectItWasFiledIn`); the GitLab client
   (`internal/gitlab`) is tested only through them, and never against a real
   GitLab's answers. Whether a real GitLab runs no quick action and mentions
   nobody in what they send is not checked: the tests hold only the text. No test fails the database where a report's
