@@ -97,7 +97,7 @@ func TestAPreflightSaysNothingOfATitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	streamTok, _ := signer.MintCapped("kid-1", 12, time.Hour)
+	streamTok, _, _ := signer.MintCapped("kid-1", 12, time.Hour)
 	capped := bearerWith(t, is, "kid-1", 12)
 
 	var routes []string

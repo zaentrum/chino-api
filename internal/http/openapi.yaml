@@ -2560,7 +2560,7 @@ components:
               description: The ids of the libraries the person sees; null for every library
             maxRating: { type: integer, nullable: true, description: "The rating cap, an age; null for none" }
             downloads: { type: boolean, description: "false where downloads are switched off" }
-            maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160], description: "The highest quality the person plays; null for no limit" }
+            maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160, null], description: "The highest quality the person plays; null for no limit" }
             maxStreams: { type: integer, nullable: true, minimum: 1, description: "How many streams the person plays at once; null for no limit" }
         lock:
           type: object

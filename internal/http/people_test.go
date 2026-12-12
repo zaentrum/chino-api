@@ -80,7 +80,7 @@ func streamToken(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, _ := s.Mint("user-1", time.Hour)
+	tok, _, _ := s.Mint("user-1", time.Hour)
 	return tok
 }
 

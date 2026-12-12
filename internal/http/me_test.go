@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -167,8 +168,10 @@ func TestPC4AClaimGoneWrongCountsAsTheStrictestValue(t *testing.T) {
 		"downloads": {"false", "true", 0, 1, json.RawMessage("null"), []bool{false}, map[string]any{}},
 		"max_height": {
 			"1080", 1000, 1440, 4320, 0, -480, 1080.5, json.RawMessage("null"), true, []int{1080}, 1e300,
+			json.RawMessage("1080.0000000000001"), json.RawMessage("2160.0000000000001"),
 		},
-		"max_streams": {0, -1, 1.5, "2", json.RawMessage("null"), true, []int{2}, 1e300, map[string]any{}},
+		"max_streams": {0, -1, 1.5, "2", json.RawMessage("null"), true, []int{2}, 1e300, map[string]any{},
+			json.RawMessage("2.0000000000000001")},
 	}
 	want := map[string]map[string]any{
 		"libraries":   with(map[string]any{"libraries": []any{}}),
@@ -193,6 +196,48 @@ func TestPC4AClaimGoneWrongCountsAsTheStrictestValue(t *testing.T) {
 	// What is no limit stays one: true downloads nothing off.
 	if got := me(t, h, is, "kid-1", map[string]any{"downloads": true}); !reflect.DeepEqual(got["rights"], noRights) {
 		t.Errorf("downloads true: rights %v", got["rights"])
+	}
+}
+
+// No stream pass is minted for a bearer whose subject holds a ";", which
+// the pass would read back as another account with marks of its own, or a
+// "|", which ends its user part: 403, as plain text, and no token. A
+// subject as identity providers make them gets its pass as before.
+func TestNoStreamPassForASubjectThatLooksLikeAMark(t *testing.T) {
+	is := newIssuer(t)
+	h := oidcRouter(t, is)
+	logged := levelled(t)
+	for _, sub := range []string{"x;libraries=kids", "x;max_rating=18", "a|b"} {
+		w := do(h, http.MethodPost, "/api/v1/me/stream-token", bearerWith(t, is, sub, nil))
+		if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "stream_token") {
+			t.Errorf("%s: %d %s, want 403 and no token", sub, w.Code, w.Body)
+		}
+	}
+	if n := strings.Count(logged.String(), "none is minted for a subject that holds a ; or a |"); n != 3 {
+		t.Errorf("%d lines logged, want one for each of the 3:\n%s", n, logged)
+	}
+	if w := do(h, http.MethodPost, "/api/v1/me/stream-token", bearerWith(t, is, "0b6f3c2e-8a1d-4e5f-9c7b-2d4a6e8f0a1c", 12)); w.Code != http.StatusOK {
+		t.Errorf("a subject of an identity provider: %d %s", w.Code, w.Body)
+	}
+}
+
+// A value that may be null and is one of a list has null in its list, as
+// strict validators of OpenAPI 3.0 ask: rights.maxHeight among them.
+func TestPC4OpenAPIListsNullWhereAValueMayBeNull(t *testing.T) {
+	seen := 0
+	for i, line := range strings.Split(string(openapi), "\n") {
+		start := strings.Index(line, "enum: [")
+		if !strings.Contains(line, "nullable: true") || start < 0 {
+			continue
+		}
+		seen++
+		values := line[start+len("enum: [") : start+strings.IndexByte(line[start:], ']')]
+		if !slices.Contains(strings.Split(strings.ReplaceAll(values, " ", ""), ","), "null") {
+			t.Errorf("openapi.yaml, line %d: a value that may be null whose enum lacks null:\n%s", i+1, line)
+		}
+	}
+	if seen == 0 {
+		t.Error("openapi.yaml has no nullable value with an enum: rights.maxHeight is one")
 	}
 }
 

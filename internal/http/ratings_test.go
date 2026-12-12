@@ -42,6 +42,10 @@ var claimCases = []struct {
 	{"0", 0, "0"},
 	{"18", 18, "18"},
 	{"16.0", 16.0, "16"},
+	{"16.0, as sent", json.RawMessage("16.0"), "16"},
+	{"1.6e1", json.RawMessage("1.6e1"), "16"},
+	{"12.0000000000000001", json.RawMessage("12.0000000000000001"), "0"},
+	{"11.9999999999999999", json.RawMessage("11.9999999999999999"), "0"},
 	{"12.5", 12.5, "0"},
 	{"-1", -1, "0"},
 	{`"12"`, "12", "0"},
@@ -318,7 +322,7 @@ func TestEveryRouteOfOneTitleIs404ForATitleAboveTheCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	streamTok, _ := signer.MintCapped("kid-1", 12, time.Hour)
+	streamTok, _, _ := signer.MintCapped("kid-1", 12, time.Hour)
 	capped := bearerWith(t, is, "kid-1", 12)
 	malformed := bearerWith(t, is, "kid-1", "twelve")
 	adult := bearerWith(t, is, "adult-1", nil)
@@ -639,7 +643,7 @@ func TestTheZapFeedsAreHeldToTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	signer, _ := auth.NewSigner(signingKey)
-	tok, _ := signer.MintCapped("kid-1", 12, time.Hour)
+	tok, _, _ := signer.MintCapped("kid-1", 12, time.Hour)
 	for _, tc := range []struct {
 		name          string
 		query         string

@@ -67,11 +67,16 @@ type Rights struct {
 	// MaxStreams is how many streams the person plays at once; nil for no
 	// limit.
 	MaxStreams *int
+	// FromPass is true where the rights are a stream pass's
+	// (Signer.VerifyPass), not a bearer's. A pass carries no downloads and
+	// no streams: NoDownloads and MaxStreams are then the strictest values,
+	// true and 1, not the person's, and are not to be read as theirs.
+	FromPass bool
 }
 
 // RightsFromContext are the rights of the request's person: those of the
-// bearer it was verified with, or those its stream pass carries (no
-// downloads or streams); none with OIDC off.
+// bearer it was verified with, or those its stream pass carries (FromPass:
+// no downloads or streams of the person's); none with OIDC off.
 func RightsFromContext(ctx context.Context) Rights {
 	r, _ := ctx.Value(rightsKey).(Rights)
 	r.MaxRating = nil
@@ -201,18 +206,13 @@ func boolean(raw json.RawMessage) (value, ok bool) {
 }
 
 // height reads a JSON value as one of the heights a quality is named by: a
-// number, 480, 720, 1080 or 2160.
+// number, exactly 480, 720, 1080 or 2160 (wholeNumber).
 func height(raw json.RawMessage) (int, bool) {
-	var f float64
-	if len(raw) == 0 || raw[0] == '"' || string(raw) == "null" || json.Unmarshal(raw, &f) != nil {
+	n, ok := wholeNumber(raw, int64(heights[len(heights)-1]))
+	if !ok || !slices.Contains(heights, int(n)) {
 		return 0, false
 	}
-	for _, h := range heights {
-		if f == float64(h) {
-			return h, true
-		}
-	}
-	return 0, false
+	return int(n), true
 }
 
 // saidOnce holds a sync.Once for each claim gone wrong, by its name: the

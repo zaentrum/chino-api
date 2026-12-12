@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -97,6 +98,76 @@ func TestPC4TheRightsAreReadFromTheClaims(t *testing.T) {
 	}
 }
 
+// fromPass is r as a pass carries it: said to be a pass's, with downloads
+// off and one stream, the strictest values, as a pass carries neither.
+func fromPass(r Rights) Rights {
+	r.FromPass, r.NoDownloads, r.MaxStreams = true, true, intp(1)
+	return r
+}
+
+// No pass is minted for a subject that holds a ";", which would read back as
+// a shorter subject with marks of its own (another account, and a limit it
+// does not have), or a "|", which ends the user part: by none of the three
+// ways to mint one.
+func TestAPassIsNotMintedForASubjectThatLooksLikeAMark(t *testing.T) {
+	s, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"x;libraries=kids", "x;max_rating=18", "x;max_height=2160", "a;b", ";", "a|b", "victim|9999999999", "x;max_rating=6|1"} {
+		mints := map[string]func() (string, time.Time, error){
+			"Mint":       func() (string, time.Time, error) { return s.Mint(sub, time.Hour) },
+			"MintCapped": func() (string, time.Time, error) { return s.MintCapped(sub, 6, time.Hour) },
+			"MintPass": func() (string, time.Time, error) {
+				return s.MintPass(sub, Rights{Libraries: []string{"kids"}, MaxHeight: intp(720)}, time.Hour)
+			},
+		}
+		for name, mint := range mints {
+			if tok, _, err := mint(); !errors.Is(err, ErrPassSubject) || tok != "" {
+				t.Errorf("%s(%q): %q, %v; want no token and ErrPassSubject", name, sub, tok, err)
+			}
+		}
+	}
+	// A subject as identity providers make them is minted as before.
+	for _, sub := range []string{"0b6f3c2e-8a1d-4e5f-9c7b-2d4a6e8f0a1c", "f:9:kid@1", "kid-1"} {
+		tok, _, err := s.MintPass(sub, Rights{MaxRating: intp(6)}, time.Hour)
+		if got, _, verr := s.VerifyPass(tok); err != nil || verr != nil || got != sub {
+			t.Errorf("%q: read back %q (%v, %v)", sub, got, err, verr)
+		}
+	}
+}
+
+// A number is read from its text, exactly: one whose fraction is anything
+// but zeros, however far down, is no whole number, where a float64 reads it
+// as one; 12.0, 1.2e1 and 120e-1 are 12.
+func TestPC4ANumberIsWholeOnlyWhereItIsExactly(t *testing.T) {
+	for raw, want := range map[string]int64{
+		"12": 12, "0": 0, "-0": 0, "0.0": 0, "0e5": 0, "12.0": 12, "12.000": 12, "1.2e1": 12, "1.2E+1": 12, "120e-1": 12,
+		"1e3": 1000, "2160": 2160, "21.6e2": 2160, " 12 ": 12,
+		"12.0000000000000001": -1, "1080.0000000000001": -1, "2160.0000000000001": -1, "11.9999999999999999": -1,
+		"12.5": -1, "0.5": -1, "5e-1": -1, "1e-70": -1, "-1": -1, "-12.0": -1, "1e70": -1, "1e999999999999": -1,
+		"2161": -1, `"12"`: -1, "null": -1, "true": -1, "[12]": -1, "": -1, "1e": -1, ".5": -1, "12.": -1,
+	} {
+		got, ok := wholeNumber(json.RawMessage(raw), 2160)
+		if want < 0 && ok {
+			t.Errorf("%q: read as %d, want no whole number", raw, got)
+		}
+		if want >= 0 && (!ok || got != want) {
+			t.Errorf("%q: %d %v, want %d", raw, got, ok, want)
+		}
+	}
+	for raw, want := range map[string]bool{"1080": true, "1080.0": true, "1.08e3": true, "1080.0000000000001": false, "1000": false} {
+		if h, ok := height(json.RawMessage(raw)); ok != want || (ok && h != 1080) {
+			t.Errorf("the height %s: %d %v, want %v", raw, h, ok, want)
+		}
+	}
+	for raw, want := range map[string]bool{"12": true, "12.0": true, "12.0000000000000001": false, "2147483647": true, "2147483648": false} {
+		if _, ok := wholeYears(json.RawMessage(raw)); ok != want {
+			t.Errorf("the years %s: %v, want %v", raw, ok, want)
+		}
+	}
+}
+
 // passPayload is the user part of a pass, as chino-stream and
 // katalog-manager read it: up to the first "|".
 func passPayload(t *testing.T, token string) string {
@@ -111,8 +182,9 @@ func passPayload(t *testing.T, token string) string {
 // The pass names the person and carries a mark for each of their libraries,
 // height and cap, in the section's order, the cap's last, and none for
 // downloads or streams (P.C8 marks those); it reads back as the account's id
-// and the rights it carries, signed. A mark whose value chino-api does not
-// write counts as the strictest; a subject that holds a ";" stays whole.
+// and the rights it carries, signed, said to be a pass's (FromPass), with
+// downloads off and one stream. A mark whose value chino-api does not write
+// counts as the strictest.
 func TestPC4APassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
 	s, err := NewSigner(key)
 	if err != nil {
@@ -133,11 +205,12 @@ func TestPC4APassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
 		{"no library", "kid-1", Rights{Libraries: []string{}}, "kid-1;libraries=", Rights{Libraries: []string{}}},
 		{"a height", "kid-1", Rights{MaxHeight: intp(480)}, "kid-1;max_height=480", Rights{MaxHeight: intp(480)}},
 		{"the cap", "kid-1", Rights{MaxRating: intp(0)}, "kid-1;max_rating=0", Rights{MaxRating: intp(0)}},
-		{"a subject with a ;", "odd;max_rating=99", Rights{MaxHeight: intp(720), MaxRating: intp(6)},
-			"odd;max_rating=99;max_height=720;max_rating=6", Rights{MaxHeight: intp(720), MaxRating: intp(6)}},
-		{"a subject with a ; alone", "a;b", Rights{}, "a;b", Rights{}},
 	} {
-		tok, _ := s.MintPass(c.sub, c.rights, time.Hour)
+		c.back = fromPass(c.back)
+		tok, _, err := s.MintPass(c.sub, c.rights, time.Hour)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
 		if got := passPayload(t, tok); got != c.user {
 			t.Errorf("%s: user part %q, want %q", c.name, got, c.user)
 		}
@@ -165,13 +238,13 @@ func TestPC4APassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(got, want) {
+		if want = fromPass(want); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %+v, want %+v", user, got, want)
 		}
 	}
 
 	// The marks are signed: changed, the pass is refused.
-	tok, _ := s.MintPass("kid-1", Rights{Libraries: []string{"kids"}}, time.Hour)
+	tok, _, _ := s.MintPass("kid-1", Rights{Libraries: []string{"kids"}}, time.Hour)
 	dot := strings.IndexByte(tok, '.')
 	payload, _ := base64.RawURLEncoding.DecodeString(tok[:dot])
 	forged := base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(payload), "=kids|", "=kids,adults|", 1))) + tok[dot:]
@@ -246,13 +319,13 @@ func TestPC4ARequestHasTheRightsOfItsBearerOrItsPass(t *testing.T) {
 		t.Errorf("a bearer without rights: %+v", g)
 	}
 
-	pass, _ := s.MintPass("kid-1", want.rights, time.Hour)
-	wantPass := seen{"kid-1", "", Rights{Libraries: []string{"kids"}, MaxRating: intp(12), MaxHeight: intp(720)}, true, 12}
+	pass, _, _ := s.MintPass("kid-1", want.rights, time.Hour)
+	wantPass := seen{"kid-1", "", fromPass(Rights{Libraries: []string{"kids"}, MaxRating: intp(12), MaxHeight: intp(720)}), true, 12}
 	if g := ask("", "?stream="+pass); !reflect.DeepEqual(g, wantPass) {
 		t.Errorf("the pass: %+v, want %+v", g, wantPass)
 	}
-	plain, _ := s.Mint("user-1", time.Hour)
-	if g := ask("", "?stream="+plain); !reflect.DeepEqual(g, seen{sub: "user-1"}) {
+	plain, _, _ := s.Mint("user-1", time.Hour)
+	if g := ask("", "?stream="+plain); !reflect.DeepEqual(g, seen{sub: "user-1", rights: fromPass(Rights{})}) {
 		t.Errorf("a pass without marks: %+v", g)
 	}
 	// With OIDC off a request has no rights.

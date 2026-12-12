@@ -59,16 +59,23 @@ func NewSigner(keyB64 string) (*Signer, error) {
 	return &Signer{key: key}, nil
 }
 
-// Mint returns a signed token for userID valid until exp.
-func (s *Signer) Mint(userID string, ttl time.Duration) (token string, exp time.Time) {
-	return s.mint(userID, ttl)
+// ErrPassSubject refuses a stream token for a subject that holds a ";" or a
+// "|": a ";" would read back as a mark, the account another one, and a "|"
+// ends the user part, so no token is minted for it.
+var ErrPassSubject = errors.New("no stream token for a subject that holds a ; or a |")
+
+// Mint returns a signed token for userID valid until exp; ErrPassSubject for
+// a subject that holds a ";" or a "|".
+func (s *Signer) Mint(userID string, ttl time.Duration) (token string, exp time.Time, err error) {
+	return s.MintPass(userID, Rights{}, ttl)
 }
 
 // MintCapped returns a signed token for userID, a viewer capped at maxRating
 // (the max_rating claim of its access token), valid until exp: the cap rides
 // in the token's user part, "<userID>;max_rating=<age>", signed with the rest,
 // so a request the token authorizes holds its viewer to the cap.
-func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (token string, exp time.Time) {
+// ErrPassSubject as Mint.
+func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (token string, exp time.Time, err error) {
 	return s.MintPass(userID, Rights{MaxRating: &maxRating}, ttl)
 }
 
@@ -77,9 +84,17 @@ func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (to
 // mark for each of the libraries, the height and the cap the person has
 // (passMarks), signed with the rest, so a
 // request the token authorizes holds its person to them. A person without
-// rights gets the token Mint makes.
-func (s *Signer) MintPass(userID string, r Rights, ttl time.Duration) (token string, exp time.Time) {
-	return s.mint(userID+passMarks(r), ttl)
+// rights gets the token Mint makes. A subject that holds a ";" would read
+// back as a shorter one with marks of its own, "x;libraries=kids" as the
+// account x, and one that holds a "|" ends the user part where the
+// verifiers look for the expiry: for either it is ErrPassSubject, and no
+// token.
+func (s *Signer) MintPass(userID string, r Rights, ttl time.Duration) (token string, exp time.Time, err error) {
+	if strings.ContainsAny(userID, ";|") {
+		return "", time.Time{}, ErrPassSubject
+	}
+	token, exp = s.mint(userID+passMarks(r), ttl)
+	return token, exp, nil
 }
 
 func (s *Signer) mint(userID string, ttl time.Duration) (token string, exp time.Time) {
@@ -110,13 +125,17 @@ func (s *Signer) VerifyCapped(token string) (userID string, maxRating *int, err 
 
 // VerifyPass is Verify with the rights the token's marks carry: those
 // MintPass put in it, none for a token Mint minted. It carries no downloads
-// and no streams.
+// and no streams: the rights say they are a pass's (FromPass), with
+// downloads off and one stream, the strictest values, so that nothing reads
+// either from a pass as a limit it does not have.
 func (s *Signer) VerifyPass(token string) (userID string, r Rights, err error) {
 	userID, err = s.verify(token)
 	if err != nil {
 		return "", Rights{}, err
 	}
 	userID, r = splitMarks(userID)
+	one := 1
+	r.FromPass, r.NoDownloads, r.MaxStreams = true, true, &one
 	return userID, r, nil
 }
 

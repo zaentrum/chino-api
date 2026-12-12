@@ -18,11 +18,10 @@ func TestAStreamTokenCarriesTheCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uncapped, _ := s.Mint("user-1", time.Hour)
-	twelve, _ := s.MintCapped("kid-1", 12, time.Hour)
-	zero, _ := s.MintCapped("kid-2", 0, time.Hour)
-	negative, _ := s.MintCapped("kid-3", -5, time.Hour)
-	marked, _ := s.MintCapped("odd;max_rating=99", 6, time.Hour)
+	uncapped, _, _ := s.Mint("user-1", time.Hour)
+	twelve, _, _ := s.MintCapped("kid-1", 12, time.Hour)
+	zero, _, _ := s.MintCapped("kid-2", 0, time.Hour)
+	negative, _, _ := s.MintCapped("kid-3", -5, time.Hour)
 	for _, tc := range []struct {
 		token, user, cap string
 	}{
@@ -30,7 +29,6 @@ func TestAStreamTokenCarriesTheCap(t *testing.T) {
 		{twelve, "kid-1", "12"},
 		{zero, "kid-2", "0"},
 		{negative, "kid-3", "0"},
-		{marked, "odd;max_rating=99", "6"},
 	} {
 		user, maxRating, err := s.VerifyCapped(tc.token)
 		got := "none"
@@ -52,7 +50,7 @@ func TestAStreamTokenCarriesTheCap(t *testing.T) {
 	if _, _, err := s.VerifyCapped(forged); err == nil {
 		t.Error("a token whose cap was changed was taken")
 	}
-	expired, _ := s.MintCapped("kid-1", 12, -time.Minute)
+	expired, _, _ := s.MintCapped("kid-1", 12, -time.Minute)
 	if _, _, err := s.VerifyCapped(expired); err == nil {
 		t.Error("an expired capped token was taken")
 	}
@@ -66,7 +64,7 @@ func TestACappedStreamTokenReadsToTheOtherVerifiersAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, exp := s.MintCapped("kid-1", 12, time.Hour)
+	tok, exp, _ := s.MintCapped("kid-1", 12, time.Hour)
 	payload, err := base64.RawURLEncoding.DecodeString(tok[:strings.IndexByte(tok, '.')])
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +86,7 @@ func TestVerifyRefusesAnotherSpellingOfItsMAC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, _ := s.Mint("user-1", time.Hour)
+	tok, _, _ := s.Mint("user-1", time.Hour)
 	dot := strings.IndexByte(tok, '.')
 	sig := tok[dot+1:]
 	last := strings.IndexByte(alphabet, sig[len(sig)-1])
