@@ -1020,7 +1020,8 @@ to an answer is decided by its route, never by the type upstream gives it:
   upstream (`502` to the TV).
 - A chino-stream older than the header pass refuses every request of a cast
   session, `401` upstream and `502` to the TV, until one that takes it
-  serves: the two are released together.
+  serves: the two are released together, chino-stream rolled first, then
+  chino-api.
 - katalog-manager does not read the item mark: the pass it gets opens any
   title's pictures there, for its 5 to 10 minutes.
 
