@@ -136,6 +136,17 @@ func accountWrites() []accountWrite {
 			}
 			return err
 		}},
+		{"a play session's beat", func(ctx context.Context, st *Store, u, _ string) error {
+			_, err := st.BeatPlaySession(ctx, u, "none", PlayBeat{})
+			return err
+		}},
+		{"a play session's end", func(ctx context.Context, st *Store, u, _ string) error {
+			return st.EndPlaySession(ctx, u, "none")
+		}},
+		{"a play session", func(ctx context.Context, st *Store, u, _ string) error {
+			_, _, err := st.OpenPlaySession(ctx, u, opening(PlayKindPlay, tv))
+			return err
+		}},
 	}
 }
 

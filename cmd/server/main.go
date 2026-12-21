@@ -71,6 +71,7 @@ func main() {
 
 	go events.Run(ctx, cfg.KafkaBrokers, cfg.KafkaCertDir, cfg.KafkaTopicPrefix)
 	go sweepCast(ctx, st)
+	go sweepPlaySessions(ctx, st)
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -104,6 +105,28 @@ func sweepCast(ctx context.Context, st *store.Store) {
 		case <-ctx.Done():
 			return
 		case <-time.After(store.CastSweepEvery):
+		}
+	}
+}
+
+// sweepPlaySessions deletes the play sessions that ended more than
+// store.PlayKept ago, at the start and every store.PlaySweepEvery until ctx
+// ends; without a database, never.
+func sweepPlaySessions(ctx context.Context, st *store.Store) {
+	for {
+		n, err := st.SweepPlaySessions(ctx)
+		switch {
+		case errors.Is(err, store.ErrPlayNoDatabase):
+			return
+		case err != nil && ctx.Err() == nil:
+			slog.Warn("the sweep of the play sessions failed", "err", err)
+		case n > 0:
+			slog.Info("play sessions past their day deleted", "rows", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(store.PlaySweepEvery):
 		}
 	}
 }
