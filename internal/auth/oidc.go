@@ -25,6 +25,7 @@ const (
 	signInKey
 	rightsKey
 	nameKey
+	playKey
 )
 
 type Verifier struct {
@@ -215,16 +216,23 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 		}
 		// Stream token takes precedence on play routes: a stable URL
 		// query param that survives OIDC silent-renew.
+		sessionRanOut := false
 		if allowStream && v.signer != nil {
 			if s := r.URL.Query().Get("stream"); s != "" {
-				if uid, rights, err := v.signer.VerifyPass(s); err == nil {
-					ctx := context.WithValue(r.Context(), subjectKey, uid)
-					ctx = withRights(ctx, rights)
+				p, err := v.signer.ReadPass(s)
+				if err == nil {
+					ctx := context.WithValue(r.Context(), subjectKey, p.User)
+					ctx = withRights(ctx, p.Rights)
+					// Whether its play session is alive is asked by the
+					// play routes (internal/http).
+					ctx = context.WithValue(ctx, playKey, play{session: p.Session})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
 				// Invalid / expired — fall through to standard auth so
-				// the player gets a clean 401 it can re-mint from.
+				// the player gets a clean 401 it can re-mint from; a play
+				// session's pass that ran out, its session with it, a 410.
+				sessionRanOut = p.Session != ""
 			}
 		}
 		// DEPRECATED: the bearer in the `?token=` query string. It is how
@@ -241,6 +249,9 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 		} else if t := r.URL.Query().Get("token"); t != "" {
 			raw = t
 			r.Header.Set("Authorization", "Bearer "+raw)
+		} else if sessionRanOut {
+			WriteSessionEnded(w, "timeout", "")
+			return
 		} else {
 			http.Error(w, "missing bearer token", http.StatusUnauthorized)
 			return

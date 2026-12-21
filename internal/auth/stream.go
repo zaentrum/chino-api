@@ -89,16 +89,16 @@ const (
 	// maxDigits is the most digits of a number a mark or the expiry holds:
 	// an int64's.
 	maxDigits = 19
-	// maxUserPart is the longest user part: the subject, the libraries'
-	// mark with MaxPassLibraries ids of maxLibraryID and the commas between
-	// them, the height's mark and the cap's.
-	maxUserPart = MaxSubject +
+	// maxUserPart is the longest user part: the subject, a play session's
+	// mark, the libraries' mark with MaxPassLibraries ids of maxLibraryID
+	// and the commas between them, the height's mark and the cap's.
+	maxUserPart = MaxSubject + len(sessionMark) + playSessionIDLen +
 		len(librariesMark) + MaxPassLibraries*maxLibraryID + MaxPassLibraries - 1 +
 		len(maxHeightMark) + maxDigits + len(streamCapMark) + maxDigits
 	// maxPayload is the longest payload: the user part, "|" and the expiry.
 	maxPayload = maxUserPart + 1 + maxDigits
 	// MaxPassLength is the longest pass, in bytes: the payload in base64url
-	// without padding, ".", and the MAC's 32 bytes the same way (43): 3,323
+	// without padding, ".", and the MAC's 32 bytes the same way (43): 3,372
 	// bytes.
 	MaxPassLength = (maxPayload*4+2)/3 + 1 + (32*4+2)/3
 )
@@ -200,24 +200,22 @@ func (s *Signer) VerifyCapped(token string) (userID string, maxRating *int, err 
 // and no streams: the rights say they are a pass's (FromPass), with
 // downloads off and one stream, the strictest values, so that nothing reads
 // either from a pass as a limit it does not have.
+// The pass of a play session is refused: who takes one has to ask whether
+// its session is alive (ReadPass).
 func (s *Signer) VerifyPass(token string) (userID string, r Rights, err error) {
-	userID, err = s.verify(token)
+	p, err := s.ReadPass(token)
 	if err != nil {
 		return "", Rights{}, err
 	}
-	userID, r = splitMarks(userID)
-	// No pass is minted for an account's id that holds a ";": one that is
-	// left with one after its marks is a cast session's upstream pass
-	// (MintCast), or of a mark this chino-api does not know, and opens
-	// nothing here.
-	if strings.ContainsRune(userID, ';') {
-		return "", Rights{}, errors.New("a pass that is not a stream pass")
+	if p.Session != "" {
+		return "", Rights{}, errors.New("a play session's pass, which holds only while the session is alive")
 	}
-	one := 1
-	r.FromPass, r.NoDownloads, r.MaxStreams = true, true, &one
-	return userID, r, nil
+	return p.User, p.Rights, nil
 }
 
+// verify is the user part of the token, its signature and its expiry
+// checked: errPassRunOut, with the user part, for a token of chino-api's
+// whose time is over, and no user part with any other error.
 func (s *Signer) verify(token string) (userID string, err error) {
 	dot := strings.IndexByte(token, '.')
 	if dot < 1 || dot == len(token)-1 {
@@ -253,7 +251,7 @@ func (s *Signer) verify(token string) (userID string, err error) {
 		return "", errors.New("malformed stream token expiry")
 	}
 	if time.Now().Unix() > expUnix {
-		return "", errors.New("stream token expired")
+		return userID, errPassRunOut
 	}
 	return userID, nil
 }

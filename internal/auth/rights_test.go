@@ -120,16 +120,16 @@ func manyLibraries(n int) []string {
 // A pass names at most 64 libraries: 64 are minted and read back, 65 are
 // ErrPassLibraries and no token, never a pass with one left out. A library
 // named twice is named once. The longest pass there can be (a subject of 255
-// bytes, 64 libraries of 32 characters, the height and a cap of the most
-// digits) is within MaxPassLength, 3,323 bytes; a longer subject is
-// ErrPassSubject.
+// bytes, a play session, 64 libraries of 32 characters, the height and a cap
+// of the most digits) is within MaxPassLength, 3,372 bytes; a longer subject
+// is ErrPassSubject.
 func TestAPassNamesAtMost64Libraries(t *testing.T) {
 	s, err := NewSigner(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if MaxPassLibraries != 64 || MaxPassLength != 3323 {
-		t.Fatalf("MaxPassLibraries %d, MaxPassLength %d; want 64 and 3323", MaxPassLibraries, MaxPassLength)
+	if MaxPassLibraries != 64 || MaxPassLength != 3372 {
+		t.Fatalf("MaxPassLibraries %d, MaxPassLength %d; want 64 and 3372", MaxPassLibraries, MaxPassLength)
 	}
 	at64 := manyLibraries(64)
 	tok, _, err := s.MintPass("kid-1", Rights{Libraries: at64}, time.Hour)
@@ -151,8 +151,8 @@ func TestAPassNamesAtMost64Libraries(t *testing.T) {
 		t.Errorf("64 libraries, two of them twice: %v, %v; read back %v", err, verr, back.Libraries)
 	}
 
-	longest, _, err := s.MintPass(strings.Repeat("s", MaxSubject),
-		Rights{Libraries: at64, MaxHeight: intp(2160), MaxRating: intp(math.MaxInt32)}, 100*365*24*time.Hour)
+	longest, err := s.MintSession(strings.Repeat("s", MaxSubject), strings.Repeat("f", 32),
+		Rights{Libraries: at64, MaxHeight: intp(2160), MaxRating: intp(math.MaxInt32)}, time.Now().Add(100*365*24*time.Hour))
 	if err != nil || len(longest) > MaxPassLength || len(longest) < MaxPassLength-100 {
 		t.Errorf("the longest pass: %d bytes (%v), want at most %d", len(longest), err, MaxPassLength)
 	}
