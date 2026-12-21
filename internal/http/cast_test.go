@@ -568,6 +568,20 @@ func TestACastSessionIsForItsTitleAlone(t *testing.T) {
 		http.StatusForbidden, "cast_other_title")
 }
 
+// The session's title is its id byte for byte: chino-stream compares the id
+// with its paths, so the same id in another letter case is another title.
+func TestACastSessionsTitleIsItsIDByteForByte(t *testing.T) {
+	cw := newCastWorld(t)
+	h := cw.router(t)
+	session := castOf(t, h, bearerWith(t, cw.is, "sender-1", nil), castFilm)
+	cw.up.take()
+	path := "/api/v1/cast/items/" + strings.ToUpper(castFilm) + "/play/master.m3u8"
+	refusedWith(t, path, do(h, "GET", path, castHeader(session)), http.StatusForbidden, "cast_other_title")
+	if got := cw.up.take(); len(got) != 0 {
+		t.Errorf("%s went upstream: %v", path, got)
+	}
+}
+
 // A session opens nothing else of the sender's: no route outside /cast takes
 // it, as a header, a ?stream= or a ?token=, and none takes the upstream pass
 // chino-api hands chino-stream for it, which never reaches the TV.
