@@ -136,6 +136,13 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 			// ends, or those of one title (?item=), and so does a pass not
 			// traded yet (cast.go).
 			r.Delete("/me/cast-sessions", deleteCastSessions(st))
+			// A play session: one player on one device, opened before it
+			// asks for a stream, which answers the pass it plays with; its
+			// beat, and its end (play_sessions.go). With the bearer in the
+			// header alone, as the account lock.
+			r.With(bearerInHeader).Post("/play/sessions", postPlaySession(st, kc, signer))
+			r.With(bearerInHeader).Post("/play/sessions/{sessionId}/beat", postPlayBeat(st))
+			r.With(bearerInHeader).Delete("/play/sessions/{sessionId}", deletePlaySession(st))
 			// Which of the titles a client keeps the viewer may watch now,
 			// in one request: the phone deletes the downloads of the others
 			// (available.go).
@@ -296,6 +303,9 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 		r.Group(func(r chi.Router) {
 			r.Use(mediaCORS)
 			r.Use(verifier.StreamMiddleware)
+			// With a play session's pass, only while the session is alive
+			// (play_sessions.go).
+			r.Use(playGate(st))
 			r = corsGroup{r}
 			// Artwork: served from the stream group so <img src=...>
 			// URLs stay stable across silent renews. With the OIDC

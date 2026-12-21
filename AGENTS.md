@@ -7,8 +7,8 @@ reports. It reads the catalog from katalog-api, proxies playback, subtitles
 and fonts to chino-stream, and asks katalog-manager for artwork, the subtitle
 languages and an admin's packaging, and portal-api for notices and account
 deletion. It keeps what is the viewer's own (progress, watch history,
-watchlists, likes) in PostgreSQL, mints the stream tokens chino-stream and
-katalog-manager check, and counts the players' telemetry for Prometheus.
+watchlists, likes) and the play sessions of the players in PostgreSQL, mints
+the stream tokens chino-stream and katalog-manager check, and counts the players' telemetry for Prometheus.
 How a change is proposed and what a pull request has to pass is in the
 [guide to contributing](https://github.com/zaentrum/.github/blob/main/CONTRIBUTING.md);
 what may be built is in [building from the specification](https://github.com/zaentrum/zaentrum/blob/main/AGENTS.md).
@@ -40,7 +40,7 @@ of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
-passes and sessions: 114 of the 317) need a
+passes and sessions, play sessions: 165 of the 377) need a
 PostgreSQL in which they may create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 Without it they are skipped, and where `CI` is set (GitHub's runners set it)
@@ -128,6 +128,12 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   encoded otherwise, base64 among them, would not be found), and a picture,
   watched for the pass whole in one answer. Media and file bytes are not
   read: a pass in them would reach the TV.
-- The process's start (`cmd/server`) has no test, the hourly sweep of the
-  cast passes and sessions it starts among it (`store.SweepCast` itself has
-  one).
+- Play sessions (`/api/v1/play/sessions`): no test waits the 90 seconds, the
+  6 hours or the day; the tests move the times the database keeps, and a
+  clock set back is played the same way. Two replicas are two routers on one
+  database, in one process. That a session's pass plays from a real
+  chino-stream was checked with its own verifier out of this tree; here it is
+  a copy of it. No player that opens a session is tested here.
+- The process's start (`cmd/server`) has no test, the hourly sweeps it starts
+  among it, of the cast passes and sessions (`store.SweepCast` itself has
+  one) and of the play sessions (`store.SweepPlaySessions` has one).

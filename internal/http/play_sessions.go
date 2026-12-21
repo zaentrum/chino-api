@@ -1,0 +1,347 @@
+package http
+
+import (
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/zaentrum/chino-api/internal/auth"
+	"github.com/zaentrum/chino-api/internal/katalog"
+	"github.com/zaentrum/chino-api/internal/store"
+)
+
+// Play sessions (P.C7; people.md, A play session). A session is one player on
+// one device, from its opening to its end:
+//
+//   - POST /api/v1/play/sessions opens one for the bearer's account, before
+//     the player asks for a stream, and answers its pass;
+//   - POST /api/v1/play/sessions/{sessionId}/beat says every 30 seconds that it is
+//     alive, and what it plays: 204, or 410 session_ended;
+//   - DELETE /api/v1/play/sessions/{sessionId} ends one of the bearer's own: 204.
+//
+// The three take the bearer in the Authorization header alone
+// (bearerInHeader), and hold a session to its own account: another's is
+// answered as one there is not, which ran out.
+//
+// The session's pass (auth.Signer.MintSession) is a stream pass that names
+// its session. The play routes ask the database, on every request that
+// brings one, whether the session is alive (playGate): a session ended on
+// one replica plays nothing on any other from its next request on. A request
+// that brings no session's pass is served as before there were sessions, and
+// asks the database nothing.
+
+// maxPlayBody bounds what the session's routes read of a body.
+const maxPlayBody = 4096
+
+// maxPlayText is the most characters kept of a name: a person's, a device's,
+// an app's.
+const maxPlayText = 128
+
+// playDevice is an app's installation id, as the account lock takes it
+// (deviceForm), or a screen's that plays what the phone of that id casts to
+// it.
+var playDevice = regexp.MustCompile(`^[0-9a-f]{32}(/cast)?$`)
+
+// The refusals of the session's routes that need no values.
+var (
+	playTitleNotFound = codeAnswer{Error: "title_not_found",
+		Detail: "there is no such title, or the account may not see it"}
+	playDownloadsOff = codeAnswer{Error: "downloads_off",
+		Detail: "downloads are switched off for this account"}
+)
+
+// The answers, as plain text: 400 to a body that is not what the route takes,
+// and 503 on a server without a database, which keeps no sessions.
+const (
+	errPlayKind     = "kind is play, zap or download"
+	errPlayDevice   = "device is id (32 hex digits, or those and /cast), name, and kind: tv, phone, tablet or computer"
+	errPlayTitle    = "itemId and extraId are ids of the catalog's"
+	errPlayBeat     = "state is playing or paused; positionSec and height are whole numbers from 0 up"
+	errNoPlayStores = "no database: this server keeps no play sessions"
+)
+
+// playOpening is the body of POST /api/v1/play/sessions.
+type playOpening struct {
+	Kind    string  `json:"kind"`
+	ItemID  string  `json:"itemId"`
+	ExtraID *string `json:"extraId"`
+	Device  struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	} `json:"device"`
+	Client string `json:"client"`
+}
+
+// playOpened is its answer. maxHeight is null for a person without the
+// right.
+type playOpened struct {
+	ID          string `json:"id"`
+	Stream      string `json:"stream"`
+	ExpiresAt   string `json:"expiresAt"`
+	BeatSeconds int    `json:"beatSeconds"`
+	MaxHeight   *int   `json:"maxHeight"`
+}
+
+// playBeat is the body of POST /api/v1/play/sessions/{sessionId}/beat. A field left
+// out or null leaves what the session said before; extraId goes with itemId.
+type playBeat struct {
+	State       *string `json:"state"`
+	ItemID      *string `json:"itemId"`
+	ExtraID     *string `json:"extraId"`
+	PositionSec *int    `json:"positionSec"`
+	Height      *int    `json:"height"`
+}
+
+// playText is s as a session keeps it: without control characters or bytes
+// that are no text, which the database takes none of, and cut to
+// maxPlayText characters.
+func playText(s string) string {
+	s = strings.TrimSpace(strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return -1
+		}
+		return c
+	}, strings.ToValidUTF8(s, "")))
+	if c := []rune(s); len(c) > maxPlayText {
+		s = string(c[:maxPlayText])
+	}
+	return s
+}
+
+// playBody reads r's body, one JSON value, into v; else it has answered "bad
+// json", with 400.
+func playBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	defer r.Body.Close()
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPlayBody))
+	if dec.Decode(v) == nil {
+		if _, err := dec.Token(); err == io.EOF {
+			return true
+		}
+	}
+	http.Error(w, "bad json", http.StatusBadRequest)
+	return false
+}
+
+// playIDs reports whether item and extra, where there is one, are of the
+// shape of the catalog's ids.
+func playIDs(item string, extra *string) bool {
+	return auth.CastItemID(item) && (extra == nil || extraID.MatchString(*extra))
+}
+
+// postPlaySession -> POST /api/v1/play/sessions. In this order: 400 for a
+// body it does not take; 503 without a database; 404 title_not_found for a
+// title there is not or the person may not see, asked of the catalog with
+// their bearer; 403 downloads_off for a download of a person whose downloads
+// are switched off; 403, as plain text, for an account no pass can be made
+// for (passRefused); 401 account_deleted. Else 201 with the session, which
+// ends the one the person had on the same device (store.OpenPlaySession),
+// and its pass, good until the session runs out.
+func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		userID, _ := auth.SubjectFromContext(r.Context())
+		if userID == "" {
+			http.Error(w, "no subject", http.StatusUnauthorized)
+			return
+		}
+		var body playOpening
+		if !playBody(w, r, &body) {
+			return
+		}
+		device := strings.ToLower(body.Device.ID)
+		switch {
+		case body.Kind != store.PlayKindPlay && body.Kind != store.PlayKindZap && body.Kind != store.PlayKindDownload:
+			http.Error(w, errPlayKind, http.StatusBadRequest)
+			return
+		case !playDevice.MatchString(device) || !playDeviceKind(body.Device.Kind):
+			http.Error(w, errPlayDevice, http.StatusBadRequest)
+			return
+		case !playIDs(body.ItemID, body.ExtraID):
+			http.Error(w, errPlayTitle, http.StatusBadRequest)
+			return
+		}
+		if st == nil {
+			http.Error(w, errNoPlayStores, http.StatusServiceUnavailable)
+			return
+		}
+		it, err := kc.GetItem(r.Context(), bearerFrom(r), body.ItemID)
+		if err != nil {
+			catalogFailedCode(w, r, err)
+			return
+		}
+		if it == nil {
+			writeJSON(w, http.StatusNotFound, playTitleNotFound)
+			return
+		}
+		rights := auth.RightsFromContext(r.Context())
+		if body.Kind == store.PlayKindDownload && rights.NoDownloads {
+			writeJSON(w, http.StatusForbidden, playDownloadsOff)
+			return
+		}
+		// A person no pass can be made for opens no session: asked before
+		// there is one, with an id of none.
+		if _, err := signer.MintSession(userID, strings.Repeat("0", 32), rights, time.Now()); passRefused(w, r, userID, err) {
+			return
+		}
+		id, expires, err := st.OpenPlaySession(r.Context(), userID, store.PlayOpening{
+			Name:       playText(auth.NameFromContext(r.Context())),
+			Kind:       body.Kind,
+			ItemID:     body.ItemID,
+			ExtraID:    body.ExtraID,
+			DeviceID:   device,
+			DeviceName: playText(body.Device.Name),
+			DeviceKind: body.Device.Kind,
+			Client:     playText(body.Client),
+			MaxHeight:  rights.MaxHeight,
+		})
+		if err != nil {
+			storeFailed(w, r, err)
+			return
+		}
+		pass, err := signer.MintSession(userID, id, rights, expires)
+		if passRefused(w, r, userID, err) {
+			return
+		}
+		writeJSON(w, http.StatusCreated, playOpened{
+			ID:          id,
+			Stream:      pass,
+			ExpiresAt:   expires.UTC().Format(time.RFC3339),
+			BeatSeconds: int(store.PlayBeatEvery / time.Second),
+			MaxHeight:   rights.MaxHeight,
+		})
+	}
+}
+
+// playDeviceKind reports whether kind is one of a device's.
+func playDeviceKind(kind string) bool {
+	switch kind {
+	case "tv", "phone", "tablet", "computer":
+		return true
+	}
+	return false
+}
+
+// postPlayBeat -> POST /api/v1/play/sessions/{sessionId}/beat: 204 where the session
+// is alive, now for another store.PlayAlive; 410 session_ended with by whom
+// where it is not, which the beat does not change; 400 for a body it does not
+// take; 401 account_deleted; 503 without a database.
+func postPlayBeat(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, _ := auth.SubjectFromContext(r.Context())
+		if userID == "" {
+			http.Error(w, "no subject", http.StatusUnauthorized)
+			return
+		}
+		var body playBeat
+		if !playBody(w, r, &body) {
+			return
+		}
+		number := func(n *int) bool { return n == nil || *n >= 0 && *n <= math.MaxInt32 }
+		switch {
+		case body.State != nil && *body.State != "playing" && *body.State != "paused",
+			!number(body.PositionSec), !number(body.Height):
+			http.Error(w, errPlayBeat, http.StatusBadRequest)
+			return
+		case body.ItemID != nil && !playIDs(*body.ItemID, body.ExtraID), body.ItemID == nil && body.ExtraID != nil:
+			http.Error(w, errPlayTitle, http.StatusBadRequest)
+			return
+		}
+		if st == nil {
+			http.Error(w, errNoPlayStores, http.StatusServiceUnavailable)
+			return
+		}
+		end, err := st.BeatPlaySession(r.Context(), userID, chi.URLParam(r, "sessionId"), store.PlayBeat(body))
+		if err != nil {
+			storeFailed(w, r, err)
+			return
+		}
+		if end != nil {
+			auth.WriteSessionEnded(w, end.By, end.Name)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// deletePlaySession -> DELETE /api/v1/play/sessions/{sessionId}: a session of the
+// bearer's own account ends, the player's own as it leaves or another of the
+// person's. 204, also where it had ended, or is none of theirs, which it
+// leaves as it is; 401 account_deleted; 503 without a database.
+func deletePlaySession(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, _ := auth.SubjectFromContext(r.Context())
+		if userID == "" {
+			http.Error(w, "no subject", http.StatusUnauthorized)
+			return
+		}
+		if st == nil {
+			http.Error(w, errNoPlayStores, http.StatusServiceUnavailable)
+			return
+		}
+		if err := st.EndPlaySession(r.Context(), userID, chi.URLParam(r, "sessionId")); err != nil {
+			storeFailed(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// notPlayed are the routes of the media group that are no play routes:
+// pictures, subtitles and their fonts, which take a pass as they did before
+// there were sessions, and the two lists zap is dealt from, which a player
+// reads before it has the title it opens its session with. Every other route
+// of the group is a play route, one added later too.
+var notPlayed = func() map[string]bool {
+	routes := map[string]bool{
+		"/api/v1/items/{id}/poster":                                  true,
+		"/api/v1/items/{id}/backdrop":                                true,
+		"/api/v1/people/{id}/profile":                                true,
+		"/api/v1/items/{id}/play/subtitles/{streamIndex:[0-9]+}.vtt": true,
+		"/api/v1/play/subs/{id}.vtt":                                 true,
+		"/api/v1/play/subs/{id}.ass":                                 true,
+		"/api/v1/play/packaged-ids":                                  true,
+		"/api/v1/play/zap-feed":                                      true,
+	}
+	for _, ext := range fontExtensions {
+		routes["/api/v1/play/fonts/{id}."+ext] = true
+	}
+	return routes
+}()
+
+// playGate is the middleware of the media group that holds a play route's
+// request to its play session: with the pass of a session that ended it is
+// 410 session_ended, before anything is asked of the catalog or of
+// chino-stream. Where the database does not say, it is 500 and nothing is
+// played: a session that was stopped must not play on for that. A request
+// without a session's pass goes on untouched.
+func playGate(st *store.Store) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			session := auth.PlaySessionFromContext(r.Context())
+			if session == "" || notPlayed[chi.RouteContext(r.Context()).RoutePattern()] {
+				next.ServeHTTP(w, r)
+				return
+			}
+			userID, _ := auth.SubjectFromContext(r.Context())
+			end, err := st.PlaySessionEnd(r.Context(), userID, session)
+			if err != nil {
+				logFailure(r, "the database", "whether a play session is alive", err)
+				http.Error(w, errDatabase, http.StatusInternalServerError)
+				return
+			}
+			if end != nil {
+				auth.WriteSessionEnded(w, end.By, end.Name)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

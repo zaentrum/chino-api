@@ -193,7 +193,7 @@ paths:
         their bearer says them, and no downloads or streams. It travels in
         the ?stream= query of every segment request, so it is bounded: it
         names at most 64 libraries, each once, and is minted for a subject
-        of at most 255 bytes, so no token is longer than 3,323 bytes. A
+        of at most 255 bytes, so no token is longer than 3,372 bytes. A
         person whose right libraries names more than 64 libraries gets none,
         never a token with some of them left out, which would hide titles
         without a word: an admin narrows their libraries. None is minted for
@@ -209,7 +209,7 @@ paths:
                 type: object
                 required: [stream_token, expires_at]
                 properties:
-                  stream_token: { type: string, maxLength: 3323, description: "base64url(the user part and its marks, |, the expiry) . base64url(HMAC-SHA256)" }
+                  stream_token: { type: string, maxLength: 3372, description: "base64url(the user part and its marks, |, the expiry) . base64url(HMAC-SHA256)" }
                   expires_at: { type: string, format: date-time }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
@@ -1643,6 +1643,7 @@ paths:
               schema: { $ref: "#/components/schemas/PlayInfo" }
         "404":
           description: No playback asset for the item
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/master.m3u8:
     get:
       summary: The HLS master the client plays
@@ -1674,6 +1675,7 @@ paths:
               schema: { type: string }
         "404":
           description: No playback asset for the item
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/prewarm:
     post:
       summary: Warm the start of a title before it plays
@@ -1691,6 +1693,7 @@ paths:
       responses:
         "202":
           description: Warming ("packaged-warming" or "warming")
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/{rendition}/playlist.m3u8:
     get:
       summary: A packaged rendition's media playlist
@@ -1710,6 +1713,7 @@ paths:
               schema: { type: string }
         "404":
           description: No such rendition
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/{rendition}/init.mp4:
     get:
       summary: A packaged video or audio rendition's init segment
@@ -1726,6 +1730,7 @@ paths:
           content:
             video/mp4:
               schema: { type: string, format: binary }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/{rendition}/seg-{n}.m4s:
     get:
       summary: A packaged video or audio media segment (ranges accepted)
@@ -1746,6 +1751,7 @@ paths:
           content:
             video/iso.segment:
               schema: { type: string, format: binary }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/{rendition}/seg-{n}.vtt:
     get:
       summary: A packaged WebVTT subtitle segment (ranges accepted)
@@ -1769,6 +1775,7 @@ paths:
           content:
             text/vtt:
               schema: { type: string }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/play/{rendition}/iframes.m3u8:
     get:
       summary: A packaged video rung's I-frame playlist (trick play)
@@ -1785,6 +1792,7 @@ paths:
           content:
             application/vnd.apple.mpegurl:
               schema: { type: string }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/extras/{extraId}/play/master.m3u8:
     get:
       summary: The HLS master of one of a title's extras (its play_path)
@@ -1820,6 +1828,7 @@ paths:
               schema: { type: string }
         "404":
           description: No such extra of the title, or a title the viewer's rating cap does not allow
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/extras/{extraId}/play/info:
     get:
       summary: How one of a title's extras plays for this client, and where its picture is
@@ -1849,6 +1858,7 @@ paths:
               schema: { $ref: "#/components/schemas/PlayInfo" }
         "404":
           description: No such extra of the title, or a title the viewer's rating cap does not allow
+        "410": { $ref: "#/components/responses/SessionEnded" }
         "502":
           description: chino-stream could not learn from the catalog where the extra is
   /v1/items/{id}/extras/{extraId}/play/{rendition}/playlist.m3u8:
@@ -1871,6 +1881,7 @@ paths:
               schema: { type: string }
         "404":
           description: No such rendition or extra of the title
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/init.mp4:
     get:
       summary: The init segment of an extra's video or audio rendition
@@ -1888,6 +1899,7 @@ paths:
           content:
             video/mp4:
               schema: { type: string, format: binary }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/seg-{n}.m4s:
     get:
       summary: A media segment of an extra's video or audio rendition (ranges accepted)
@@ -1909,6 +1921,7 @@ paths:
           content:
             video/iso.segment:
               schema: { type: string, format: binary }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/seg-{n}.vtt:
     get:
       summary: A WebVTT segment of an extra's subtitle rendition (ranges accepted)
@@ -1930,6 +1943,7 @@ paths:
           content:
             text/vtt:
               schema: { type: string }
+        "410": { $ref: "#/components/responses/SessionEnded" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/iframes.m3u8:
     get:
       summary: The I-frame playlist of an extra's video rung
@@ -1947,6 +1961,137 @@ paths:
           content:
             application/vnd.apple.mpegurl:
               schema: { type: string }
+        "410": { $ref: "#/components/responses/SessionEnded" }
+  /v1/play/sessions:
+    post:
+      summary: Opens a play session, one player on one device, and answers its pass
+      description: >-
+        A player opens a session before it asks for a stream, and plays with
+        the session's pass in place of a stream token: every play route takes
+        it as ?stream=, for as long as the session is alive, and answers 410
+        session_ended after it. A session is alive for 90 seconds after its
+        opening and after every beat, a download's without beats, and none
+        for longer than 6 hours. An opening ends the session the person had
+        on the same device: a player's (play or zap) that of a player, a
+        download's that of a download. The body is checked first (400), then
+        that the person may see the title (404), then a download (403). A
+        play request without a session's pass is served with a bearer or a
+        stream token as before. The bearer goes in the Authorization header
+        alone.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlayOpening" }
+      responses:
+        "201":
+          description: The session and its pass
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaySession" }
+        "400":
+          description: >-
+            "bad json", more than 4 KB, or a line that says which field is not
+            what the route takes, as plain text
+          content:
+            text/plain:
+              schema: { type: string, example: "kind is play, zap or download" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            downloads_off, a download for a person whose downloads are
+            switched off; or, as plain text, an account no pass can be made
+            for, as at POST /v1/me/stream-token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayRefusal" }
+              example: { error: downloads_off, detail: "downloads are switched off for this account" }
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: >-
+            title_not_found, no such title, or one the person may not see. A
+            404 without this code is of a server from before the sessions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayRefusal" }
+              example: { error: title_not_found, detail: "there is no such title, or the account may not see it" }
+        "500":
+          description: '"database error", as plain text: no session was opened'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "502":
+          description: The catalog did not answer; no session was opened
+        "503":
+          description: "\"account busy\" (Retry-After), or a server without a database, which keeps no sessions, as plain text"
+          content:
+            text/plain:
+              schema: { type: string, example: "no database: this server keeps no play sessions" }
+  /v1/play/sessions/{sessionId}/beat:
+    post:
+      summary: The player says it is alive, and what it plays
+      description: >-
+        Every 30 seconds (beatSeconds), and as the player goes on to the next
+        episode or the next zap card. The session is alive for another
+        90 seconds, and not past its 6 hours. A field left out or null leaves
+        what the session said before; extraId goes with itemId. A beat that
+        comes after the end changes nothing.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PlaySessionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlayBeat" }
+      responses:
+        "204":
+          description: The session is alive
+        "400":
+          description: '"bad json", more than 4 KB, or a line that says which field is not what the route takes, as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "410": { $ref: "#/components/responses/SessionEnded" }
+        "500":
+          description: '"database error", as plain text: the session is as it was, and the player sends the beat again'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "503":
+          description: "\"account busy\" (Retry-After), or a server without a database, as plain text"
+          content:
+            text/plain:
+              schema: { type: string, example: account busy }
+  /v1/play/sessions/{sessionId}:
+    delete:
+      summary: Ends one of the person's own play sessions
+      description: >-
+        The player's own as it leaves, or another of the person's. Its pass
+        plays nothing from the next request on, on every replica. The first
+        end stays: a session that ended already keeps by whom.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PlaySessionID"
+      responses:
+        "204":
+          description: Ended, now or before; or none of the person's
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500":
+          description: '"database error", as plain text: the session goes on'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "503":
+          description: "\"account busy\" (Retry-After), or a server without a database, as plain text"
+          content:
+            text/plain:
+              schema: { type: string, example: account busy }
   /v1/notices:
     get:
       summary: The signed-in person's notices — what addons told them — newest first
@@ -2373,7 +2518,25 @@ components:
         dashes (portal-api's are UUIDs). Anything else is 404, and goes
         nowhere.
       schema: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$" }
+    PlaySessionID:
+      in: path
+      name: sessionId
+      required: true
+      description: The session's id, as its opening answered it
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
   responses:
+    SessionEnded:
+      description: >-
+        session_ended, the request's play session was closed or stopped, or
+        ran out: the pass plays nothing more, and a player that goes on opens
+        a new session. Only a beat, or a request with a session's pass, is
+        answered this; a request with a bearer or a stream token never.
+      headers:
+        Cache-Control: { schema: { type: string, example: no-store } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PlaySessionEnded" }
+          example: { error: session_ended, by: timeout, detail: "the play session was closed or stopped, or ran out: a player that goes on opens a new one" }
     AccountBusy:
       description: >-
         "account busy", as plain text: the request waited more than 3 seconds
@@ -3143,6 +3306,59 @@ components:
       properties:
         error: { type: string, enum: [account_deleted] }
         detail: { type: string }
+    PlayOpening:
+      type: object
+      required: [kind, itemId, device]
+      properties:
+        kind: { type: string, enum: [play, zap, download] }
+        itemId: { type: string, description: "The title's id, a lower-case UUID" }
+        extraId: { type: string, nullable: true, description: "An extra of the title's; null or left out for the title itself" }
+        device:
+          type: object
+          required: [id, kind]
+          properties:
+            id:
+              type: string
+              pattern: "^[0-9a-fA-F]{32}(/cast)?$"
+              description: The app's installation id, 16 random bytes in hex; with /cast, a screen that plays what the phone of that id casts to it
+            name: { type: string, description: "As a person knows the device; at most 128 characters are kept" }
+            kind: { type: string, enum: [tv, phone, tablet, computer] }
+        client: { type: string, description: "The app and its version; at most 128 characters are kept" }
+    PlaySession:
+      type: object
+      required: [id, stream, expiresAt, beatSeconds, maxHeight]
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        stream: { type: string, maxLength: 3372, description: "The session's pass, for ?stream= on every play address" }
+        expiresAt: { type: string, format: date-time, description: "When the session and its pass run out at the latest, 6 hours after the opening" }
+        beatSeconds: { type: integer, example: 30, description: How often the player sends a beat }
+        maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160, null], description: "The highest quality the person plays; null for no limit" }
+    PlayBeat:
+      type: object
+      properties:
+        state: { type: string, nullable: true, enum: [playing, paused, null] }
+        itemId: { type: string, nullable: true, description: "The title played now, a lower-case UUID" }
+        extraId: { type: string, nullable: true, description: "The extra of itemId played now; null or left out for the title itself" }
+        positionSec: { type: integer, nullable: true, minimum: 0 }
+        height: { type: integer, nullable: true, minimum: 0, description: The height of the picture played now }
+    PlaySessionEnded:
+      type: object
+      required: [error, by, detail]
+      description: ADR-0023, part 4, with by whom the session ended
+      properties:
+        error: { type: string, enum: [session_ended] }
+        by: { type: string, enum: [admin, self, timeout] }
+        name: { type: string, description: "The admin's name, with by admin, where it is known" }
+        detail: { type: string }
+    PlayRefusal:
+      type: object
+      required: [error, detail]
+      description: >-
+        ADR-0023, part 4: a code that needs no values and sends none, and a
+        line of English for the log and for details.
+      properties:
+        error: { type: string, enum: [title_not_found, downloads_off] }
+        detail: { type: string }
   securitySchemes:
     bearerAuth:
       type: http
@@ -3156,7 +3372,9 @@ components:
         a stream token from POST /api/v1/me/stream-token; it carries the
         person's libraries, highest quality and rating cap as their bearer
         says them, a mark for each they have (;libraries=, ;max_height=, then
-        ;max_rating=), signed with the rest
+        ;max_rating=), signed with the rest. Or the pass of a play session
+        from POST /api/v1/play/sessions, which names its session before them
+        (;sid=) and opens the play routes while the session is alive
     castSession:
       type: apiKey
       in: header

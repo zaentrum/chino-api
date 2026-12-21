@@ -265,7 +265,7 @@ func TestAStreamPassNamesAtMost64Libraries(t *testing.T) {
 // than a pass holds, the limit said.
 func TestOpenAPIDescribesTheStreamToken(t *testing.T) {
 	op := yamlBlock(yamlBlock(string(openapi), "  /v1/me/stream-token:"), "    post:")
-	for _, want := range []string{"stream_token", "expires_at", `"401":`, `"403":`, `"503":`, "64 libraries", "255 bytes", "3,323 bytes"} {
+	for _, want := range []string{"stream_token", "expires_at", `"401":`, `"403":`, `"503":`, "64 libraries", "255 bytes", "3,372 bytes"} {
 		if !strings.Contains(op, want) {
 			t.Errorf("POST /v1/me/stream-token in openapi.yaml lacks %q:\n%s", want, op)
 		}

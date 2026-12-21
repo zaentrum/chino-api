@@ -69,24 +69,7 @@ func postStreamToken(signer *auth.Signer, st *store.Store) http.HandlerFunc {
 		// mark for each, so the media routes hold the person to them as the
 		// bearer routes do.
 		token, exp, err := signer.MintPass(userID, auth.RightsFromContext(r.Context()), streamTokenTTL)
-		switch {
-		case errors.Is(err, auth.ErrPassSubject):
-			// A subject that holds a ; or a | would read back as another
-			// account, or as no token: the identity provider's subjects
-			// are UUIDs, so this is one set up otherwise.
-			slog.Error("stream token: none is minted for a subject that holds a ; or a |, or is longer than 255 bytes", "sub", logline.Quote(userID))
-			http.Error(w, "no stream token for this account: its subject holds a ; or a |, or is longer than 255 bytes", http.StatusForbidden)
-			return
-		case errors.Is(err, auth.ErrPassLibraries):
-			// A pass with some of the libraries left out would hide titles
-			// without a word: none, and the person is told why.
-			slog.Warn("stream token: none is minted for an account with more libraries than a pass holds",
-				"sub", logline.Quote(userID), "most", auth.MaxPassLibraries)
-			http.Error(w, errPassLibraries, http.StatusForbidden)
-			return
-		case err != nil:
-			logFailure(r, "the stream token", "minting it", err)
-			http.Error(w, "no stream token", http.StatusInternalServerError)
+		if passRefused(w, r, userID, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -94,4 +77,29 @@ func postStreamToken(signer *auth.Signer, st *store.Store) http.HandlerFunc {
 			"expires_at":   exp.UTC().Format(time.RFC3339),
 		})
 	}
+}
+
+// passRefused answers r where err is why no pass was minted for userID, and
+// reports whether it did: a stream token's, or a play session's.
+func passRefused(w http.ResponseWriter, r *http.Request, userID string, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, auth.ErrPassSubject):
+		// A subject that holds a ; or a | would read back as another
+		// account, or as no token: the identity provider's subjects
+		// are UUIDs, so this is one set up otherwise.
+		slog.Error("stream token: none is minted for a subject that holds a ; or a |, or is longer than 255 bytes", "sub", logline.Quote(userID))
+		http.Error(w, "no stream token for this account: its subject holds a ; or a |, or is longer than 255 bytes", http.StatusForbidden)
+	case errors.Is(err, auth.ErrPassLibraries):
+		// A pass with some of the libraries left out would hide titles
+		// without a word: none, and the person is told why.
+		slog.Warn("stream token: none is minted for an account with more libraries than a pass holds",
+			"sub", logline.Quote(userID), "most", auth.MaxPassLibraries)
+		http.Error(w, errPassLibraries, http.StatusForbidden)
+	default:
+		logFailure(r, "the stream token", "minting it", err)
+		http.Error(w, "no stream token", http.StatusInternalServerError)
+	}
+	return true
 }
