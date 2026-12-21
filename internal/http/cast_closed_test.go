@@ -776,7 +776,7 @@ func TestEveryCastRouteIsNamed(t *testing.T) {
 		"GET /api/v1/cast/items/{id}", "GET /api/v1/cast/items/{id}/subtitles", "GET /api/v1/cast/items/{id}/segments",
 		"GET /api/v1/cast/items/{id}/progress", "POST /api/v1/cast/items/{id}/progress",
 		"GET /api/v1/cast/items/{id}/poster", "GET /api/v1/cast/items/{id}/backdrop",
-		"GET /api/v1/cast/items/{id}/play", "GET /api/v1/cast/items/{id}/play/info", "GET /api/v1/cast/items/{id}/play/master.m3u8",
+		"GET /api/v1/cast/items/{id}/play/info", "GET /api/v1/cast/items/{id}/play/master.m3u8",
 		"GET /api/v1/cast/items/{id}/play/{quality:" + castQuality + "}/index.m3u8",
 		"GET /api/v1/cast/items/{id}/play/{quality:" + castQuality + "}/init.mp4",
 		"GET /api/v1/cast/items/{id}/play/{quality:" + castQuality + "}/{seg:[0-9]+}.m4s",

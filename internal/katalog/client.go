@@ -794,7 +794,7 @@ var contentRange = regexp.MustCompile(`^bytes (?:[0-9]{1,19}-[0-9]{1,19}/(?:[0-9
 // one in +xml and an SVG. An answer of any other type, or of none, goes on
 // as application/octet-stream.
 var servedTypes = []string{
-	"video/",                        // segments and init segments (…/seg-N.m4s, …/N.m4s, …/init.mp4), the progressive /play
+	"video/",                        // segments and init segments (…/seg-N.m4s, …/N.m4s, …/init.mp4)
 	"audio/",                        // an audio track's segments and init segments (…/play/audio/…, …/play/aN/…)
 	"image/",                        // /poster, /backdrop, /people/{id}/profile, /play/trickplay/sprite-N.jpg
 	"font/",                         // /play/fonts/{id}.{ext}

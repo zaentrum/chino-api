@@ -975,7 +975,7 @@ to an answer is decided by its route, never by the type upstream gives it:
 | Routes under `/api/v1/cast/items/{id}/` and `/api/v1/cast/play/` | Kind | What reaches the TV |
 |---|---|---|
 | `play/info`, `play/master.m3u8`, every `index.m3u8`, `playlist.m3u8` and `iframes.m3u8`, `sN/seg-N.vtt`, `trickplay/thumbnails.vtt`, `subtitles/{n}.vtt`, `subs/{id}.ass`, and `subs/{id}.vtt` of a text subtitle | text | always held (8 MiB at most) and cleaned of the pass, whatever its type; asked for whole |
-| the segments (`….m4s`), the init segments (`init.mp4`), the progressive `play`, `trickplay/sprite-N.jpg` | media bytes | a video's, an audio track's (not a playlist's) or a picture's bytes as they come, unread, of any size, the TV's `Range` passed on; any other type held and cleaned as text |
+| the segments (`….m4s`), the init segments (`init.mp4`), `trickplay/sprite-N.jpg` | media bytes | a video's, an audio track's (not a playlist's) or a picture's bytes as they come, unread, of any size, the TV's `Range` passed on; any other type held and cleaned as text |
 | `subs/{id}.vtt` of a bitmap subtitle (PGS, VobSub, DVB), `fonts/{id}.{ext}` | file bytes | the file as it comes, unread, of any size, when it is of its own types (`application/pgs`, `application/x-vobsub`, `application/dvb-subtitles`; a font type or `application/octet-stream`); any other type held and cleaned as text; asked for whole |
 | `poster`, `backdrop` (katalog-manager's) | picture | a picture's bytes as they come, watched for the pass, which went there in `?stream=`; any other type held and cleaned as text; asked for whole |
 
@@ -1012,8 +1012,8 @@ to an answer is decided by its route, never by the type upstream gives it:
   serves: a rung is `high`, `medium`, `low`, `copy`, `video`, `audiocopyN` or
   `surroundN`, a stream index digits; anything else is `404`, and nothing
   goes upstream.
-- The session is checked once a request: the progressive `play` the TV
-  started before casting stopped plays on to its end.
+- The session is checked once a request: an answer under way when casting
+  stops goes on to its end.
 - The upstream pass's 5 to 10 minutes are counted by chino-api's clock and
   checked by chino-stream's: a clock of chino-stream's ahead by more than a
   few minutes makes its requests fail late in each window, as `401`s

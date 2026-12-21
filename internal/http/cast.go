@@ -531,7 +531,7 @@ const (
 	// pass would show if upstream ever wrote it into an answer.
 	castText castKind = iota
 	// castMedia is a route of media bytes of chino-stream's: a segment, an
-	// init segment, the progressive file, a trickplay sprite. Its range goes
+	// init segment, a trickplay sprite. Its range goes
 	// upstream; an answer of a type castPassedOn passes goes out as it
 	// comes, unread; any other is held and cleaned as a text's.
 	castMedia
@@ -1038,7 +1038,6 @@ func castRoutes(r chi.Router, st *store.Store, kc, streamKC *katalog.Client, sig
 		q := "{quality:" + castQuality + "}"
 		r.Method(http.MethodGet, "/cast/items/{id}/poster", itemPicture(proxyArtwork(kc, "poster")))
 		r.Method(http.MethodGet, "/cast/items/{id}/backdrop", itemPicture(proxyArtwork(kc, "backdrop")))
-		r.Method(http.MethodGet, "/cast/items/{id}/play", itemBytes(proxyPlay(streamKC)))
 		r.Method(http.MethodGet, "/cast/items/{id}/play/info", item(proxyPlayInfo(streamKC)))
 		r.Method(http.MethodGet, "/cast/items/{id}/play/master.m3u8", item(proxyHLS(streamKC, "master.m3u8")))
 		r.Method(http.MethodGet, "/cast/items/{id}/play/"+q+"/index.m3u8", item(proxyHLSQ(streamKC, itemUpstream, "index.m3u8")))

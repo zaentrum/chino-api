@@ -306,10 +306,8 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 			r.With(title).Get("/items/{id}/backdrop", proxyArtwork(kc, "backdrop"))
 			// A person's portrait — what a person's profile_url points at.
 			r.Get("/people/{id}/profile", proxyPersonProfile(kc))
-			// Legacy progressive-MP4 stream — kept for fallback and for
-			// /info codec/probe discovery. The HLS endpoints below are
-			// what chino-web uses for playback now.
-			r.With(title).Get("/items/{id}/play", proxyPlay(streamKC))
+			// How the title plays for this client (codec and quality
+			// discovery); the HLS endpoints below play it.
 			r.With(title).Get("/items/{id}/play/info", proxyPlayInfo(streamKC))
 			// HLS pipeline: master playlist, per-quality media playlist,
 			// init segment, on-demand media segments. The proxy
@@ -639,13 +637,6 @@ func proxyArtwork(kc *katalog.Client, kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		kc.ProxyStream(w, r, "/api/artwork/"+id+"/"+kind, bearerFrom(r))
-	}
-}
-
-func proxyPlay(kc *katalog.Client) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		id := chi.URLParam(r, "id")
-		kc.ProxyStream(w, r, "/api/play/"+id, bearerFrom(r))
 	}
 }
 
