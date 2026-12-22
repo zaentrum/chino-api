@@ -150,6 +150,7 @@ func Test16C24TheHeaderOnlyRoutesAnswerAndListTokenAudience(t *testing.T) {
 		{http.MethodPut, "/me/lock", "  /v1/me/lock:", "    put:", "LockUnauthorized"},
 		{http.MethodPost, "/me/lock/check", "  /v1/me/lock/check:", "    post:", "LockUnauthorized"},
 		{http.MethodDelete, "/admin/accounts/{sub}/data", "  /v1/admin/accounts/{sub}/data:", "    delete:", "AdminUnauthorized"},
+		{http.MethodDelete, "/admin/accounts/{sub}/gone", "  /v1/admin/accounts/{sub}/gone:", "    delete:", "AdminUnauthorized"},
 		{http.MethodDelete, "/admin/accounts/{sub}/deleted", "  /v1/admin/accounts/{sub}/deleted:", "    delete:", "AdminUnauthorized"},
 		{http.MethodGet, "/admin/accounts/{sub}/lock", "  /v1/admin/accounts/{sub}/lock:", "    get:", "AdminUnauthorized"},
 		{http.MethodDelete, "/admin/accounts/{sub}/lock", "  /v1/admin/accounts/{sub}/lock:", "    delete:", "AdminUnauthorized"},

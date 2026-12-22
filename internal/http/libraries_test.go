@@ -59,6 +59,7 @@ var libraryRoutes = map[string]libraryRoute{
 	"GET /api/openapi.yaml": {open: noTitle},
 	"GET /api/config":       {open: noTitle},
 	"GET /metrics":          {open: "counts of requests by route: " + noTitle},
+	"GET /.well-known/zaentrum-capability-v2.json": {open: "names routes for zae: " + noTitle},
 
 	"GET /api/v1/me":             {open: noTitle},
 	"DELETE /api/v1/me":          {open: noTitle},
@@ -120,6 +121,7 @@ var libraryRoutes = map[string]libraryRoute{
 	"POST /api/v1/cast/play/events":                  {open: "takes what the player says, and " + noTitle},
 	"GET /api/v1/admin/play/sessions":                {open: adminsAlone},
 	"GET /api/v1/admin/accounts/gone":                {open: adminsAlone},
+	"DELETE /api/v1/admin/accounts/{sub}/gone":       {open: adminsAlone},
 	"GET /api/v1/admin/accounts/{sub}/lock":          {open: adminsAlone},
 	"DELETE /api/v1/admin/accounts/{sub}/lock":       {open: adminsAlone},
 	"DELETE /api/v1/admin/accounts/{sub}/data":       {open: adminsAlone},

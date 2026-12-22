@@ -59,6 +59,8 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | the item's processing steps, from katalog-manager |
 | `GET /api/v1/admin/play/sessions` · `DELETE /api/v1/admin/play/sessions/{sessionId}` | bearer JWT with the admin role (in the header) | the streams playing now, and stopping one ([below](#the-streams-playing-now)) |
 | `GET /api/v1/admin/accounts/gone` | bearer JWT with the admin role (in the header) | the accounts chino keeps data of that are gone, counted and listed; nothing is changed ([below](#deleting-an-account)) |
+| `DELETE /api/v1/admin/accounts/{sub}/gone` | bearer JWT with the admin role (in the header) | deletes the data of one account that is gone, asked for again right before ([below](#deleting-an-account)) |
+| `GET /.well-known/zaentrum-capability-v2.json` | none | the commands chino-api declares to `zae` ([below](#deleting-an-account)) |
 | `DELETE /api/v1/admin/accounts/{sub}/data` | bearer JWT with the admin role and the account deletion token | what chino keeps of an account an admin deletes on the portal's People page, for portal-api |
 | `DELETE /api/v1/admin/accounts/{sub}/deleted?deletion=…` | bearer JWT with the admin role and the account deletion token | that deletion, forgotten, where portal-api then cannot delete the account: the person writes again at once ([below](#deleting-an-account)) |
 | `GET /api/v1/admin/accounts/{sub}/lock` · `DELETE /api/v1/admin/accounts/{sub}/lock` | bearer JWT with the admin role | whether an account has a code and since when, never the code; the code cleared ([below](#the-account-lock)) |
@@ -331,12 +333,36 @@ with activity after the provider's backup is the sign: delete none then. A
 mark carries the day it was set for, not the day it was made: an old date
 proves nothing.
 
-Nothing is deleted in bulk. One account at a time,
-`DELETE /api/v1/admin/accounts/{sub}/data`, with an admin's bearer and the
-account deletion token (`X-Account-Deletion-Token`), deletes its rows, and
-`DELETE /api/v1/admin/accounts/{sub}/lock` the account's code, which the first
-keeps: the account is listed until both are done. Only chino-api and portal-api
-hold that token: no page and no command deletes a listed account yet.
+**Deleting.** A second step, for one account a request; nothing is deleted in
+bulk. An admin, their bearer in the header, sends `DELETE
+/api/v1/admin/accounts/{sub}/gone` with the `sub` the count lists. chino-api
+asks portal-api for that account again, whatever the count said, and then
+deletes every row it keeps of it, its code among them, in one transaction:
+
+| Answer | When | Deleted |
+|---|---|---|
+| `200 {"account":"gone","rows":214,"deleted":{…}}` | the account is gone | its data; `rows` counts every row, as the count does |
+| `409 {"error":"account_there",…}` | the account is there, also where it was gone at the count | nothing |
+| `502 {"error":"portal_cannot_tell",…}` | portal-api gave no answer, or one that does not name the account and say `gone` or `there`; `values.status` is its status | nothing |
+| `500` | the database failed | nothing |
+| `501 {"error":"account_deletion_unavailable",…}` | no token or no portal-api, as with an outside identity provider | nothing |
+
+So after a restore of chino-api's database alone:
+
+1. count, and read the numbers as above;
+2. delete the data of each account that is to go;
+3. count again: `gone` is what is left, `unknown` what portal-api couldn't
+   tell of, whose data stays.
+
+A restore of the whole platform brings accounts and data back from one backup,
+and needs none of this.
+
+chino-api declares both steps to the `zae` command line, as the service
+`chino`, in its capability descriptor (`internal/http/capability.json`):
+`zae chino accounts gone` counts, and `zae chino accounts gone delete <account>`
+deletes the data of one account, once its id is typed again. `zae` offers them
+where the platform's portal-api reads chino-api's descriptor; no portal-api
+does yet, and until one does the two requests are sent by hand.
 
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the

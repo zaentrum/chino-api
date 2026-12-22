@@ -42,7 +42,8 @@ lists, those of a viewer limited to some libraries, the account's settings, a
 database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
-count of accounts that are gone, the connections' time zone: 215 of the 466)
+count of accounts that are gone and the deletion of one's data, the
+connections' time zone: 264 of the 555)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -109,7 +110,11 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
 - The count of accounts that are gone (`GET /api/v1/admin/accounts/gone`):
   the same fake portal-api; it was never run on a restored database or against
   a real identity provider. No test waits its 100 seconds, and two replicas
-  are two requests to one router on one database.
+  are two requests to one router on one database. The same holds for deleting
+  the data of one of them (`DELETE /api/v1/admin/accounts/{sub}/gone`).
+- The capability descriptor (`internal/http/capability.json`): the tests hold
+  its calls to the router and what it shows to the answers; no test runs `zae`
+  or portal-api on it.
 - Named watchlists: one test runs the routes that create and rename one
   (`POST /api/v1/me/watchlists`, `PATCH /api/v1/me/watchlists/{listId}`) for
   their refusals alone; what a rename keeps, and deleting one (`DELETE` of the

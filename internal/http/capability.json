@@ -1,0 +1,74 @@
+{
+  "capabilityVersion": 2,
+  "service": "chino",
+  "kind": "platform",
+  "base": "/api",
+  "commands": [
+    {
+      "name": "accounts gone",
+      "summary": "accounts with data that are gone, after a restore; deletes nothing",
+      "method": "GET",
+      "path": "/v1/admin/accounts/gone",
+      "role": "admin",
+      "timeout": 120,
+      "output": {
+        "fields": [
+          { "label": "count", "path": "complete", "values": { "true": "complete", "false": "incomplete" } },
+          { "label": "reason", "path": "stopped.detail", "when": { "path": "stopped", "set": true } },
+          { "label": "status", "path": "stopped.values.status", "when": { "path": "stopped.values.status", "set": true } },
+          { "label": "accounts", "path": "accounts", "format": "count" },
+          { "label": "there", "path": "there", "format": "count" },
+          { "label": "gone", "path": "gone", "format": "count" },
+          { "label": "unknown", "path": "unknown", "format": "count" },
+          { "label": "not asked", "path": "notAsked", "format": "count" }
+        ],
+        "sections": [
+          {
+            "title": "gone",
+            "when": { "path": "gone", "set": true },
+            "items": "goneAccounts",
+            "columns": [
+              { "heading": "account", "path": "sub" },
+              { "heading": "last activity", "path": "lastActivity", "format": "date" },
+              { "heading": "rows", "path": "rows", "format": "count" }
+            ]
+          },
+          {
+            "title": "unknown",
+            "when": { "path": "unknown", "set": true },
+            "items": "unknownAccounts",
+            "columns": [
+              { "heading": "account", "path": "sub" },
+              { "heading": "last activity", "path": "lastActivity", "format": "date" },
+              { "heading": "rows", "path": "rows", "format": "count" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "accounts gone delete",
+      "summary": "deletes the data of one account that is gone",
+      "method": "DELETE",
+      "path": "/v1/admin/accounts/{account}/gone",
+      "role": "admin",
+      "params": [
+        {
+          "name": "account",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "positional": true,
+          "summary": "the account's id, as accounts gone lists it"
+        }
+      ],
+      "confirm": { "type": { "input": "account" } },
+      "output": {
+        "fields": [
+          { "label": "account", "path": "account" },
+          { "label": "rows deleted", "path": "rows", "format": "count" }
+        ]
+      }
+    }
+  ]
+}

@@ -37,11 +37,13 @@ type Deleted struct {
 // Deletion is a person's data, deleted in a transaction not yet committed.
 // ID is the deletion's own value (newDeletion), kept with the account's id:
 // what ForgetDeletion takes to undo this deletion and no other; "" with no
-// database.
+// database. Rows is every row it took, those Deleted does not count among them:
+// as many as the count of the accounts said (AccountData.Rows).
 type Deletion struct {
 	tx      pgx.Tx
 	ID      string
 	Deleted Deleted
+	Rows    int64
 }
 
 // DeleteUserData begins the deletion of userID's account (markDeleted),
@@ -97,6 +99,7 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, gone bool) (*
 			_ = tx.Rollback(ctx)
 			return nil, err
 		}
+		d.Rows += tag.RowsAffected()
 		if table.deleted != nil {
 			*table.deleted(&d.Deleted) = tag.RowsAffected()
 		}

@@ -72,6 +72,10 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 	// features.browse_filters is katalog-api's to say (katalog.BrowseFilters).
 	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters))
 
+	// What an admin does here from a terminal, declared to the zae command
+	// line: metadata, read in the cluster without a sign-in (capability.go).
+	r.Get(capabilityPath, serveCapability)
+
 	// Prometheus scrape target — un-authed because the chino-api Service
 	// is cluster-internal; only the in-cluster hyperv-prometheus reaches
 	// it (and chino-beta's network policy gates ingress).
@@ -274,6 +278,9 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// identity provider, counted and listed; nothing is changed
 			// (account_count.go). With the bearer in the header alone.
 			r.With(bearerInHeader).Get("/admin/accounts/gone", getGoneAccounts(st, pc, admin, cfg.AccountDeletionToken))
+			// Admin: the data of one of them, deleted, once portal-api has
+			// said again that the account is gone (account_gone.go).
+			r.With(bearerInHeader).Delete("/admin/accounts/{sub}/gone", deleteGoneAccount(st, pc, admin, cfg.AccountDeletionToken))
 			// Admin: what chino keeps of an account an admin deletes on the
 			// portal's People page, for portal-api with the account deletion
 			// token (account.go). With the bearer in the header alone.

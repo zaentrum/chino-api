@@ -24,7 +24,8 @@ import (
 // look gone. Gone is only a 200 that names that account and says gone; every
 // other answer is "unknown". After a failure the next account would meet too
 // (oneAccounts) no further account is asked, and the answer says it is
-// incomplete. Deleting stays one account at a time (account.go).
+// incomplete. Deleting is a second step, one account at a time
+// (account_gone.go).
 
 // Variables for the tests alone.
 var (
