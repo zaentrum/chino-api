@@ -41,7 +41,7 @@ Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, the connections' time
-zone: 187 of the 412) need a PostgreSQL in which they may create and drop
+zone: 189 of the 415) need a PostgreSQL in which they may create and drop
 schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 The two of the time zone make a database of their own, in Europe/Zurich, and
