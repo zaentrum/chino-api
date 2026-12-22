@@ -268,11 +268,11 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			r.With(title).Get("/admin/items/{id}/package", getPackageStatus(admin, cfg.KatalogManagerURL))
 			// Admin: what chino keeps of an account an admin deletes on the
 			// portal's People page, for portal-api with the account deletion
-			// token (account.go).
-			r.Delete("/admin/accounts/{sub}/data", deleteAccountData(st, admin, cfg.AccountDeletionToken))
+			// token (account.go). With the bearer in the header alone.
+			r.With(bearerInHeader).Delete("/admin/accounts/{sub}/data", deleteAccountData(st, admin, cfg.AccountDeletionToken))
 			// The same deletion, forgotten where portal-api then fails to
 			// delete the account itself: the person writes again at once.
-			r.Delete("/admin/accounts/{sub}/deleted", forgetDeletion(st, admin, cfg.AccountDeletionToken))
+			r.With(bearerInHeader).Delete("/admin/accounts/{sub}/deleted", forgetDeletion(st, admin, cfg.AccountDeletionToken))
 			// Admin: whether an account has a code, and clearing it for a
 			// person who forgot it (lock.go).
 			r.With(bearerInHeader).Get("/admin/accounts/{sub}/lock", getAccountLock(st, admin))

@@ -180,7 +180,8 @@ portal-api ask for that person's data first, with the admin's bearer and the
 same token: `DELETE /api/v1/admin/accounts/{sub}/data`. On it, as on
 `…/deleted` below and the lock's two routes, the account is named by its
 subject as it is, also where the caller escaped an `@`, a colon, `=` or `+`
-of it in the path. Bug reports already
+of it in the path, and the bearer comes in the `Authorization` header alone: a
+`?token=` bearer is `401`. Bug reports already
 sent to the tracker are not deleted with an account, and the request log keeps
 no bearer (it shows `REDACTED`).
 
@@ -221,8 +222,9 @@ to ask for that deletion to be forgotten, with the same bearer and token and
 the value as a query parameter: `DELETE
 /api/v1/admin/accounts/{sub}/deleted?deletion=…` answers `204`, and the
 person writes again at once; their data stays deleted, and the account's
-code, which an admin's deletion keeps until the account is gone, is still
-the account's ([the account lock](#the-account-lock)). Only that deletion is
+code, which an admin's deletion keeps, is still the account's, also where
+this is asked too late or not at all
+([the account lock](#the-account-lock)). Only that deletion is
 forgotten: where the id kept is another deletion's (the person's own, made
 since), is past its hour, or none is kept, it answers `409`
 `{"error": "deletion_not_kept", "detail": "…"}` and the id stays. Without
@@ -285,14 +287,16 @@ device. chino-api keeps it as a salted hash (bcrypt, cost 10) by the account's
 subject, with when it was set (migration 009, `account_locks`), deletes it
 with the account, and never answers it, or the hash: the code comes in
 a request's body alone, and no answer, error or log line carries it. The
-person's own deletion takes it with their data. An admin's deletion keeps it
-until the account is gone: portal-api deletes the data first and the account
-after, and where that fails and it has the deletion forgotten (below), the
-person still has their account, its code with it. A deletion not forgotten
-is the account gone: the code and the counts of its wrong tries are deleted
-with the deletion's id, after its hour. Until then a check or a change of
-the code is refused as every write of the account is (`401`
-`account_deleted`); an admin's clearing clears it.
+person's own deletion takes it with their data. An admin's deletion keeps it:
+portal-api deletes the data first and the account after, and where that fails
+the person still has their account, its code with it, whether the deletion is
+forgotten (below) in time, late or not at all. chino-api can't tell that an
+account is gone: the code is cleared by
+`DELETE /api/v1/admin/accounts/{sub}/lock`, with an admin's bearer, once the
+account is gone, and until then the salted hash stays. For the hour the
+deletion's id is kept, a check or a change of the code is refused as every
+write of the account is (`401` `account_deleted`), and an admin's clearing
+clears it; after the hour the code is checked and changed as before.
 
 | Route | For | What it does |
 |---|---|---|

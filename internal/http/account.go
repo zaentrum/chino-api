@@ -42,9 +42,12 @@ import (
 // deletion with DELETE /api/v1/admin/accounts/{sub}/deleted?deletion=, the
 // value the data's answer gave, so that their writes go in again at once.
 // So the admin's deletion keeps the account's code, which a shared device
-// guards it with, until the account is gone: it is deleted with the
-// deletion's id once that is past its hour and was not forgotten
-// (store.DeleteUserDataBeforeAccount).
+// guards it with, for as long as the account may stay, however late the undo
+// comes and also where none does. chino-api can't tell that an account is
+// gone: the code is cleared by DELETE /api/v1/admin/accounts/{sub}/lock once
+// the account is gone (store.DeleteUserDataBeforeAccount). These two routes,
+// as the lock's, take the bearer in the Authorization header alone
+// (bearerInHeader).
 
 // deletionFinish bounds what a person's deletion does once it has begun, on
 // a context of its own: the calls by which portal-api deletes the account,

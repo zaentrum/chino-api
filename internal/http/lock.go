@@ -68,8 +68,8 @@ const (
 	// errDevice is the answer, with 400, to a body whose device is not an
 	// app's installation id.
 	errDevice = "device is the app's installation id: 32 hex digits"
-	// errBearerInURL is the answer, with 401, to a lock route asked for with
-	// a bearer in its URL.
+	// errBearerInURL is the answer, with 401, to a lock route, or a route of
+	// an admin's deletion, asked for with a bearer in its URL.
 	errBearerInURL = "missing bearer token: this route takes none in the URL"
 	// errLockBusy is the answer, with 503, to a request that found every
 	// hash's slot taken for as long as it waited; lockBusyRetry, in seconds,
@@ -95,8 +95,8 @@ var deviceForm = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 // ?token= bearer, which the verifier still takes on the other routes: a
 // bearer in a URL stays in a browser's history and in the logs on its way,
 // and a code is set, checked and cleared with the header alone, as an
-// account is deleted. It refuses the URL with it also where a header came
-// too.
+// account is deleted, by its person or by an admin. It refuses the URL with
+// it also where a header came too.
 func bearerInHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("token") {

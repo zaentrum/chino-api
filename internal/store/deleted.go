@@ -36,10 +36,10 @@ import (
 // itself; where that later step fails, the person still has their account,
 // and portal-api has the id forgotten (ForgetDeletion), naming the deletion by
 // its value: an id another deletion has kept since, the person's own among
-// them, stays. So an admin's deletion keeps the account's code until the
-// account is gone, its id past the hour (DeleteUserDataBeforeAccount,
-// sweepDeleted). Reads run without the lock. A bug report and a stream token
-// are refused alike (CheckAccount).
+// them, stays. So an admin's deletion keeps the account's code until
+// chino-api is told that the account is gone (ClearLock;
+// DeleteUserDataBeforeAccount). Reads run without the lock. A bug report and
+// a stream token are refused alike (CheckAccount).
 
 // ErrAccountDeleted refuses a write for an account whose deletion has begun:
 // one under way, or one done less than DeletedAccountKept ago.
@@ -74,7 +74,8 @@ var ErrDeletionNotKept = errors.New("deletion not kept")
 // for an account that is gone; chino-api's stream token lives 6 h but writes
 // no row (it is taken by the media routes, the catalog's events and the
 // players' telemetry alone). After the hour the id is ignored and removed,
-// and a new sign-in of it is a new account.
+// and a new sign-in of it writes as a new account does. It still finds the
+// lock code an admin's deletion kept, until that is cleared (ClearLock).
 const DeletedAccountKept = time.Hour
 
 // keptSeconds is DeletedAccountKept in seconds, as the statements take it.
@@ -101,11 +102,11 @@ func accountLock(userID string) int64 {
 
 // sweepDeleted is the start of a statement that removes the ids kept longer
 // than $1 seconds, passing over a row another transaction holds (it never
-// waits for one), and with each id the account's code and the counts of its
-// wrong tries (lock.go). An admin's deletion keeps those
-// (DeleteUserDataBeforeAccount) until its id is past its hour without being
-// forgotten: the account is gone then. The person's own deletion took them
-// already. The statement goes on with its query.
+// waits for one), and with each id the counts of the account's wrong tries,
+// which have ended by then (lock.go). Never the account's code: an id past
+// its hour does not say the account is gone, as portal-api may not have
+// deleted it after an admin's deletion of its data, and may not have said so
+// (DeleteUserDataBeforeAccount). The statement goes on with its query.
 const sweepDeleted = `WITH swept AS (
 	  DELETE FROM deleted_accounts
 	  WHERE user_id IN (
@@ -113,8 +114,6 @@ const sweepDeleted = `WITH swept AS (
 	    WHERE deleted_at <= now() - $1::bigint * interval '1 second'
 	    FOR UPDATE SKIP LOCKED)
 	  RETURNING user_id),
-	swept_codes AS (
-	  DELETE FROM account_locks WHERE user_id IN (SELECT user_id FROM swept)),
 	swept_tries AS (
 	  DELETE FROM account_lock_tries WHERE user_id IN (SELECT user_id FROM swept))
 	`
