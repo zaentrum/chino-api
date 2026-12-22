@@ -11,16 +11,17 @@ import (
 
 // The tables that keep rows of an account. One list, for the deletion of an
 // account's rows (people.go) and for the count of the accounts chino-api keeps
-// rows of (AccountsWithData). A migration that adds a table adds it here, or
+// rows of (BeginAccountCount). A migration that adds a table adds it here, or
 // names it in the test of this list as one that keeps nothing of an account
-// (TestEveryTableIsCountedOrNamed). deleted_accounts is none of them: it is
+// (TestEveryTableIsCountedOrNamed).deleted_accounts is none of them: it is
 // the mark a deletion itself writes (deleted.go), not something of the
 // account's that is kept.
 
 // accountTable is one of those tables.
 type accountTable struct {
 	name string
-	// at is when a row, r, was last written for its account.
+	// at is the latest time a row, r, carries: when it was last written for its
+	// account, or, of a watched mark, the day it was set for.
 	at string
 	// list: the rows name no account; each belongs to a watchlist, which does.
 	list bool
@@ -66,7 +67,7 @@ func (t accountTable) deletion() string {
 }
 
 // rows is the query of each account's rows: the account, how many, and the
-// time of the last.
+// latest time they carry.
 func (t accountTable) rows() string {
 	account, from := "r.user_id", t.name+" r"
 	if t.list {
@@ -89,24 +90,12 @@ func accountsQuery() string {
 }
 
 // AccountData is an account chino-api keeps rows of: its subject, how many
-// rows, and when one was last written for it.
+// rows, and the latest time one of them carries. A watched mark carries the day
+// it was set for (MarkWatchedOn), not the day it was made.
 type AccountData struct {
 	UserID       string
 	Rows         int64
 	LastActivity time.Time
-}
-
-// AccountsWithData is every account chino-api keeps a row of, the longest
-// without activity first. It changes nothing. A nil Store keeps none.
-func (s *Store) AccountsWithData(ctx context.Context) ([]AccountData, error) {
-	if s == nil || s.p == nil {
-		return nil, nil
-	}
-	rows, err := s.p.Query(ctx, accountsQuery())
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[AccountData])
 }
 
 // ErrCountRunning: a count of the accounts is under way, of this replica or of
@@ -115,31 +104,59 @@ var ErrCountRunning = errors.New("a count of the accounts is under way")
 
 // BeginAccountCount takes the one count of the accounts there may be at a
 // time, of all replicas, until done is called: ErrCountRunning while another
-// has it. It is an advisory lock whose key is apart from the accounts' own
-// (accountLock), held by a transaction that reads and writes nothing, so that
-// it goes with the connection should the process stop. A nil Store has nothing
-// to hold.
-func (s *Store) BeginAccountCount(ctx context.Context) (done func(), err error) {
+// has it. It answers every account chino-api keeps a row of, the longest
+// without activity first, and changes nothing.
+//
+// The one count is an advisory lock, whose key is apart from the accounts' own
+// (accountLock), held by a transaction that writes nothing, so that it goes
+// with the connection should the process stop. The accounts are read on that
+// same connection, so that a pool of one does not wait for itself. A nil Store
+// keeps no account and has nothing to hold.
+func (s *Store) BeginAccountCount(ctx context.Context) (accounts []AccountData, done func(), err error) {
 	if s == nil || s.p == nil {
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	tx, err := s.p.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Given back also where the caller's context has ended.
 	done = func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }
+	accounts, err = countedAccounts(ctx, tx)
+	if err != nil {
+		done()
+		return nil, nil, err
+	}
+	return accounts, done, nil
+}
+
+// countedAccounts takes the count's lock in tx and reads the accounts.
+func countedAccounts(ctx context.Context, tx pgx.Tx) ([]AccountData, error) {
 	var taken bool
 	// The schema is in the key: the tests share one database, each in a
 	// schema of its own.
 	if err := tx.QueryRow(ctx,
 		`SELECT pg_try_advisory_xact_lock(hashtextextended('chino-api account count ' || current_schema(), 0))`).Scan(&taken); err != nil {
-		done()
 		return nil, err
 	}
 	if !taken {
-		done()
 		return nil, ErrCountRunning
 	}
-	return done, nil
+	// Read in a savepoint that is rolled back at once: that lets go of the
+	// locks the reading took on the tables, which would else hold up a
+	// migration, and every statement behind it, for as long as the count runs.
+	// The count's own lock, taken before, stays.
+	read, err := tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := read.Query(ctx, accountsQuery())
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[AccountData])
+	if err != nil {
+		return nil, err
+	}
+	return accounts, read.Rollback(ctx)
 }

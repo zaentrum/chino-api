@@ -535,7 +535,7 @@ func TestTheEndOfARequestEndsItsCount(t *testing.T) {
 	if got, want := numbers(v), "complete=false accounts=40 there=0 gone=0 unknown=0 notAsked=40"; got != want {
 		t.Errorf("%s\nwant %s", got, want)
 	}
-	done, err := st.BeginAccountCount(context.Background())
+	_, done, err := st.BeginAccountCount(context.Background())
 	if err != nil {
 		t.Fatalf("the next count: %v", err)
 	}

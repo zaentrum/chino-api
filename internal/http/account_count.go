@@ -18,7 +18,7 @@ import (
 // (own_deletion.go). GET /api/v1/admin/accounts/gone counts them. It runs when
 // an admin asks, not at a start and not on a timer, and it changes nothing.
 //
-// Each account chino-api keeps a row of (store.AccountsWithData) is asked for
+// Each account chino-api keeps a row of (store.BeginAccountCount) is asked for
 // by its own id (portal.Client.AccountGone): no list of the provider's
 // accounts is compared, as one that came in part would have everybody missing
 // look gone. Gone is only a 200 that names that account and says gone; every
@@ -63,8 +63,8 @@ type goneCount struct {
 	UnknownAccounts []countedAccount `json:"unknownAccounts"`
 }
 
-// countedAccount is an account a count lists: its id, when a row was last
-// written for it, and how many rows are kept of it. No name and no title.
+// countedAccount is an account a count lists: its id, the latest time a row of
+// it carries, and how many rows are kept of it. No name and no title.
 type countedAccount struct {
 	Sub          string `json:"sub"`
 	LastActivity string `json:"lastActivity"`
@@ -93,7 +93,7 @@ func getGoneAccounts(st *store.Store, pc *portal.Client, admin adminAccess, toke
 			http.Error(w, errNoAccountData, http.StatusServiceUnavailable)
 			return
 		}
-		done, err := st.BeginAccountCount(r.Context())
+		accounts, done, err := st.BeginAccountCount(r.Context())
 		if errors.Is(err, store.ErrCountRunning) {
 			writeJSON(w, http.StatusConflict, countRunning)
 			return
@@ -103,11 +103,6 @@ func getGoneAccounts(st *store.Store, pc *portal.Client, admin adminAccess, toke
 			return
 		}
 		defer done()
-		accounts, err := st.AccountsWithData(r.Context())
-		if err != nil {
-			storeFailed(w, r, err)
-			return
-		}
 
 		// The request's context: a caller who goes ends the count.
 		ctx, cancel := context.WithTimeout(r.Context(), goneCountFor)

@@ -68,6 +68,16 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 	}
 }
 
+// withData is what a count reads of st, the count given back at once.
+func withData(ctx context.Context, st *Store) ([]AccountData, error) {
+	accounts, done, err := st.BeginAccountCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	done()
+	return accounts, nil
+}
+
 // Each table counts: an account with a row in one of them alone is one with
 // data, with its rows and the time of the last. What the count finds a
 // deletion takes.
@@ -130,7 +140,7 @@ func TestAccountsWithData(t *testing.T) {
 			t.Errorf("accounts with data:\n%v\nwant\n%v", got, want)
 		}
 	}
-	got, err := st.AccountsWithData(ctx)
+	got, err := withData(ctx, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +156,7 @@ func TestAccountsWithData(t *testing.T) {
 	// listed once.
 	full := func(t *testing.T, rows int) {
 		t.Helper()
-		got, err := st.AccountsWithData(ctx)
+		got, err := withData(ctx, st)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,13 +197,50 @@ func TestAccountsWithData(t *testing.T) {
 	for _, a := range want {
 		deleted(st.DeleteUserData(ctx, a.UserID))
 	}
-	if got, err = st.AccountsWithData(ctx); err != nil || len(got) != 0 {
+	if got, err = withData(ctx, st); err != nil || len(got) != 0 {
 		t.Errorf("after every account's deletion: %v, %v", got, err)
 	}
 
 	var none *Store
-	if got, err := none.AccountsWithData(ctx); err != nil || len(got) != 0 {
+	if got, err := withData(ctx, none); err != nil || len(got) != 0 {
 		t.Errorf("no database: %v, %v", got, err)
+	}
+}
+
+// The count reads on the connection that holds its lock: with a pool of one it
+// does not wait for a second.
+func TestACountWithAPoolOfOne(t *testing.T) {
+	st := testStoreSized(t, 1)
+	seedUser(t, st, "one")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got, err := withData(ctx, st)
+	if err != nil || len(got) != 1 || got[0].UserID != "one" {
+		t.Fatalf("with a pool of one: %v, %v", got, err)
+	}
+}
+
+// While a count runs it holds no lock of the tables it has read: a migration's
+// lock on one is had at once, and so no statement waits behind it.
+func TestACountHoldsNoTableWhileItRuns(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	_, done, err := st.BeginAccountCount(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	for _, a := range accountTables {
+		tx, err := st.p.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, "LOCK TABLE "+a.name+" IN ACCESS EXCLUSIVE MODE NOWAIT"); err != nil {
+			t.Errorf("%s is held while a count runs: %v", a.name, err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -202,11 +249,11 @@ func TestAccountsWithData(t *testing.T) {
 func TestOneAccountCountAtATime(t *testing.T) {
 	st := testStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done, err := st.BeginAccountCount(ctx)
+	_, done, err := st.BeginAccountCount(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := st.BeginAccountCount(context.Background()); !errors.Is(err, ErrCountRunning) {
+	if _, second, err := st.BeginAccountCount(context.Background()); !errors.Is(err, ErrCountRunning) {
 		t.Errorf("a second count: %v, want ErrCountRunning", err)
 		if err == nil {
 			second() // or the store can't be closed
@@ -214,14 +261,14 @@ func TestOneAccountCountAtATime(t *testing.T) {
 	}
 	cancel()
 	done()
-	done, err = st.BeginAccountCount(context.Background())
+	_, done, err = st.BeginAccountCount(context.Background())
 	if err != nil {
 		t.Fatalf("after the first was done: %v", err)
 	}
 	done()
 
 	var none *Store
-	if done, err := none.BeginAccountCount(context.Background()); err != nil {
+	if _, done, err := none.BeginAccountCount(context.Background()); err != nil {
 		t.Errorf("no database: %v", err)
 	} else {
 		done()
