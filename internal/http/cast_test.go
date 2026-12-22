@@ -31,7 +31,7 @@ import (
 // castCatalog is a katalog-api for the cast tests: the films castFilm
 // (rated 12), castOther (6) and castAdult (16), and the episodes castE1 and
 // castE2 of one file (castE1 holds it, 12), each with a subtitle sub-<id> that has a styled original, a
-// bitmap subtitle pgs-<id>, a font font-<id> and an extra; it holds a capped viewer to the cap chino-api
+// bitmap subtitle pgs-<id> and a VobSub one vob-<id>, a font font-<id> and an extra; it holds a capped viewer to the cap chino-api
 // passes and answers a title's routes only with a bearer, as katalog-api
 // does, and counts what it is asked.
 type castCatalog struct {
@@ -88,7 +88,7 @@ func newCastCatalog(t *testing.T) *castCatalog {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ids": out})
 		case len(parts) == 3 && (parts[0] == "subtitles" || parts[0] == "fonts") && parts[2] == "asset":
-			item := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(parts[1], "sub-"), "pgs-"), "font-")
+			item := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(parts[1], "sub-"), "pgs-"), "vob-"), "font-")
 			if _, ok := ages[item]; !ok {
 				http.NotFound(w, r)
 				return
@@ -103,7 +103,8 @@ func newCastCatalog(t *testing.T) *castCatalog {
 			id := parts[1]
 			item := map[string]any{"id": id, "type": "movie", "title": "Title " + id,
 				"subtitles": []any{map[string]any{"id": "sub-" + id, "lang": "en", "format": "srt", "styled_format": "ass"},
-					map[string]any{"id": "pgs-" + id, "lang": "de", "format": "pgs"}},
+					map[string]any{"id": "pgs-" + id, "lang": "de", "format": "pgs"},
+					map[string]any{"id": "vob-" + id, "lang": "fr", "format": "vobsub"}},
 				"fonts":  []any{map[string]any{"id": "font-" + id, "format": "ttf", "names": []string{"Sans"}}},
 				"extras": []any{map[string]any{"id": castExtra, "kind": "trailer", "title": "Trailer"}},
 			}
@@ -406,8 +407,11 @@ func castRoutesOfATitle(t *testing.T, h http.Handler) [][2]string {
 }
 
 // castPathOf is a cast route with title as the title it names (its
-// subtitle's, its font's).
+// subtitle's, its font's; the VobSub one's for the route of a second file).
 func castPathOf(route, title string) string {
+	if route == "/api/v1/cast/play/subs/{id}.sub" {
+		return castVobSubAt(title)
+	}
 	return "/api/v1/cast/" + strings.TrimPrefix(pathOf("/api/v1/"+strings.TrimPrefix(route, "/api/v1/cast/"), title), "/api/v1/")
 }
 

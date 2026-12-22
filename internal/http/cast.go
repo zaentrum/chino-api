@@ -279,7 +279,7 @@ func castGrantOf(it *katalog.Item, segs []katalog.Segment, files []string, marks
 	}
 	// The fonts of the package open with the session where a styled
 	// original is drawn with them, as the list offers them.
-	subtitles := map[string]any{"subtitles": subs}
+	subtitles := map[string]any{"subtitles": castSubtitles(subs)}
 	if fonts != nil {
 		subtitles["fonts"] = fonts
 	}
@@ -556,7 +556,8 @@ const (
 // it sent, by their names as the query decodes them); the answer comes back
 // through castWriter. The TV's Range goes upstream only on a route of
 // castMedia: a part of a text can't be cleaned of a pass it holds a part of,
-// a file and a picture are asked for whole. If-Range goes upstream on none.
+// a file and a picture are asked for whole, and the answer of a route which
+// asks for the whole says no Accept-Ranges. If-Range goes upstream on none.
 // passes are the types an answer of a castMedia, castFile or castPicture
 // route goes out as it comes with; nil for castText.
 func castUpstream(signer *auth.Signer, kind castKind, passes func(contentType string) bool) func(http.Handler) http.Handler {
@@ -588,6 +589,7 @@ func castUpstream(signer *auth.Signer, kind castKind, passes func(contentType st
 				up.Header.Del("Range")
 			}
 			cw := newCastWriter(w, r, c.ID, pass, passes, kind == castPicture)
+			cw.whole = kind != castMedia
 			defer func() {
 				if v := recover(); v != nil {
 					if v == http.ErrAbortHandler && cw.held {
@@ -683,6 +685,7 @@ type castWriter struct {
 	keep    int      // how many bytes a watched answer holds back
 	passes  func(string) bool
 	watch   bool
+	whole   bool // no Range went upstream: the answer is the whole file
 	code    int
 	held    bool
 	body    bytes.Buffer
@@ -731,6 +734,9 @@ func (c *castWriter) WriteHeader(code int) {
 	c.code = code
 	h := c.w.Header()
 	h.Set("Cache-Control", "private")
+	if c.whole {
+		h.Del("Accept-Ranges")
+	}
 	cleaned := false
 	for name, vs := range h {
 		if slices.ContainsFunc(vs, func(v string) bool { return c.holds([]byte(v)) }) {
@@ -1063,6 +1069,9 @@ func castRoutes(r chi.Router, st *store.Store, kc, streamKC *katalog.Client, sig
 		sidecar := proxySidecarSubtitle(streamKC)
 		r.Method(http.MethodGet, "/cast/play/subs/{id}.vtt", subtitle.Handler(castSidecar(textUp(sidecar), bitmapUp(sidecar))))
 		r.Method(http.MethodGet, "/cast/play/subs/{id}.ass", subtitle.Handler(textUp(proxyStyledSubtitle(streamKC))))
+		// A VobSub subtitle's second file, its pictures (cast_vobsub.go).
+		picturesUp := castUpstream(signer, castFile, castVobSubPictures)
+		r.Method(http.MethodGet, "/cast/play/subs/{id}.sub", subtitle.Handler(castVobSub(st)(picturesUp(proxySubtitlePictures(streamKC)))))
 		font := chi.Chain(castOwned(func(c *store.CastSession) []string { return c.FontIDs }), g.font, fontUp)
 		for _, ext := range fontExtensions {
 			r.Method(http.MethodGet, "/cast/play/fonts/{id}."+ext, font.Handler(proxyFont(streamKC, ext)))
