@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -19,8 +18,9 @@ import (
 // keepsSettings is whether this server keeps an account's settings: it has
 // a database. With sign-in off (OIDC_ENABLED=false) a request has no
 // account, and it keeps them for nobody. browseFilters is whether the
-// catalog's lists take the filter bar's filters; nil is that they do not.
-func appConfig(cfg config.Config, keepsSettings bool, browseFilters func(context.Context) bool) http.HandlerFunc {
+// catalog's lists take the filter bar's filters, as last heard, and it does
+// not wait; nil is that they do not.
+func appConfig(cfg config.Config, keepsSettings bool, browseFilters func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Non-secret, so open CORS, and a short cache: it changes only when
 		// the deployment is reconfigured. Identical for every caller where
@@ -65,7 +65,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters func(context
 			// katalog-api behind this server takes them, and a client draws
 			// the filter bar only then.
 			"features": map[string]bool{
-				"browse_filters":  browseFilters != nil && browseFilters(r.Context()),
+				"browse_filters":  browseFilters != nil && browseFilters(),
 				"feedback":        feedbackEnabled(cfg),
 				"downloads":       cfg.DownloadsEnabled,
 				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,

@@ -38,40 +38,59 @@ func (c *Client) ListPage(ctx context.Context, bearer, kind, q string, limit, of
 const (
 	featuresTTL   = time.Minute
 	featuresRetry = 5 * time.Second
-	featuresWait  = time.Second
+	featuresWait  = 5 * time.Second
 )
 
-// features is what katalog-api last said it takes, and until when that is
-// kept.
+// features is what katalog-api last said it takes, until when that is kept,
+// and whether it is being asked now.
 type features struct {
 	mu            sync.Mutex
 	browseFilters bool
 	until         time.Time
+	asking        bool
+	// wait, where set, stands in for featuresWait: the tests' catalog never
+	// answers.
+	wait time.Duration
 }
 
 // BrowseFilters reports whether katalog-api's lists take genre more than once
 // and title_contains (change 5.C1): features.browse_filters of its /healthz,
 // which asks for no bearer and which an older katalog-api answers without it.
-// The answer is kept for featuresTTL. Where katalog-api does not answer, the
-// last answer stands (false before the first), and it is asked again after
-// featuresRetry.
-func (c *Client) BrowseFilters(ctx context.Context) bool {
+//
+// It never waits for katalog-api: it answers what was last said (false before
+// the first answer), and where that is out of date and no request for it runs,
+// starts one in the background. An answer is kept for featuresTTL; where
+// katalog-api does not answer, the last one stands, and it is asked again
+// after featuresRetry.
+func (c *Client) BrowseFilters() bool {
 	c.features.mu.Lock()
 	defer c.features.mu.Unlock()
-	if c.clock().Before(c.features.until) {
-		return c.features.browseFilters
+	if !c.features.asking && !c.clock().Before(c.features.until) {
+		c.features.asking = true
+		wait := c.features.wait
+		if wait == 0 {
+			wait = featuresWait
+		}
+		go c.refreshFeatures(wait)
 	}
-	// Not the viewer's alone: the answer is kept for every viewer, so one who
-	// goes does not end the request.
-	one, cancel := context.WithTimeout(context.WithoutCancel(ctx), featuresWait)
+	return c.features.browseFilters
+}
+
+// refreshFeatures asks katalog-api for its features, for at most wait, and
+// keeps what it says. No viewer's request is its context: the answer is for
+// every viewer.
+func (c *Client) refreshFeatures(wait time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	has, ok := c.askFeatures(one)
+	has, ok := c.askFeatures(ctx)
+	c.features.mu.Lock()
+	defer c.features.mu.Unlock()
+	c.features.asking = false
 	if !ok {
 		c.features.until = c.clock().Add(featuresRetry)
-		return c.features.browseFilters
+		return
 	}
 	c.features.browseFilters, c.features.until = has["browse_filters"], c.clock().Add(featuresTTL)
-	return c.features.browseFilters
 }
 
 // askFeatures is the features katalog-api's /healthz names; ok reports

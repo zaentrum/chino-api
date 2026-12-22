@@ -11,6 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/zaentrum/chino-api/internal/config"
+	"github.com/zaentrum/chino-api/internal/eventsse"
 )
 
 // listCatalog is a katalog-api that answers every list with one title of a
@@ -126,6 +130,58 @@ func Test5C1ListBoundsGenresAndTitleSearch(t *testing.T) {
 	}
 }
 
+// startedRouter is filesRouter for a server that starts (StartRouter).
+func startedRouter(t *testing.T, is *issuer, katalogURL string) http.Handler {
+	t.Helper()
+	h, err := StartRouter(config.Config{OIDCIssuer: is.URL, OIDCAudience: "chino", OIDCEnabled: true,
+		KatalogBaseURL: katalogURL, StreamBaseURL: "http://chino-stream.invalid",
+		ArtworkBaseURL: "http://katalog-manager.invalid", StreamSigningKey: signingKey}, nil, eventsse.NewBroker())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// 5.C1: the server asks katalog-api for its features as it starts, before
+// any client asks for /api/config.
+func Test5C1CatalogFeaturesAreAskedAtTheStart(t *testing.T) {
+	asked := make(chan string, 1)
+	kat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case asked <- r.URL.Path:
+		default:
+		}
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	}))
+	t.Cleanup(kat.Close)
+	startedRouter(t, newIssuer(t), kat.URL)
+	select {
+	case path := <-asked:
+		if path != "/healthz" {
+			t.Errorf("katalog-api was asked %s, want /healthz", path)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("katalog-api was not asked")
+	}
+}
+
+// 5.C1: a web app waits for /api/config as it starts, so a katalog-api that
+// takes the connection and never answers does not delay it.
+func Test5C1AppConfigDoesNotWaitForTheCatalog(t *testing.T) {
+	kat := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(kat.Close)
+	h := startedRouter(t, newIssuer(t), kat.URL)
+	for range 3 {
+		from := time.Now()
+		f := featuresOf(t, do(h, http.MethodGet, "/api/config", nil))
+		if took := time.Since(from); took > 500*time.Millisecond || f["browse_filters"] {
+			t.Errorf("/api/config took %v and says browse_filters %v", took, f["browse_filters"])
+		}
+	}
+}
+
 // 5.C1: /api/config says features.browse_filters only where the katalog-api
 // behind it says it takes the filters; it asks it without a bearer.
 func Test5C1AppConfigSaysWhetherTheCatalogTakesTheFilters(t *testing.T) {
@@ -138,19 +194,32 @@ func Test5C1AppConfigSaysWhetherTheCatalogTakesTheFilters(t *testing.T) {
 		{"an older katalog-api", `{"status":"ok"}`, false},
 		{"one that says it does not", `{"status":"ok","features":{"browse_filters":false}}`, false},
 	} {
+		answered := make(chan struct{}, 1)
 		kat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/healthz" || r.Header.Get("Authorization") != "" {
 				t.Errorf("%s: katalog-api was asked %s with %q", c.name, r.URL.Path, r.Header.Get("Authorization"))
 			}
 			_, _ = io.WriteString(w, c.healthz)
+			answered <- struct{}{}
 		}))
 		t.Cleanup(kat.Close)
-		f := featuresOf(t, do(filesRouter(t, is, kat.URL, nil), http.MethodGet, "/api/config", nil))
+		h := startedRouter(t, is, kat.URL)
+		select {
+		case <-answered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: katalog-api was not asked", c.name)
+		}
+		// The answer is kept a moment after it was given.
+		f := featuresOf(t, do(h, http.MethodGet, "/api/config", nil))
+		for end := time.Now().Add(5 * time.Second); f["browse_filters"] != c.want && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+			f = featuresOf(t, do(h, http.MethodGet, "/api/config", nil))
+		}
 		if got, ok := f["browse_filters"]; !ok || got != c.want {
 			t.Errorf("%s: features.browse_filters = %v (present %v), want %v", c.name, got, ok, c.want)
 		}
 	}
-	f := featuresOf(t, do(filesRouter(t, is, "http://katalog-api.invalid", nil), http.MethodGet, "/api/config", nil))
+	f := featuresOf(t, do(startedRouter(t, is, "http://katalog-api.invalid"), http.MethodGet, "/api/config", nil))
 	if got, ok := f["browse_filters"]; !ok || got {
 		t.Errorf("no katalog-api: features.browse_filters = %v (present %v), want false", got, ok)
 	}

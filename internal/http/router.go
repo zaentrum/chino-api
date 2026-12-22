@@ -28,6 +28,21 @@ import (
 )
 
 func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
+	return newRouter(cfg, st, events, katalog.New(cfg.KatalogBaseURL))
+}
+
+// StartRouter is NewRouter for a server that starts: it has katalog-api
+// asked for its features at once, in the background, so that /api/config
+// knows them before the first client asks it.
+func StartRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
+	catalog := katalog.New(cfg.KatalogBaseURL)
+	catalog.BrowseFilters()
+	return newRouter(cfg, st, events, catalog)
+}
+
+// newRouter is the server's router; catalog is the client whose answer of
+// katalog-api's features /api/config says.
+func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, catalog *katalog.Client) (http.Handler, error) {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -55,7 +70,7 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 	// features.watchlist_kinds holds with a database and sign-in on, where
 	// the account keeps its settings.
 	// features.browse_filters is katalog-api's to say (katalog.BrowseFilters).
-	r.Get("/api/config", appConfig(cfg, st != nil, katalog.New(cfg.KatalogBaseURL).BrowseFilters))
+	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters))
 
 	// Prometheus scrape target — un-authed because the chino-api Service
 	// is cluster-internal; only the in-cluster hyperv-prometheus reaches

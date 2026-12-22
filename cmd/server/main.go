@@ -43,7 +43,7 @@ func main() {
 	// broker (inert without brokers); browsers subscribe on /api/v1/events.
 	events := eventsse.NewBroker()
 
-	router, err := chinohttp.NewRouter(cfg, st, events)
+	router, err := chinohttp.StartRouter(cfg, st, events)
 	if err != nil {
 		slog.Error("router init failed", "err", err)
 		os.Exit(1)
