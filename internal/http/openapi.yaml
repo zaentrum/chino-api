@@ -802,11 +802,91 @@ paths:
           description: No such item, or one the viewer's rating cap does not allow
   /v1/items:
     get:
-      summary: List items for this product (stub during beta)
+      summary: The library's titles of one kind, filtered, in order, a page at a time
+      description: >
+        The filters add up: a title is listed when it fits all of them; of
+        several genres, a title of any of them fits. Bad values are left out,
+        never refused. The filter bar's parameters - genre repeated,
+        title_contains - and total are taken where GET /api/config says
+        features.browse_filters; an older katalog-api reads one genre and no
+        title_contains. A capped viewer's list and total leave out what the
+        cap does not allow.
       security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: type
+          schema: { type: string, enum: [movie, series, episode, album], default: movie }
+        - in: query
+          name: title_contains
+          schema: { type: string }
+          description: >
+            The titles whose title holds it, whatever the capitals, in the
+            order sort names. Trimmed, and read up to its 200th character.
+          example: night
+        - in: query
+          name: genre
+          schema: { type: array, items: { type: string }, maxItems: 64 }
+          style: form
+          explode: true
+          description: >
+            A genre's name, as GET /v1/genres gives it; repeated for several
+            (genre=Drama&genre=Comedy), a title of any of them being listed. At
+            most 64 are read.
+        - in: query
+          name: year_min
+          schema: { type: integer }
+          description: The first year of the titles listed.
+        - in: query
+          name: year_max
+          schema: { type: integer }
+          description: The last year of the titles listed.
+        - in: query
+          name: rating_min
+          schema: { type: number }
+        - in: query
+          name: sort
+          schema: { type: string, enum: [title, newest, rating, year] }
+          description: title (the default), newest added, rating or year, both highest first.
+        - in: query
+          name: q
+          schema: { type: string }
+          description: >
+            katalog-api's search within the kind: words and plots, and without
+            a filter or another order by relevance, at most 400 titles. The
+            filter bar's search is title_contains.
+        - in: query
+          name: unwatched
+          schema: { type: boolean }
+          description: >
+            Leaves out what the viewer has finished and fills the page from the
+            titles after it. The answer then has no total.
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
-          description: OK
+          description: A page of titles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Item" }
+                  total:
+                    type: integer
+                    description: >
+                      How many titles the whole list holds with these filters,
+                      whatever limit and offset. Left out with unwatched.
+                  product: { type: string, example: chino }
+                  source: { type: string, example: katalog }
+        "502":
+          description: The catalog failed
   /v1/items/{id}:
     get:
       summary: An item with its genres, cast, subtitles, trailers, extras and segments
@@ -2689,8 +2769,15 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [feedback, downloads, watchlist_kinds, home_rows, extensions]
+          required: [browse_filters, feedback, downloads, watchlist_kinds, home_rows, extensions]
           properties:
+            browse_filters:
+              type: boolean
+              description: >-
+                GET /api/v1/items takes genre repeated and title_contains, and
+                answers total: true where the server's catalog service takes
+                them (asked again within a minute). False or missing, an
+                older server: a client keeps to one genre and no title search.
             feedback:
               type: boolean
               description: >-
