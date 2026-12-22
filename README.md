@@ -125,6 +125,17 @@ out nobody else's answers. A title rated anew or moved to another library shows
 in it within those 30 seconds, a change of the person's own rights at once. The
 sets hold at most 200,000 ids between them.
 
+chino-stream keeps one pool of 8 Zap cards for everyone, of which a limited
+person is left their own, often none. Their feed is filled up, after those,
+with titles picked at random from the packaged ids they may see, until it holds
+as many cards as `limit` asked for or there are none left (at most 32 titles
+are looked at; one that plays another's file, or lasts 150 seconds or less, is
+left out). Such a card has the title's poster and backdrop and no second to
+start at. A request with a stream pass and no bearer gets what of the pool is
+the person's, as the catalog gives a title to a bearer alone. Where the feed
+cannot be filled and has no card, it is 502. A person without a limit gets
+chino-stream's answer as it is.
+
 ### A person's libraries
 
 A viewer whose access token carries `libraries`, a list of library ids, sees

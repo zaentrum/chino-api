@@ -686,8 +686,14 @@ func TestTheZapFeedsAreHeldToTheCap(t *testing.T) {
 		if w.Code != http.StatusOK || !reflect.DeepEqual(got, want) || w.Header().Get("Cache-Control") != "private, max-age=30" {
 			t.Errorf("%s, the Zap feed: %d %s, want %s", tc.name, w.Code, w.Body, tc.feed)
 		}
-		if r := stream.take(); len(r) != 1 || !strings.Contains(r[0], "limit=4") {
-			t.Errorf("%s: chino-stream got %q, want the query passed on", tc.name, r)
+		// A capped person with a bearer is left fewer cards than asked for,
+		// so chino-stream is asked for the packaged ids too, to fill the feed.
+		asked := 1
+		if tc.name == "a capped bearer" {
+			asked = 2
+		}
+		if r := stream.take(); len(r) != asked || !strings.Contains(r[0], "limit=4") {
+			t.Errorf("%s: chino-stream got %q, want %d questions, the query passed on", tc.name, r, asked)
 		}
 		w = do(h, "GET", "/api/v1/play/packaged-ids"+tc.query, tc.header)
 		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != tc.packIDs {

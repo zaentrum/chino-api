@@ -34,9 +34,12 @@ func proxyPackagedIDs(kc *katalog.Client, g gate) http.HandlerFunc {
 // the pre-warmed pool in memory and the upstream call returns up to
 // `limit` entries with per-item seekSec already baked in. The query
 // string (limit=N) is preserved by ProxyStream. A capped viewer's feed
-// leaves out the cards whose titles its cap does not allow (gate.zapFeed).
+// leaves out the cards whose titles its cap does not allow (gate.zapFeed)
+// and is filled up with titles it does (gate.fillZapFeed).
 func proxyZapFeed(kc *katalog.Client, g gate) http.HandlerFunc {
-	return g.filteredStream(kc, "/api/play/zap-feed", g.zapFeed)
+	return func(w http.ResponseWriter, r *http.Request) {
+		g.filteredStream(kc, "/api/play/zap-feed", g.zapFiller(r, kc))(w, r)
+	}
 }
 
 // playUpstream is chino-stream's path of what a play request names, the
