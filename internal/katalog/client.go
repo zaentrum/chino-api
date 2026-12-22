@@ -1023,7 +1023,9 @@ func (c *Client) ProxyStream(w http.ResponseWriter, r *http.Request, upstreamPat
 		for i, v := range w.Header().Values("Cache-Control") {
 			w.Header()["Cache-Control"][i] = privateCaching(v)
 		}
-		w.Header().Add("Vary", "Authorization")
+		if !variesByCaller(w.Header()) {
+			w.Header().Add("Vary", "Authorization")
+		}
 	}
 	if w.Header().Get("Content-Type") == "" && bodied(resp.StatusCode) {
 		w.Header().Set("Content-Type", "application/octet-stream")

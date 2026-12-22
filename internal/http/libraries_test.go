@@ -719,6 +719,52 @@ func TestTheStreamPassCarriesTheLibraries(t *testing.T) {
 	}
 }
 
+// A person with both rights is held to both on one request: a play request for
+// a title of their libraries goes to chino-stream with their highest quality,
+// once, and with neither a height nor libraries the request itself names,
+// whatever else it holds kept; for a title of another library none goes, with
+// the bearer as with the stream pass it mints.
+func TestAPlayRequestIsHeldToTheLibrariesAndTheHighestQuality(t *testing.T) {
+	is := newIssuer(t)
+	sw := newShelfWorld(t, is, nil, everyTitle, false)
+	both := http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "kid-1", "chino",
+		map[string]any{auth.LibrariesClaim: []string{"kids"}, auth.MaxHeightClaim: 720})}}
+	_, pass := passUser(t, sw.h, both)
+	pass = url.QueryEscape(pass)
+	const own = "max_height=2160&libraries=films&caps=avc&max%5Fheight=2160&librarie%73=films,kids&q=v0"
+	asked := 0
+	for _, rt := range titleRoutes(t, sw.h) {
+		method, route := rt[0], rt[1]
+		if !strings.Contains(route, "/play/") || strings.Contains(route, "/extras/") {
+			continue
+		}
+		asked++
+		for _, p := range []struct {
+			name, query, want string
+			header            http.Header
+		}{
+			{"the bearer", own, "max_height=720&caps=avc&q=v0", both},
+			{"the pass", "stream=" + pass + "&" + own, "max_height=720&stream=" + pass + "&caps=avc&q=v0", nil},
+		} {
+			sw.stream.take()
+			if w := do(sw.h, method, pathOf(route, "zz-film")+"?"+p.query, p.header); w.Code != http.StatusNotFound {
+				t.Errorf("%s %s, %s, a title of another library: %d", method, route, p.name, w.Code)
+			}
+			if got := sw.stream.take(); len(got) != 0 {
+				t.Errorf("%s %s, %s, a title of another library: chino-stream was asked %q", method, route, p.name, got)
+			}
+			w := do(sw.h, method, pathOf(route, "k-film")+"?"+p.query, p.header)
+			got := sw.stream.take()
+			if w.Code != http.StatusOK || len(got) != 1 || !strings.HasSuffix(got[0], "?"+p.want) {
+				t.Errorf("%s %s, %s: %d, chino-stream was asked %q, want one ending in ?%s", method, route, p.name, w.Code, got, p.want)
+			}
+		}
+	}
+	if asked < 15 {
+		t.Errorf("%d play routes of a title, want every one of them (15 and more)", asked)
+	}
+}
+
 // A play session is opened, and a download with it, for a title of the
 // person's libraries alone; one of another library is refused as one there is
 // not. The session's pass opens titles of these alone, and a title moved to

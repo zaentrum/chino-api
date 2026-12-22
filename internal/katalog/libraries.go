@@ -68,6 +68,19 @@ func withoutLibraries(raw string) string {
 	return strings.Join(kept, "&")
 }
 
+// variesByCaller says that the Vary of h holds Authorization already, or "*",
+// which is every header: what an upstream says itself is not said twice.
+func variesByCaller(h http.Header) bool {
+	for _, v := range h.Values("Vary") {
+		for _, name := range strings.Split(v, ",") {
+			if name = strings.TrimSpace(name); name == "*" || strings.EqualFold(name, "Authorization") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // privateCaching is v, a Cache-Control of an upstream's answer about one
 // title, for the caller alone: a cache shared by several people may not keep
 // it, as it is not served to a person whose cap or libraries leave the title

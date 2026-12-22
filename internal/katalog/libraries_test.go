@@ -165,28 +165,39 @@ func TestWithoutLibraries(t *testing.T) {
 }
 
 // An upstream's answer about a title goes on for the caller alone, with or
-// without a body; a person's portrait, which everyone is served, as it came.
+// without a body, and says so once where the upstream says it already; a
+// person's portrait, which everyone is served, goes on as it came.
 func TestATitlesAnswerIsKeptByNoSharedCache(t *testing.T) {
-	for _, tc := range []struct{ path, cache, want, vary string }{
-		{"/api/artwork/m1/poster", "public, max-age=604800", "private, max-age=604800", "Authorization"},
-		{"/api/artwork/m1/poster", "max-age=60, Public", "max-age=60, private", "Authorization"},
-		{"/api/play/m1/v0/seg-00001.m4s", "no-store", "no-store", "Authorization"},
-		{"/api/play/m1/master.m3u8", "", "", "Authorization"},
-		{"/api/artwork/person/p1/profile", "public, max-age=604800", "public, max-age=604800", ""},
+	for _, tc := range []struct{ path, cache, said, want, vary string }{
+		{"/api/artwork/m1/poster", "public, max-age=604800", "", "private, max-age=604800", "Authorization"},
+		{"/api/artwork/m1/poster", "max-age=60, Public", "", "max-age=60, private", "Authorization"},
+		{"/api/play/m1/v0/seg-00001.m4s", "no-store", "", "no-store", "Authorization"},
+		{"/api/play/m1/master.m3u8", "", "", "", "Authorization"},
+		{"/api/play/m1/master.m3u8", "private, max-age=60", "Authorization", "private, max-age=60", "Authorization"},
+		{"/api/play/m1/master.m3u8", "", "Accept-Encoding, authorization", "", "Accept-Encoding, authorization"},
+		{"/api/play/m1/master.m3u8", "", "*", "", "*"},
+		{"/api/play/m1/master.m3u8", "", "Accept-Encoding", "", "Accept-Encoding | Authorization"},
+		{"/api/play/m1/master.m3u8", "", "X-Authorization", "", "X-Authorization | Authorization"},
+		{"/api/artwork/person/p1/profile", "public, max-age=604800", "", "public, max-age=604800", ""},
+		{"/api/artwork/person/p1/profile", "", "Accept-Encoding", "", "Accept-Encoding"},
 	} {
 		for _, status := range []int{http.StatusOK, http.StatusNotModified} {
 			header := map[string]string{"Content-Type": "image/jpeg"}
 			if tc.cache != "" {
 				header["Cache-Control"] = tc.cache
 			}
+			if tc.said != "" {
+				header["Vary"] = tc.said
+			}
 			body := "picture"
 			if status == http.StatusNotModified {
 				body = ""
 			}
 			w := proxied(answering(t, status, header, body), tc.path)
-			if w.Code != status || w.Header().Get("Cache-Control") != tc.want || w.Header().Get("Vary") != tc.vary {
-				t.Errorf("%s, %d %q: %d Cache-Control %q, Vary %q; want %q, %q", tc.path, status, tc.cache,
-					w.Code, w.Header().Get("Cache-Control"), w.Header().Get("Vary"), tc.want, tc.vary)
+			vary := strings.Join(w.Header().Values("Vary"), " | ")
+			if w.Code != status || w.Header().Get("Cache-Control") != tc.want || vary != tc.vary {
+				t.Errorf("%s, %d %q, Vary %q: %d Cache-Control %q, Vary %q; want %q, %q", tc.path, status, tc.cache, tc.said,
+					w.Code, w.Header().Get("Cache-Control"), vary, tc.want, tc.vary)
 			}
 		}
 	}
