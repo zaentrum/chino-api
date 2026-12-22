@@ -298,8 +298,9 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 		// and a ?stream= URL survives silent renews where a ?token= one
 		// changes (and reconnects) with every renewal. The events are
 		// thin catalog notifications, nothing of the user's; a viewer
-		// limited to some libraries is told of the titles of those alone
-		// (gate.notes). The stream ends when its credential runs out
+		// with an age cap or limited to some libraries is told of the
+		// titles those allow alone (gate.notes). The stream ends when
+		// its credential runs out
 		// (untilRunsOut).
 		r.Group(func(r chi.Router) {
 			r.Use(verifier.StreamMiddleware)

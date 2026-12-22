@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,37 +136,11 @@ func TestATitleThatBecomesTheirsIsAnnounced(t *testing.T) {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	notes := eventStream(t, srv.URL, "", limitedTo(t, is, "kid-1", []string{"kids"}))
-
-	note := func(id, phase string) string {
-		return `{"type":"catalog.updated","itemId":"` + id + `","phase":"` + phase + `"}`
-	}
-	// upTo publishes a note of the person's own title and reads up to it: what
-	// was published before it has been decided by then.
-	upTo := func(phase string) (before []string) {
+	upTo := func(phase string) []string {
 		t.Helper()
-		marker := note("k-film", phase)
-		late := time.After(10 * time.Second)
-		for {
-			// Subscribed a moment after it is connected: said again until
-			// it is heard.
-			broker.Publish(eventsse.Note{ItemID: "k-film", Phase: phase})
-			again := time.After(200 * time.Millisecond)
-		reading:
-			for {
-				select {
-				case got := <-notes:
-					if got == marker {
-						return before
-					}
-					before = append(before, got)
-				case <-again:
-					break reading
-				case <-late:
-					t.Fatalf("%s is not heard", marker)
-				}
-			}
-		}
+		return heardUpTo(t, broker, notes, "k-film", phase)
 	}
+
 	upTo("connected")
 	broker.Publish(eventsse.Note{ItemID: "new-film", Phase: "discovered"})
 	for _, got := range upTo("enriched") {
@@ -177,11 +152,79 @@ func TestATitleThatBecomesTheirsIsAnnounced(t *testing.T) {
 	theirs["new-film"] = true
 	mu.Unlock()
 	broker.Publish(eventsse.Note{ItemID: "new-film", Phase: "packaged"})
-	heard := upTo("analyzed")
-	for _, got := range heard {
-		if got == note("new-film", "packaged") {
-			return
+	if heard := upTo("analyzed"); !slices.Contains(heard, noteOfTitle("new-film", "packaged")) {
+		t.Errorf("the title that became theirs was not announced: heard %q", heard)
+	}
+}
+
+// noteOfTitle is the note of a title and phase as a stream says it.
+func noteOfTitle(id, phase string) string {
+	return `{"type":"catalog.updated","itemId":"` + id + `","phase":"` + phase + `"}`
+}
+
+// heardUpTo publishes a note of own, a title the person of notes may be told
+// of, and reads up to it: what was published before it has been decided by
+// then, and is what it answers.
+func heardUpTo(t *testing.T, broker *eventsse.Broker, notes <-chan string, own, phase string) (before []string) {
+	t.Helper()
+	marker := noteOfTitle(own, phase)
+	late := time.After(10 * time.Second)
+	for {
+		// Subscribed a moment after it is connected: said again until it is
+		// heard.
+		broker.Publish(eventsse.Note{ItemID: own, Phase: phase})
+		again := time.After(200 * time.Millisecond)
+	reading:
+		for {
+			select {
+			case got := <-notes:
+				if got == marker {
+					return before
+				}
+				before = append(before, got)
+			case <-again:
+				break reading
+			case <-late:
+				t.Fatalf("%s is not heard", marker)
+			}
 		}
 	}
-	t.Errorf("the title that became theirs was not announced: heard %q", heard)
+}
+
+// A person with an age cap is told of no title above it, whether or not they
+// are limited to some libraries too.
+func TestANoteOfATitleAboveTheCapIsNotTold(t *testing.T) {
+	is := newIssuer(t)
+	kat := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Katalog-Held-To", "libraries")
+		out := []string{}
+		for _, id := range strings.Split(r.URL.Query().Get("ids"), ",") {
+			// adults is rated above a cap of 6.
+			if id != "adults" || r.URL.Query().Get("max_rating") == "" {
+				out = append(out, id)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ids": out})
+	})
+	for name, claims := range map[string]map[string]any{
+		"an age cap":               {auth.MaxRatingClaim: 6},
+		"an age cap and libraries": {auth.MaxRatingClaim: 6, auth.LibrariesClaim: []string{"kids"}},
+	} {
+		broker := eventsse.NewBroker()
+		h, err := NewRouter(config.Config{OIDCIssuer: is.URL, OIDCAudience: "chino", OIDCEnabled: true,
+			KatalogBaseURL: kat.URL, StreamSigningKey: signingKey}, nil, broker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		notes := eventStream(t, srv.URL, "", http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "kid-1", "chino", claims)}})
+		heardUpTo(t, broker, notes, "cartoon", "connected")
+		broker.Publish(eventsse.Note{ItemID: "adults", ItemType: "movie", Phase: "packaged"})
+		for _, got := range heardUpTo(t, broker, notes, "cartoon", "enriched") {
+			if strings.Contains(got, "adults") {
+				t.Errorf("%s: a title above the cap was named: %s", name, got)
+			}
+		}
+	}
 }

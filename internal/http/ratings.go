@@ -182,11 +182,11 @@ func untilRunsOut(v *auth.Verifier) func(http.Handler) http.Handler {
 }
 
 // notes is which titles the catalog's live notes (/events) may name to the
-// viewer of r: those its limits allow, where it is limited to some libraries;
-// nil, every one, for any other viewer.
+// viewer of r: those its limits allow, where it has some (a rating cap, some
+// libraries); nil, every one, for a viewer without.
 func (g gate) notes(r *http.Request) eventsse.Visible {
 	limits := auth.LimitsFromContext(r.Context())
-	if limits.Libraries == nil {
+	if !limits.Limited() {
 		return nil
 	}
 	return func(ctx context.Context, id string, since time.Time) (bool, error) {

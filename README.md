@@ -160,18 +160,18 @@ older katalog-api a limited viewer is served nothing (502), and everyone else
 is served as before. So the order of an update is katalog-api first, for the
 sake of the limited viewers alone.
 
-`GET /api/v1/events` sends a viewer limited to some libraries the notes of
-their titles alone; a note of a title removed comes without its id, type and
-phase, as the catalog no longer says which library it was in. That a title is
-not theirs, kept from before a note of it, does not decide that note: the
-catalog is asked again, once for all who see the same, so that a title that
-becomes theirs while its package gets ready is announced. The stream is held to
-the rights of the credential it was opened with, and ends when that runs out,
-for everyone, with or without a limit: an app connects again with a renewed one,
-so that a change of the person's rights reaches the stream as soon as their
-access token is renewed, 5 minutes at most with the bundled identity provider.
-One opened with a stream pass ends with the pass, 6 hours at most. A person's
-portrait is served to everyone, as under a cap. What the media routes pass on
+`GET /api/v1/events` sends a viewer with an age cap, or limited to some
+libraries, the notes of the titles those allow alone; a note of a title removed
+comes without its id, type and phase, as the catalog no longer says whose it
+was. That a title is not theirs, kept from before a note of it, does not decide
+that note: the catalog is asked again, once for all who see the same, so that a
+title that becomes theirs while its package gets ready is announced. The stream
+is held to the rights of the credential it was opened with, and ends when that
+runs out, for everyone, with or without a limit: an app connects again with a
+renewed one, so that a change of the person's rights reaches the stream as soon
+as their access token is renewed, 5 minutes at most with the bundled identity
+provider. One opened with a stream pass ends with the pass, 6 hours at most. A
+person's portrait is served to everyone, as under a cap. What the media routes pass on
 of a title (a picture, a segment) is `Cache-Control: private` with `Vary:
 Authorization`, so that no shared cache hands one viewer's to another.
 `libraryRoutes` in `internal/http/libraries_test.go` names every route with how
