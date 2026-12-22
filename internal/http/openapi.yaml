@@ -163,19 +163,23 @@ paths:
         "409":
           description: >-
             portal-api refuses: the person is the last admin, or an
-            administrator of Keycloak itself. Nothing is deleted; message
-            says why, for the person.
+            administrator of Keycloak itself. Nothing is deleted.
+            account_last_admin and account_identity_admin, with detail and no
+            message, where portal-api names the case (last_admin,
+            identity_admin); refused, with message saying why for the person,
+            where it names none.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountRefusal" }
         "501":
           description: >-
-            Account deletion is not set up (no ACCOUNT_DELETION_TOKEN):
-            accounts live in an identity provider the platform does not
-            manage. Nothing is deleted.
+            account_deletion_unavailable: account deletion is not set up (no
+            ACCOUNT_DELETION_TOKEN), accounts live in an identity provider the
+            platform does not manage. Nothing is deleted.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountRefusal" }
+              example: { error: account_deletion_unavailable, detail: accounts are not deleted from the apps on this server }
         "502":
           description: portal-api did not delete the account; nothing is deleted, and asking again starts over
           content:
@@ -3008,8 +3012,9 @@ components:
     AccountRefusal:
       type: object
       properties:
-        error: { type: string, enum: [refused, account_not_deleted, account_deletion_unavailable, data_not_deleted, bearer_in_url] }
-        message: { type: string, description: For the person }
+        error: { type: string, enum: [refused, account_last_admin, account_identity_admin, account_not_deleted, account_deletion_unavailable, data_not_deleted, bearer_in_url] }
+        message: { type: string, description: "For the person; not sent with account_last_admin, account_identity_admin and account_deletion_unavailable" }
+        detail: { type: string, description: "A line of English for the log and for details, with those three codes" }
     PlayInfo:
       type: object
       description: Every field but mode is omitted or null where it does not apply.

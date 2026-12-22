@@ -92,8 +92,7 @@ func deleteMe(st *store.Store, pc *portal.Client, token string) http.HandlerFunc
 			return
 		}
 		if token == "" || !pc.Enabled() {
-			writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "account_deletion_unavailable",
-				"message": "Accounts are not deleted from the apps on this server: ask whoever runs it."})
+			writeJSON(w, http.StatusNotImplemented, deletionUnavailable)
 			return
 		}
 		sub, err := auth.SubjectFromContext(r.Context())
@@ -137,6 +136,10 @@ func deleteMe(st *store.Store, pc *portal.Client, token string) http.HandlerFunc
 			writeJSON(w, http.StatusOK, map[string]any{"account": account, "deleted": d.Deleted})
 		case errors.As(err, &refused):
 			_ = d.Rollback(ctx)
+			if answer, named := refusedByCase[refused.Code]; named {
+				writeJSON(w, http.StatusConflict, answer)
+				return
+			}
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "refused", "message": refused.Message})
 		default:
 			_ = d.Rollback(ctx)
@@ -147,6 +150,19 @@ func deleteMe(st *store.Store, pc *portal.Client, token string) http.HandlerFunc
 	}
 }
 
+// The cases of a refused or impossible account deletion, in the form of
+// ADR-0023, part 4 (change 16.C24): the app has the sentence for each.
+var (
+	deletionUnavailable = codeAnswer{Error: "account_deletion_unavailable",
+		Detail: "accounts are not deleted from the apps on this server"}
+	refusedByCase = map[string]codeAnswer{
+		portal.LastAdmin: {Error: "account_last_admin",
+			Detail: "portal-api refused: the last admin"},
+		portal.IdentityAdmin: {Error: "account_identity_admin",
+			Detail: "portal-api refused: an administrator of the sign-in service"},
+	}
+)
+
 // fromPortal reports whether r is portal-api's, on a route of an admin's
 // deletion of an account: an admin's bearer, with the admin role, and the
 // account deletion token. Else it has answered r: 501 where no token is set
@@ -156,7 +172,7 @@ func fromPortal(w http.ResponseWriter, r *http.Request, admin adminAccess, token
 		return false
 	}
 	if token == "" {
-		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "account_deletion_unavailable"})
+		writeJSON(w, http.StatusNotImplemented, deletionUnavailable)
 		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get(portal.DeletionHeader)), []byte(token)) != 1 {

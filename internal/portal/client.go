@@ -60,11 +60,47 @@ var (
 )
 
 // AccountRefused is portal-api refusing to delete the account: the last
-// admin, an administrator of Keycloak itself. Message is its words for the
-// person.
-type AccountRefused struct{ Message string }
+// admin, an administrator of Keycloak itself. Code is the case where it
+// names one chino-api knows (LastAdmin, IdentityAdmin), else "", and
+// Message then its words for the person.
+type AccountRefused struct{ Code, Message string }
 
-func (e *AccountRefused) Error() string { return e.Message }
+// The cases portal-api names of a refused account deletion (change 16.C24),
+// as the error of a JSON answer (ADR-0023, part 4).
+const (
+	LastAdmin     = "last_admin"
+	IdentityAdmin = "identity_admin"
+)
+
+func (e *AccountRefused) Error() string {
+	if e.Code != "" {
+		return e.Code
+	}
+	return e.Message
+}
+
+// accountRefused is the refusal body says: a JSON answer by its error, where
+// it names a case, else by its message; any other body is the words
+// themselves, as a portal-api that names no case writes them. Never the text
+// of a JSON answer as words for a person.
+func accountRefused(body []byte) *AccountRefused {
+	words := strings.TrimSpace(string(body))
+	if strings.HasPrefix(words, "{") {
+		var answer struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(body, &answer)
+		if answer.Error == LastAdmin || answer.Error == IdentityAdmin {
+			return &AccountRefused{Code: answer.Error}
+		}
+		words = strings.TrimSpace(answer.Message)
+	}
+	if words == "" {
+		words = "This account cannot be deleted from here."
+	}
+	return &AccountRefused{Message: words}
+}
 
 // Answered is portal-api answering account deletion with a status it does
 // not answer it with otherwise: an ErrPortalUnavailable that came with an
@@ -104,11 +140,7 @@ func (c *Client) DeleteAccount(ctx context.Context, bearer, token string) error 
 	case http.StatusNotFound:
 		return ErrAccountGone
 	case http.StatusConflict:
-		msg := strings.TrimSpace(string(body))
-		if msg == "" {
-			msg = "This account cannot be deleted from here."
-		}
-		return &AccountRefused{Message: msg}
+		return accountRefused(body)
 	}
 	return &Answered{Status: resp.StatusCode}
 }

@@ -172,7 +172,9 @@ after them take at most 55 seconds:
 |---|---|---|
 | `200 {"account":"deleted","deleted":{…}}` | portal-api deleted the account | the data and the account; `deleted` counts the rows |
 | `200 {"account":"gone",…}` | the account was gone already | the data |
-| `409 {"error":"refused","message":…}` | portal-api refuses: the last admin, an administrator of Keycloak itself | nothing; `message` says why, for the person |
+| `409 {"error":"account_last_admin","detail":…}` | portal-api refuses and names the case `last_admin` | nothing |
+| `409 {"error":"account_identity_admin","detail":…}` | portal-api refuses and names the case `identity_admin`: an administrator of Keycloak itself | nothing |
+| `409 {"error":"refused","message":…}` | portal-api refuses and names no case chino-api knows | nothing; `message` says why, for the person |
 | `502 {"error":"account_not_deleted",…}` | portal-api did not answer, or refused the token | nothing: asking again starts over |
 | `501 {"error":"account_deletion_unavailable",…}` | no token: accounts here live in an identity provider the platform does not manage | nothing |
 
@@ -236,8 +238,9 @@ person, who still has their account, from writing for up to the hour.
 
 A client offers it as **Delete Account**, asks first and says what goes
 (their history, lists and progress, and their account), sends the request with
-its bearer, and signs out on `200`; on `409` it shows `message`, on `501` that
-accounts are deleted by whoever runs the server. A client that is still
+its bearer, and signs out on `200`; on `409` it says why, by the code, and
+`message` where the answer has one; on `501` that accounts are deleted by
+whoever runs the server. A client that is still
 signed in to a deleted account elsewhere signs it out on `401`
 `account_deleted`.
 
@@ -1220,7 +1223,8 @@ error's text.
 - A bug report the tracker (OpenProject or GitLab) does not take: `502` `bug reports unavailable`.
 - portal-api failing account deletion or a notice's change is answered as
   [Deleting an account](#deleting-an-account) and [Notices](#notices) say;
-  its refusal of a deletion (`409`) carries its `message` for the person.
+  its refusal of a deletion (`409`) is a code where portal-api names the case,
+  and else carries its `message` for the person.
 - A bearer that does not verify (expired, not signed by `OIDC_ISSUER`'s
   keys, malformed) is `401` `invalid token`, and one made for another
   audience than `OIDC_AUDIENCE` `401` `invalid token: wrong audience`, as
