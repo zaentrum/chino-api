@@ -5,8 +5,8 @@ call it, at `/api` of the platform's address, for browsing, search, a title's
 detail and playback, Continue Watching, watchlists, progress, notices and bug
 reports. It reads the catalog from katalog-api, proxies playback, subtitles
 and fonts to chino-stream, and asks katalog-manager for artwork, the subtitle
-languages and an admin's packaging, and portal-api for notices and account
-deletion. It keeps what is the viewer's own (progress, watch history,
+languages and an admin's packaging, and portal-api for notices, account
+deletion and whether a deleted account is gone. It keeps what is the viewer's own (progress, watch history,
 watchlists, likes) and the play sessions of the players in PostgreSQL, mints
 the stream tokens chino-stream and katalog-manager check, and counts the players' telemetry for Prometheus.
 How a change is proposed and what a pull request has to pass is in the
@@ -37,11 +37,11 @@ The workflow `.github/workflows/build.yml` runs `go build ./...`,
 `go vet ./...` and `go test -race ./...` on every pull request and on main, with a
 throwaway PostgreSQL 16 for the tests that need one. The tests
 of what chino-api keeps (progress, watched, finished titles, Continue
-Watching, account deletion and the writes refused after it, a capped viewer's
+Watching, account deletion, its later end and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
-connections' time zone: 197 of the 433) need a PostgreSQL in which they may
+connections' time zone: 205 of the 441) need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 The two of the time zone make a database of their own, in Europe/Zurich, and
@@ -98,9 +98,12 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   (`internal/gitlab`) is tested only through them, and never against a real
   GitLab's answers. Whether a real GitLab runs no quick action and mentions
   nobody in what they send is not checked: the tests hold only the text. No test fails the database where a report's
-  fingerprint is kept, or where an account's data is deleted after
-  portal-api deleted the account: those two lines' levels (`WARN`, `ERROR`)
-  are unchecked.
+  fingerprint is kept: that line's level (`WARN`) is unchecked.
+- A person's own deletion that is ended later (`Test64…`): portal-api is a
+  fake that answers `GET /api/portal/accounts/{sub}`, never a real one with an
+  identity provider behind it; the commit fails by a trigger in the database;
+  no test waits the minute between two looks, the 10 minutes or the hour: the
+  tests move the times the database keeps.
 - Named watchlists: one test runs the routes that create and rename one
   (`POST /api/v1/me/watchlists`, `PATCH /api/v1/me/watchlists/{listId}`) for
   their refusals alone; what a rename keeps, and deleting one (`DELETE` of the

@@ -5,8 +5,8 @@
 // yields an empty slice, so an instance with no addon shows no extension UI
 // (and chino never hard-depends on the portal being up) — the notices addons
 // leave the signed-in person (/api/portal/me/notices, with their bearer, as
-// best effort as the slots), and the one call account deletion makes, DELETE
-// /api/portal/me.
+// best effort as the slots), and the two calls account deletion makes, DELETE
+// /api/portal/me and GET /api/portal/accounts/{sub}.
 package portal
 
 import (
@@ -56,7 +56,7 @@ var (
 	// ErrAccountGone: portal-api has no such account (deleted already).
 	ErrAccountGone = errors.New("the account is gone already")
 	// ErrPortalUnavailable: portal-api did not answer, or not as it does.
-	ErrPortalUnavailable = errors.New("portal-api did not delete the account")
+	ErrPortalUnavailable = errors.New("portal-api did not say what became of the account")
 )
 
 // AccountRefused is portal-api refusing to delete the account: the last
@@ -138,11 +138,56 @@ func (c *Client) DeleteAccount(ctx context.Context, bearer, token string) error 
 	case http.StatusNoContent, http.StatusOK:
 		return nil
 	case http.StatusNotFound:
-		return ErrAccountGone
+		// Only in portal-api's own words: a 404 without them may come of a
+		// route that is not there, or of whatever stands in front of it.
+		var said struct {
+			Account string `json:"account"`
+		}
+		if json.Unmarshal(body, &said) == nil && said.Account == "gone" {
+			return ErrAccountGone
+		}
 	case http.StatusConflict:
 		return accountRefused(body)
 	}
 	return &Answered{Status: resp.StatusCode}
+}
+
+// AccountGone asks portal-api whether the account sub is gone at the identity
+// provider (GET /api/portal/accounts/{sub}), showing the account deletion
+// token and no sign-in: chino-api asks for itself, later, for a person whose
+// bearer it does not keep. Only a 200 that names that very account and says
+// gone is true, and one that says there is false; every other answer, a
+// portal-api without the route among them, is an error, *Answered where it
+// came with a status.
+func (c *Client) AccountGone(ctx context.Context, sub, token string) (bool, error) {
+	if !c.Enabled() || sub == "" || token == "" {
+		return false, ErrPortalUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/portal/accounts/"+url.PathEscape(sub), nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set(DeletionHeader, token)
+	resp, err := c.Deletion.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrPortalUnavailable, err)
+	}
+	defer resp.Body.Close()
+	var said struct {
+		Account string `json:"account"`
+		State   string `json:"state"`
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&said)
+	if resp.StatusCode != http.StatusOK || err != nil || said.Account != sub {
+		return false, &Answered{Status: resp.StatusCode}
+	}
+	switch said.State {
+	case "gone":
+		return true, nil
+	case "there":
+		return false, nil
+	}
+	return false, &Answered{Status: resp.StatusCode}
 }
 
 // New is the client of portal-api at baseURL. Neither of its clients follows

@@ -51,8 +51,8 @@ var ErrAccountDeleted = errors.New("account deleted")
 var ErrAccountBusy = errors.New("account busy")
 
 // accountLockWait is how long a write waits for its account's lock: a few
-// seconds. A deletion holds the lock while portal-api deletes the account,
-// which portal-api is given up to 30 s for; each write waiting for it holds
+// seconds. A deletion of an account's rows holds the lock, for longer where
+// the database is slow; each write waiting for it holds
 // one of the pool's connections the while, which every other account's
 // reads and writes need too. It bounds that wait alone: once the lock is
 // held, lock_timeout is 0 again, and a wait on a row another write of the

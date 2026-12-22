@@ -16,12 +16,12 @@ import (
 // ledger (feedback_reports) holds no person's data: a fingerprint and a work
 // package.
 //
-// The rows go inside a transaction the caller commits once the person's
-// account is gone too, or rolls back when it is not — so a refused account
-// deletion deletes nothing, and a retry after a failure starts from what was
-// there. The same transaction holds the account's lock and writes its id to
-// deleted_accounts (deleted.go): from its start nothing more is kept for the
-// person, and a rollback takes the id back with the rows.
+// The rows go inside one transaction, all or none. A person's own deletion
+// makes it once their account is gone, and is kept until it is committed
+// (own_deletions.go); an admin's, before. The same transaction holds the
+// account's lock and writes its id to deleted_accounts (deleted.go): from its
+// start nothing more is kept for the person, and a rollback takes the id back
+// with the rows.
 
 // Deleted counts what a deletion took.
 type Deleted struct {
@@ -48,8 +48,8 @@ type Deletion struct {
 // deletes their rows and answers the open deletion: until it is committed or
 // rolled back, a write for userID waits. A nil Store — no database — has
 // nothing to delete, and its deletion commits as a no-op. It is the person's
-// own deletion, committed once the account itself is gone: the account's
-// code goes with the rest.
+// own deletion, for an account that is gone: the account's code goes with the
+// rest, and so does what is kept of the deletion itself (BeginOwnDeletion).
 func (s *Store) DeleteUserData(ctx context.Context, userID string) (*Deletion, error) {
 	return s.deleteUserData(ctx, userID, true)
 }
@@ -70,9 +70,9 @@ func (s *Store) DeleteUserDataBeforeAccount(ctx context.Context, userID string) 
 	return s.deleteUserData(ctx, userID, false)
 }
 
-// deleteUserData is DeleteUserData, the account's code and its counts
-// deleted too where lockToo is true.
-func (s *Store) deleteUserData(ctx context.Context, userID string, lockToo bool) (*Deletion, error) {
+// deleteUserData is DeleteUserData where gone is true; else what the account
+// needs while it may stay is kept, its code and its counts.
+func (s *Store) deleteUserData(ctx context.Context, userID string, gone bool) (*Deletion, error) {
 	if userID == "" {
 		return nil, errors.New("no subject")
 	}
@@ -110,7 +110,7 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, lockToo bool)
 		// count either: the pass of one deleted plays nothing after it.
 		{new(int64), `DELETE FROM play_sessions WHERE user_id = $1`},
 	}
-	if lockToo {
+	if gone {
 		// The account's code and the counts of its wrong tries (lock.go),
 		// which the answer does not count: it says nothing of a code.
 		steps = append(steps, []struct {
@@ -119,6 +119,7 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, lockToo bool)
 		}{
 			{new(int64), `DELETE FROM account_lock_tries WHERE user_id = $1`},
 			{new(int64), `DELETE FROM account_locks WHERE user_id = $1`},
+			{new(int64), `DELETE FROM own_deletions WHERE user_id = $1`},
 		}...)
 	}
 	for _, step := range steps {

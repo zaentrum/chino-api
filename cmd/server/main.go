@@ -72,6 +72,7 @@ func main() {
 	go events.Run(ctx, cfg.KafkaBrokers, cfg.KafkaCertDir, cfg.KafkaTopicPrefix)
 	go sweepCast(ctx, st)
 	go sweepPlaySessions(ctx, st)
+	go chinohttp.EndOwnDeletions(ctx, cfg, st)
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

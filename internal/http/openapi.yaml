@@ -54,7 +54,8 @@ info:
     route answers as without it. A request whose viewer goes before the
     database or an upstream has answered is answered as one that failed.
 
-    Once an account's deletion has begun (DELETE /v1/me, or an admin's
+    Once the deletion of an account's rows has begun (DELETE /v1/me, once the
+    account is gone, or an admin's
     DELETE /v1/admin/accounts/{sub}/data), nothing more is kept for it. That
     holds for every write of the person's - one that adds, removes or
     renames, a PATCH of the settings that changes nothing, a read of the
@@ -142,12 +143,12 @@ paths:
       description: >-
         Deletes what chino-api keeps of the person (playback progress, watch
         history, named watchlists and their items, likes, the settings their
-        account keeps) and asks
-        portal-api, with the person's bearer and the account deletion token,
-        to delete their account (DELETE /api/portal/me). The rows are deleted
-        in a transaction committed only once the account is deleted or gone
-        already; when portal-api refuses or does not answer, nothing is
-        deleted. Once it has begun, nothing more is kept for the person: a
+        account keeps) once portal-api, asked with the person's bearer and the
+        account deletion token (DELETE /api/portal/me), has deleted their
+        account or found it gone already; when portal-api refuses or does not
+        answer, nothing is deleted. Where the database fails after the account
+        is gone, the answer is 200 with data pending, and chino-api deletes the
+        rows later by itself. Once they are deleted, nothing more is kept for the person: a
         write for them answers 401 account_deleted (see above). The bearer
         goes in the Authorization header: a stream token is not taken, and a
         bearer in ?token= is refused.
@@ -162,6 +163,12 @@ paths:
                 properties:
                   account: { type: string, enum: [deleted, gone] }
                   deleted: { $ref: "#/components/schemas/DeletedData" }
+                  data:
+                    type: string
+                    enum: [pending]
+                    description: >-
+                      Only where the account is gone and its rows are not yet:
+                      they are deleted later, without the person.
         "400":
           description: The bearer was sent in the URL (?token=)
         "401":
@@ -187,7 +194,7 @@ paths:
               schema: { $ref: "#/components/schemas/AccountRefusal" }
               example: { error: account_deletion_unavailable, detail: accounts are not deleted from the apps on this server }
         "502":
-          description: portal-api did not delete the account; nothing is deleted, and asking again starts over
+          description: portal-api did not say that the account is deleted; no data is deleted, and asking again starts over
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountRefusal" }
@@ -2767,7 +2774,7 @@ components:
         "account busy", as plain text: the request waited more than 3 seconds
         for the account's deletion under way to end, and gave up; nothing was
         written. Send it again after Retry-After. A deletion can stay open for
-        most of a minute, so the request sent again can be busy again; once
+        15 seconds where the database is slow, so the request sent again can be busy again; once
         the deletion is committed, it is answered account_deleted.
       headers:
         Retry-After:

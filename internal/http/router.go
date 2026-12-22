@@ -504,7 +504,7 @@ func accountRefused(w http.ResponseWriter, r *http.Request, err error, what stri
 // errAccountBusy is the answer, with 503, to a write that waited for its
 // account's deletion under way to end and gave up; accountBusyRetry, in
 // seconds, is when to send it again (Retry-After). A deletion can stay open
-// for most of a minute, so the write sent again can be busy again.
+// for deletionEnd, so the write sent again can be busy again.
 const (
 	errAccountBusy   = "account busy"
 	accountBusyRetry = "5"

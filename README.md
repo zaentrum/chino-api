@@ -157,26 +157,52 @@ bearer, in the `Authorization` header (a `?token=` bearer is refused: a link
 someone could be sent). chino-api deletes what it keeps of them — playback
 progress, watch history, named watchlists and their items, likes, the legacy
 watchlist rows, the settings their account keeps, their account's code and the
-counts of its wrong tries, their play sessions — and asks portal-api, with the person's bearer and the
+counts of its wrong tries, their play sessions — once portal-api, asked with the person's bearer and the
 account deletion token (`ACCOUNT_DELETION_TOKEN`, sent as
-`X-Account-Deletion-Token`), to delete their account in the platform's realm
-(`DELETE /api/portal/me`). The rows are deleted in a transaction committed
-only once portal-api has deleted the account, or found it gone already. Once
+`X-Account-Deletion-Token`), has deleted their account in the platform's realm
+(`DELETE /api/portal/me`), or found it gone already. Until then nothing of
+theirs is touched and no transaction is open: what a device sends meanwhile is
+written, and goes with the rest or stays with the account. Once
 portal-api has been asked, the deletion goes to its end even where the app
 goes before its answer. Where portal-api gives no answer within 20 seconds,
 or a 5xx, it is asked once more, and an account it deleted then is answered
-gone; a 4xx is not asked again. The two asks and the commit or rollback
+gone; a 4xx is not asked again. The two asks and the rows' deletion
 after them take at most 55 seconds:
 
 | Answer | When | Deleted |
 |---|---|---|
 | `200 {"account":"deleted","deleted":{…}}` | portal-api deleted the account | the data and the account; `deleted` counts the rows |
 | `200 {"account":"gone",…}` | the account was gone already | the data |
+| `200 {"account":"deleted","data":"pending",…}` | the account is deleted, or `gone`, and the database failed after it | the account; the data follows by itself |
 | `409 {"error":"account_last_admin","detail":…}` | portal-api refuses and names the case `last_admin` | nothing |
 | `409 {"error":"account_identity_admin","detail":…}` | portal-api refuses and names the case `identity_admin`: an administrator of Keycloak itself | nothing |
 | `409 {"error":"refused","message":…}` | portal-api refuses and names no case chino-api knows | nothing; `message` says why, for the person |
-| `502 {"error":"account_not_deleted",…}` | portal-api did not answer, or refused the token | nothing: asking again starts over |
+| `502 {"error":"account_not_deleted",…}` | portal-api did not answer, or refused the token | nothing of the data: asking again starts over |
+| `500 {"error":"data_not_deleted",…}` | the database failed before portal-api was asked | nothing |
 | `501 {"error":"account_deletion_unavailable",…}` | no token: accounts here live in an identity provider the platform does not manage | nothing |
+
+**A deletion that did not come to its end.** Before portal-api is asked,
+chino-api keeps that the person asked, by the account's id alone (migration
+018, `own_deletions`), and takes it out in the transaction that deletes the
+rows, or when portal-api refuses. So one stays where the rows' deletion failed
+after the account was gone, where chino-api stopped in between, where
+portal-api's answer never came, and where a restored backup of the database
+brings it back. The person cannot sign in any more, and no sign-in is kept:
+chino-api asks portal-api `GET /api/portal/accounts/{sub}` with the account
+deletion token whether the account is gone, at its start and every minute, each
+account again after as long as it has waited, between a minute and an hour.
+
+| portal-api answers | What follows |
+|---|---|
+| `200 {"account":"<that id>","state":"gone"}` | the rows are deleted, as they would have been |
+| `200 {"account":"<that id>","state":"there"}` | from 10 minutes after the person asked, the deletion is forgotten; the account and its rows stay |
+| anything else, or nothing | nothing is deleted; asked again later |
+
+One account portal-api cannot tell about holds up no other, and of several
+replicas one asks about an account at a time. A portal-api from before that
+route answers `404`: the deletion then stays open, with a line in the log each
+time, until portal-api is newer. A `404` of `DELETE /api/portal/me` counts as gone only with the body
+`{"account":"gone"}`.
 
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the
@@ -188,7 +214,7 @@ of it in the path, and the bearer comes in the `Authorization` header alone: a
 sent to the tracker are not deleted with an account, and the request log keeps
 no bearer (it shows `REDACTED`).
 
-Once an account's deletion has begun, by either route, nothing more is kept
+Once the deletion of an account's rows has begun, by either route, nothing more is kept
 for it. That holds for every write of the person's: one that adds a watch
 position, a watched mark, a like, a title to a list or a list; one that
 removes any of them or renames a list; a change of the settings, one that
@@ -198,7 +224,7 @@ holds for a bug report and a new stream token as well. One sent while the
 deletion is open waits for its end, up to 3 seconds; past them it answers
 `503` `account busy`, with `Retry-After: 5`, so that the requests waiting on
 one account do not hold the database's connections from every other. A
-deletion can stay open for most of a minute, so a request sent again can be
+deletion can stay open for 15 seconds where the database is slow, so a request sent again can be
 busy again. A statement timeout of the database below these 3 seconds would
 turn such a wait into a failure, `500`, instead of `503`; the platform's
 charts set none. Once

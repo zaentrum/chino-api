@@ -19,19 +19,22 @@ import (
 // chino-api deletes what it keeps of them (their progress, watch history,
 // watchlists, likes and the settings their account keeps) and asks portal-api, with the account deletion token
 // and the person's own bearer, to delete their account in the platform's
-// realm. The data is deleted inside a transaction that is committed only
-// once portal-api has deleted the account — or found it gone already — and
-// rolled back when portal-api refuses (the last admin; an administrator of
-// Keycloak itself) or does not answer: nothing is deleted then, and asking
-// again starts over.
+// realm. The order is: that the person asked is kept, by the account's id
+// alone (store.BeginOwnDeletion); portal-api deletes the account, or finds it
+// gone already; the data is deleted, in one transaction. Nothing is touched,
+// and no transaction is open, before the account is gone: where portal-api
+// refuses (the last admin; an administrator of Keycloak itself) or does not
+// answer, everything is as it was, and asking again starts over. Where the
+// data's deletion fails, or chino-api stops before it, or portal-api's answer
+// never came, what was kept brings it to its end later (own_deletion.go).
 //
-// Once the deletion has begun, nothing more is kept for the person: a write
-// sent while it is open waits for its end, and once it is committed that
-// write, and any after it with a bearer still valid, is refused with 401
+// Once the data's deletion has begun, nothing more is kept for the person: a
+// write sent while it is open waits for its end, and once it is committed
+// that write, and any after it with a bearer still valid, is refused with 401
 // account_deleted (storeFailed), on which the app signs the account out. The
 // account's id is kept for store.DeletedAccountKept to refuse them, and
-// nothing else of it; a deletion rolled back keeps no id, and the waiting
-// write is written.
+// nothing else of it. What is written before, while portal-api is asked, goes
+// with the rest, or stays with the account.
 //
 // portal-api, deleting a person an admin deletes on the People page, asks
 // for their data first with DELETE /api/v1/admin/accounts/{sub}/data — the
@@ -51,10 +54,11 @@ import (
 
 // deletionFinish bounds what a person's deletion does once it has begun, on
 // a context of its own: the calls by which portal-api deletes the account,
-// and the commit or rollback after them. deletionAsk bounds each call, 20 s,
+// and the deletion of the data after them. deletionAsk bounds each call, 20 s,
 // so that where the first gives no answer a second fits; deletionEnd, 15 s,
-// is kept for the commit or rollback: two asks and the end add up to
-// deletionFinish, 55 s. deletionAsk is a variable for the tests alone.
+// is kept for the data: two asks and the end add up to deletionFinish, 55 s,
+// which the store holds the deletion for (store.BeginOwnDeletion).
+// deletionAsk is a variable for the tests alone.
 const (
 	deletionEnd    = 15 * time.Second
 	deletionFinish = 2*20*time.Second + deletionEnd
@@ -66,19 +70,20 @@ var deletionAsk = 20 * time.Second
 // deletionAsk; where it gives no answer, or a 5xx, it asks once more: an
 // account portal-api deleted, whose answer did not come, is answered gone
 // the second time. A 4xx is not asked again: it would be answered the same.
-func askPortal(ctx context.Context, r *http.Request, pc *portal.Client, token string) error {
+// asked is how often it asked.
+func askPortal(ctx context.Context, r *http.Request, pc *portal.Client, token string) (asked int, err error) {
 	ask := func() error {
 		ctx, cancel := context.WithTimeout(ctx, deletionAsk)
 		defer cancel()
 		return pc.DeleteAccount(ctx, bearerFrom(r), token)
 	}
-	err := ask()
+	err = ask()
 	var answered *portal.Answered
 	if errors.Is(err, portal.ErrPortalUnavailable) && (!errors.As(err, &answered) || answered.Status >= 500) {
 		logErrorAt(slog.LevelWarn, r, "account deletion: portal-api gave no answer, or a 5xx; asked once more", err)
-		err = ask()
+		return 2, ask()
 	}
-	return err
+	return 1, err
 }
 
 // deleteMe handles DELETE /api/v1/me.
@@ -100,7 +105,7 @@ func deleteMe(st *store.Store, pc *portal.Client, token string) http.HandlerFunc
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
-		d, err := st.DeleteUserData(r.Context(), sub)
+		begun, first, err := st.BeginOwnDeletion(r.Context(), sub)
 		if err != nil {
 			logFailureAt(slog.LevelError, r, "the database", "the account's deletion", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "data_not_deleted",
@@ -108,44 +113,52 @@ func deleteMe(st *store.Store, pc *portal.Client, token string) http.HandlerFunc
 			return
 		}
 		// Begun, the deletion goes to its end whether or not the caller
-		// waits for the answer: once portal-api has deleted the account, the
-		// commit must follow. Its own context, which the caller's leaving
+		// waits for the answer. Its own context, which the caller's leaving
 		// does not cancel, bounded by deletionFinish: the calls to
-		// portal-api, then deletionEnd for the commit or rollback.
+		// portal-api, then deletionEnd for the data.
 		finish := context.WithoutCancel(r.Context())
 		asks, cancelAsks := context.WithTimeout(finish, deletionFinish-deletionEnd)
 		defer cancelAsks()
-		err = askPortal(asks, r, pc, token)
+		asked, err := askPortal(asks, r, pc, token)
 		ctx, cancel := context.WithTimeout(finish, deletionEnd)
 		defer cancel()
 		var refused *portal.AccountRefused
 		switch {
 		case err == nil || errors.Is(err, portal.ErrAccountGone):
-			if cerr := d.Commit(ctx); cerr != nil {
-				logErrorAt(slog.LevelError, r, "account deletion: the account is gone, its data could not be deleted", cerr)
-				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "data_not_deleted",
-					"message": "Your account is deleted; some of your data could not be. Sign in again and ask once more to remove it."})
-				return
-			}
 			account := "deleted"
 			if err != nil {
 				account = "gone"
 			}
+			deleted, derr := deleteOwnData(ctx, st, sub)
+			if derr != nil {
+				// The account is gone, which is what the person asked and
+				// what the app has to know: it signs the account out. The
+				// data needs nobody any more (own_deletion.go).
+				logErrorAt(slog.LevelError, r, "account deletion: the account is gone, its data could not be deleted yet; tried again", derr)
+				writeJSON(w, http.StatusOK, map[string]any{"account": account, "deleted": store.Deleted{}, "data": "pending"})
+				return
+			}
 			slog.Info("account deletion: a person deleted their account", "account", account,
-				"progress", d.Deleted.Progress, "watched", d.Deleted.Watched, "watchlists", d.Deleted.Watchlists, "likes", d.Deleted.Likes, "settings", d.Deleted.Settings)
-			writeJSON(w, http.StatusOK, map[string]any{"account": account, "deleted": d.Deleted})
+				"progress", deleted.Progress, "watched", deleted.Watched, "watchlists", deleted.Watchlists, "likes", deleted.Likes, "settings", deleted.Settings)
+			writeJSON(w, http.StatusOK, map[string]any{"account": account, "deleted": deleted})
 		case errors.As(err, &refused):
-			_ = d.Rollback(ctx)
+			// The account stays, as far as this deletion goes. Where another
+			// ask may still run at portal-api, this one's first or an earlier
+			// deletion's, it is looked up later all the same.
+			if first && asked == 1 {
+				if derr := st.DropOwnDeletion(ctx, begun); derr != nil {
+					logErrorAt(slog.LevelWarn, r, "account deletion: a refused deletion is still kept; portal-api is asked about it later", derr)
+				}
+			}
 			if answer, named := refusedByCase[refused.Code]; named {
 				writeJSON(w, http.StatusConflict, answer)
 				return
 			}
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "refused", "message": refused.Message})
 		default:
-			_ = d.Rollback(ctx)
 			logErrorAt(slog.LevelError, r, "account deletion: portal-api did not delete the account", err)
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "account_not_deleted",
-				"message": "Your account could not be deleted right now, so nothing was. Try again later."})
+				"message": "Your account could not be deleted right now. Try again later."})
 		}
 	}
 }

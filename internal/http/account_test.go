@@ -178,7 +178,7 @@ func TestPortalAPIIsAskedAgainOnlyWithoutAnAnswerOrAfterA5xx(t *testing.T) {
 		{http.StatusBadRequest, http.StatusBadGateway, 1},
 		{http.StatusForbidden, http.StatusBadGateway, 1},
 		{http.StatusConflict, http.StatusConflict, 1},
-		{http.StatusNotFound, http.StatusOK, 1},
+		{http.StatusNotFound, http.StatusBadGateway, 1}, // without the words that the account is gone
 		{http.StatusInternalServerError, http.StatusBadGateway, 2},
 		{http.StatusBadGateway, http.StatusBadGateway, 2},
 		{http.StatusServiceUnavailable, http.StatusBadGateway, 2},
