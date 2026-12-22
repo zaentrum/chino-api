@@ -283,6 +283,53 @@ func TestPC7AClockStepBringsNothingBack(t *testing.T) {
 	}
 }
 
+// refused fails t unless an opening of userID's on device, with a limit of one
+// stream, is refused with the session counted and no other.
+func refused(t *testing.T, st *Store, what, userID, device, counted string) {
+	t.Helper()
+	o, one := opening(PlayKindPlay, device), 1
+	o.MaxStreams = &one
+	id, _, err := st.OpenPlaySession(context.Background(), userID, o)
+	var full *TooManyStreams
+	if id != "" || !errors.As(err, &full) || len(full.Streams) != 1 || full.Streams[0].ID != counted {
+		t.Errorf("%s: opened %q (%v), want a refusal that counts %s", what, id, err, counted)
+	}
+}
+
+// A refusal keeps what it repaired of a clock set back: a player that is gone
+// holds its place for 90 seconds from the refused opening, not for as long as
+// the clock went back.
+func TestPC8AClockStepHoldsNoPlaceForGood(t *testing.T) {
+	st := testStore(t)
+	gone := opened(t, st, "kid-1", PlayKindPlay, tv)
+	aged(t, st, gone, -time.Hour)
+	refused(t, st, "after the clock was set back by an hour", "kid-1", phone, gone)
+
+	aged(t, st, gone, 91*time.Second)
+	o, one := opening(PlayKindPlay, phone), 1
+	o.MaxStreams = &one
+	if _, _, err := st.OpenPlaySession(context.Background(), "kid-1", o); err != nil {
+		t.Errorf("91 s after the refusal: %v, want the place free", err)
+	}
+	ends(t, st, "91 s after the refusal", "kid-1", gone, PlayEndedByTimeout)
+}
+
+// A refused opening opens nothing and ends nothing, not the session the same
+// device had either.
+func TestPC8ARefusalOpensAndEndsNothing(t *testing.T) {
+	st := testStore(t)
+	elsewhere := opened(t, st, "kid-1", PlayKindPlay, tv)
+	here := opened(t, st, "kid-1", PlayKindPlay, phone)
+	refused(t, st, "a limit of one", "kid-1", phone, elsewhere)
+
+	ends(t, st, "the other device's", "kid-1", elsewhere, "")
+	ends(t, st, "the same device's", "kid-1", here, "")
+	var n int
+	if err := st.p.QueryRow(context.Background(), `SELECT count(*) FROM play_sessions`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("sessions after the refusal: %d (%v), want 2", n, err)
+	}
+}
+
 // Another person's session is as one there is not: no beat keeps it, and no
 // end ends it.
 func TestPC7AnotherPersonsSessionIsAsNone(t *testing.T) {

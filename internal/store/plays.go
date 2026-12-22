@@ -197,6 +197,7 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 	if o.Kind == PlayKindDownload {
 		limit = nil
 	}
+	var full *TooManyStreams
 	err = s.asAccount(ctx, userID, func(tx pgx.Tx) error {
 		first := []string{playLock}
 		if limit != nil {
@@ -213,7 +214,11 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 				return err
 			}
 			if len(streams) >= *limit {
-				return &TooManyStreams{Streams: streams}
+				// No error here: the transaction commits, and with it what
+				// notAhead and runOut repaired. Rolled back, a clock set
+				// back would hold a gone player's place at every retry.
+				full = &TooManyStreams{Streams: streams}
+				return nil
 			}
 		}
 		if _, err := tx.Exec(ctx,
@@ -231,6 +236,9 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 			id, userID, o.Name, o.Kind, o.ItemID, o.ExtraID,
 			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds()).Scan(&expires)
 	})
+	if err == nil && full != nil {
+		err = full
+	}
 	if err != nil {
 		return "", time.Time{}, err
 	}
