@@ -117,6 +117,14 @@ nothing (502). A viewer without a cap is served as before. Items carry
 `min_age`, `certification` and `certification_country` as katalog-api sends
 them, for a badge.
 
+chino-stream's packaged ids name every packaged title, so what katalog-api says
+of that list is kept apart from the answers of single titles, as one set for
+the person's cap and libraries, for 30 seconds from when it was asked: a call
+within them asks only about ids the set does not hold, and the long list pushes
+out nobody else's answers. A title rated anew or moved to another library shows
+in it within those 30 seconds, a change of the person's own rights at once. The
+sets hold at most 200,000 ids between them.
+
 ### A person's libraries
 
 A viewer whose access token carries `libraries`, a list of library ids, sees

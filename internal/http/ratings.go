@@ -337,7 +337,9 @@ func (g gate) zapFeed(ctx context.Context, body []byte) ([]byte, error) {
 }
 
 // packagedIDs takes out of chino-stream's packaged ids ({"ids": [...]}) the
-// titles the viewer's limits do not allow.
+// titles the viewer's limits do not allow. The list is every packaged title,
+// so what katalog-api says of it is kept as one set for the limits
+// (katalog.Client.VisibleList).
 func (g gate) packagedIDs(ctx context.Context, body []byte) ([]byte, error) {
 	var list map[string]json.RawMessage
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -347,12 +349,10 @@ func (g gate) packagedIDs(ctx context.Context, body []byte) ([]byte, error) {
 	if err := json.Unmarshal(list["ids"], &ids); err != nil && list["ids"] != nil {
 		return nil, fmt.Errorf("%w: packaged ids: %w", errNotAList, err)
 	}
-	allowed, err := g.visibleIDs(ctx, ids)
+	// filteredStream filters for a limited viewer alone.
+	allowed, err := g.kc.VisibleList(ctx, auth.LimitsFromContext(ctx), ids)
 	if err != nil {
 		return nil, err
-	}
-	if allowed == nil {
-		allowed = []string{}
 	}
 	if list["ids"], err = json.Marshal(allowed); err != nil {
 		return nil, err

@@ -59,6 +59,10 @@ type answers struct {
 	// kindAsks are the requests for a title's kind out at katalog-api,
 	// "<limits>|<id>" -> the one request for it (kinds.go).
 	kindAsks map[string]*kindAsk
+	// lists are the sets kept of a long list, one for each limits, and turns
+	// the order of the calls that ask for them (lists.go).
+	lists map[string]listed
+	turns map[string]*turn
 }
 
 type answer struct {
@@ -134,7 +138,11 @@ func (c *Client) Visible(ctx context.Context, limits auth.Limits, ids []string) 
 		}
 		c.visible.mu.Unlock()
 	}
+	return visibleOf(ids, known), nil
+}
 
+// visibleOf is which of ids known says yes to, in their order, each once.
+func visibleOf(ids []string, known map[string]bool) []string {
 	out := make([]string, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -143,7 +151,7 @@ func (c *Client) Visible(ctx context.Context, limits auth.Limits, ids []string) 
 			out = append(out, id)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // VisibleOne reports whether a viewer with limits may be served the title id
