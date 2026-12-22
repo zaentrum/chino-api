@@ -24,9 +24,13 @@ import (
 // nothing on chino-api's routes.
 const castMark = ";cast="
 
-// itemMark holds an upstream pass to one title: chino-stream answers it for
-// the title whose id is the mark's value, byte for byte, and for no other
-// (its README, "Stream passes").
+// castItemIDLen is the length of a title's id of that shape.
+const castItemIDLen = 36
+
+// itemMark holds an upstream pass, and the pass of a download's play session
+// (play.go), to one title: chino-stream answers it for the title whose id is
+// the mark's value, byte for byte, and for no other (its README, "Stream
+// passes").
 const itemMark = ";item="
 
 // castItemID is the shape of a catalog's title id: a UUID, in lower case, as

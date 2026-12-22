@@ -235,8 +235,9 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*
 					ctx := context.WithValue(r.Context(), subjectKey, p.User)
 					ctx = withRights(ctx, p.Rights)
 					// Whether its play session is alive is asked by the
-					// play routes (internal/http).
-					ctx = context.WithValue(ctx, playKey, play{session: p.Session})
+					// play routes, and a download's title compared by
+					// the media routes (internal/http).
+					ctx = context.WithValue(ctx, playKey, play{session: p.Session, item: p.Item})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

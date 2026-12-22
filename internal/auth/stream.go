@@ -90,15 +90,17 @@ const (
 	// an int64's.
 	maxDigits = 19
 	// maxUserPart is the longest user part: the subject, a play session's
-	// mark, the libraries' mark with MaxPassLibraries ids of maxLibraryID
-	// and the commas between them, the height's mark and the cap's.
+	// mark and a download's title's, the libraries' mark with
+	// MaxPassLibraries ids of maxLibraryID and the commas between them, the
+	// height's mark and the cap's.
 	maxUserPart = MaxSubject + len(sessionMark) + playSessionIDLen +
+		len(itemMark) + castItemIDLen +
 		len(librariesMark) + MaxPassLibraries*maxLibraryID + MaxPassLibraries - 1 +
 		len(maxHeightMark) + maxDigits + len(streamCapMark) + maxDigits
 	// maxPayload is the longest payload: the user part, "|" and the expiry.
 	maxPayload = maxUserPart + 1 + maxDigits
 	// MaxPassLength is the longest pass, in bytes: the payload in base64url
-	// without padding, ".", and the MAC's 32 bytes the same way (43): 3,372
+	// without padding, ".", and the MAC's 32 bytes the same way (43): 3,428
 	// bytes.
 	MaxPassLength = (maxPayload*4+2)/3 + 1 + (32*4+2)/3
 )

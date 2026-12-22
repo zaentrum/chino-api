@@ -20,6 +20,14 @@ import (
 // chino-stream and katalog-manager check a pass's signature and expiry, and
 // take the mark for a part of the account's id, which they read nothing
 // from: neither asks whether the session is alive.
+//
+// The pass of a download's session is for one title: right after the
+// session's mark it has the mark a cast session's upstream pass has
+// (itemMark), with the title the session was opened for. The media routes
+// hold it to that title (internal/http), and so does chino-stream, which
+// reads the mark. A player's has none: a player goes on to the next episode
+// or the next zap card with the pass it has, and names the title in its next
+// beat.
 
 // sessionMark marks a session's pass: ;sid= and the session's id.
 const sessionMark = ";sid="
@@ -42,6 +50,8 @@ type Pass struct {
 	// Session is the id of the play session it is the pass of; "" for a pass
 	// of none.
 	Session string
+	// Item is the one title a download's pass is for; "" for a pass of any.
+	Item string
 }
 
 // errPassRunOut is a pass chino-api signed whose time is over.
@@ -51,6 +61,22 @@ var errPassRunOut = errors.New("stream token expired")
 // the rights r, good until exp, to the second. ErrPassSubject and
 // ErrPassLibraries as MintPass.
 func (s *Signer) MintSession(userID, id string, r Rights, exp time.Time) (string, error) {
+	return s.mintSession(userID, id, "", r, exp)
+}
+
+// MintDownload is MintSession for a download's session, whose pass is for
+// the title item alone; ErrCastItem for an item of another shape than the
+// catalog's.
+func (s *Signer) MintDownload(userID, id, item string, r Rights, exp time.Time) (string, error) {
+	if !CastItemID(item) {
+		return "", ErrCastItem
+	}
+	return s.mintSession(userID, id, itemMark+item, r, exp)
+}
+
+// mintSession is the pass of the play session id, with mark after the
+// session's.
+func (s *Signer) mintSession(userID, id, mark string, r Rights, exp time.Time) (string, error) {
 	user, err := passUser(userID, r)
 	if err != nil {
 		return "", err
@@ -58,7 +84,7 @@ func (s *Signer) MintSession(userID, id string, r Rights, exp time.Time) (string
 	if !PlaySessionID(id) {
 		return "", errors.New("no stream token for a play session's id that is none")
 	}
-	return s.mintUntil(userID+sessionMark+id+user[len(userID):], exp), nil
+	return s.mintUntil(userID+sessionMark+id+mark+user[len(userID):], exp), nil
 }
 
 // ReadPass checks the pass token as Verify does, and says all it carries. A
@@ -71,13 +97,21 @@ func (s *Signer) ReadPass(token string) (Pass, error) {
 	}
 	var p Pass
 	p.User, p.Rights = splitMarks(user)
-	if i := strings.LastIndexByte(p.User, ';'); i >= 0 {
-		if id, ok := strings.CutPrefix(p.User[i:], sessionMark); ok && PlaySessionID(id) {
-			p.User, p.Session = p.User[:i], id
+	// A title's mark is read only straight after a session's: on a cast
+	// session's upstream pass it stays, and the pass opens nothing here.
+	rest, item := p.User, ""
+	if i := strings.LastIndexByte(rest, ';'); i >= 0 {
+		if id, ok := strings.CutPrefix(rest[i:], itemMark); ok && CastItemID(id) {
+			rest, item = rest[:i], id
+		}
+	}
+	if i := strings.LastIndexByte(rest, ';'); i >= 0 {
+		if id, ok := strings.CutPrefix(rest[i:], sessionMark); ok && PlaySessionID(id) {
+			p.User, p.Session, p.Item = rest[:i], id, item
 		}
 	}
 	// No pass is minted for an account's id that holds a ";": one that is
-	// left with one after its marks is a cast session's upstream pass
+	// left with one after these marks is a cast session's upstream pass
 	// (MintCast), or of a mark this chino-api does not know, and opens
 	// nothing here.
 	if strings.ContainsRune(p.User, ';') {
@@ -94,6 +128,7 @@ func (s *Signer) ReadPass(token string) (Pass, error) {
 // play is what the play routes ask of a request's credential.
 type play struct {
 	session string
+	item    string
 }
 
 // PlaySessionFromContext is the id of the play session whose pass the
@@ -102,6 +137,13 @@ type play struct {
 func PlaySessionFromContext(ctx context.Context) string {
 	p, _ := ctx.Value(playKey).(play)
 	return p.session
+}
+
+// PlayItemFromContext is the one title the pass the request brought is for, a
+// download's; "" for a request that may ask for any.
+func PlayItemFromContext(ctx context.Context) string {
+	p, _ := ctx.Value(playKey).(play)
+	return p.item
 }
 
 // sessionEnded is the answer, with 410, to a beat or a play request of a

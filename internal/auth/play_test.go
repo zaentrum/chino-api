@@ -69,6 +69,55 @@ func TestPC7TheSessionsPassNamesItsSession(t *testing.T) {
 	}
 }
 
+// aTitle is the id of a title of the catalog's.
+const aTitle = "0f000000-0000-4000-8000-000000000001"
+
+// A download's pass names its session and then its one title, before the
+// marks of the person's rights, and reads back as both; what is no title's id
+// mints none. A title's mark anywhere else, one of another shape and a second
+// one open nothing: a cast session's upstream pass among them.
+func TestADownloadsPassNamesItsTitle(t *testing.T) {
+	s, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for marks, r := range map[string]Rights{"": {}, ";libraries=kids;max_rating=12": {Libraries: []string{"kids"}, MaxRating: intp(12)}} {
+		tok, err := s.MintDownload("kid-1", aSession, aTitle, r, time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := passPayload(t, tok), "kid-1;sid="+aSession+";item="+aTitle+marks; got != want {
+			t.Errorf("user part %q, want %q", got, want)
+		}
+		if p, err := s.ReadPass(tok); err != nil || !reflect.DeepEqual(p, Pass{User: "kid-1", Rights: fromPass(r), Session: aSession, Item: aTitle}) {
+			t.Errorf("read back %+v (%v)", p, err)
+		}
+		if _, _, err := s.VerifyPass(tok); err == nil {
+			t.Error("VerifyPass took a download's pass")
+		}
+	}
+	for _, id := range []string{"", "film", strings.ToUpper(aTitle), aTitle + ";max_rating=18", aTitle + "\n"} {
+		if tok, err := s.MintDownload("kid-1", aSession, id, Rights{}, time.Now().Add(time.Hour)); !errors.Is(err, ErrCastItem) || tok != "" {
+			t.Errorf("the title %q: %q, %v; want no pass", id, tok, err)
+		}
+	}
+	for _, user := range []string{"kid-1;item=" + aTitle, "kid-1;item=" + aTitle + ";sid=" + aSession, "kid-1;cast=7;item=" + aTitle,
+		"kid-1;sid=" + aSession + ";item=", "kid-1;sid=" + aSession + ";item=film", "kid-1;sid=" + aSession + ";item=" + strings.ToUpper(aTitle),
+		"kid-1;sid=" + aSession + ";item=" + aTitle + ";item=" + aTitle, "kid-1;sid=" + aSession + ";max_rating=12;item=" + aTitle} {
+		tok, _ := s.mint(user, time.Hour)
+		if p, err := s.ReadPass(tok); err == nil {
+			t.Errorf("%q read as %+v", user, p)
+		}
+	}
+	late, err := s.MintDownload("kid-1", aSession, aTitle, Rights{}, time.Now().Add(-5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.ReadPass(late); !errors.Is(err, errPassRunOut) || p.Session != aSession || p.User != "" {
+		t.Errorf("one that ran out: %+v (%v), want its session alone", p, err)
+	}
+}
+
 // A pass whose session's mark is not one chino-api writes, or not where it
 // writes it, opens nothing, as a pass with any other mark it does not know;
 // and one without a mark reads as it did, as of no session.
