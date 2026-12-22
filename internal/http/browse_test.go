@@ -125,3 +125,33 @@ func Test5C1ListBoundsGenresAndTitleSearch(t *testing.T) {
 		t.Errorf("title_contains: %d bytes", len(got.Get("title_contains")))
 	}
 }
+
+// 5.C1: /api/config says features.browse_filters only where the katalog-api
+// behind it says it takes the filters; it asks it without a bearer.
+func Test5C1AppConfigSaysWhetherTheCatalogTakesTheFilters(t *testing.T) {
+	is := newIssuer(t)
+	for _, c := range []struct {
+		name, healthz string
+		want          bool
+	}{
+		{"a katalog-api that takes them", `{"status":"ok","features":{"browse_filters":true}}`, true},
+		{"an older katalog-api", `{"status":"ok"}`, false},
+		{"one that says it does not", `{"status":"ok","features":{"browse_filters":false}}`, false},
+	} {
+		kat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/healthz" || r.Header.Get("Authorization") != "" {
+				t.Errorf("%s: katalog-api was asked %s with %q", c.name, r.URL.Path, r.Header.Get("Authorization"))
+			}
+			_, _ = io.WriteString(w, c.healthz)
+		}))
+		t.Cleanup(kat.Close)
+		f := featuresOf(t, do(filesRouter(t, is, kat.URL, nil), http.MethodGet, "/api/config", nil))
+		if got, ok := f["browse_filters"]; !ok || got != c.want {
+			t.Errorf("%s: features.browse_filters = %v (present %v), want %v", c.name, got, ok, c.want)
+		}
+	}
+	f := featuresOf(t, do(filesRouter(t, is, "http://katalog-api.invalid", nil), http.MethodGet, "/api/config", nil))
+	if got, ok := f["browse_filters"]; !ok || got {
+		t.Errorf("no katalog-api: features.browse_filters = %v (present %v), want false", got, ok)
+	}
+}

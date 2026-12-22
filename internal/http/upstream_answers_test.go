@@ -258,7 +258,7 @@ func TestTheConfigsAPIBaseIsTheRequestsOnlyAsAHost(t *testing.T) {
 			r.Header.Set("X-Forwarded-Proto", c.proto)
 		}
 		w := httptest.NewRecorder()
-		appConfig(config.Config{PublicBaseURL: c.public}, false)(w, r)
+		appConfig(config.Config{PublicBaseURL: c.public}, false, nil)(w, r)
 		var doc struct {
 			APIBase string `json:"apiBase"`
 		}

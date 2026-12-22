@@ -54,7 +54,8 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 	// public client ids and bootstrap sign-in. See appconfig.go. Its
 	// features.watchlist_kinds holds with a database and sign-in on, where
 	// the account keeps its settings.
-	r.Get("/api/config", appConfig(cfg, st != nil))
+	// features.browse_filters is katalog-api's to say (katalog.BrowseFilters).
+	r.Get("/api/config", appConfig(cfg, st != nil, katalog.New(cfg.KatalogBaseURL).BrowseFilters))
 
 	// Prometheus scrape target — un-authed because the chino-api Service
 	// is cluster-internal; only the in-cluster hyperv-prometheus reaches

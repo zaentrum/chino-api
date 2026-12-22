@@ -62,6 +62,9 @@ type Client struct {
 	// list holds (kinds.go).
 	visible answers
 
+	// features keeps what katalog-api says it takes (browse.go).
+	features features
+
 	// kindSlots bounds the requests Kinds has out at katalog-api at once,
 	// for every viewer together (kinds.go).
 	kindSlots chan struct{}

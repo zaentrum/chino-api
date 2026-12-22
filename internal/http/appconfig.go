@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -17,8 +18,9 @@ import (
 // their IdP with the device-authorization grant + offline_access enabled.
 // keepsSettings is whether this server keeps an account's settings: it has
 // a database. With sign-in off (OIDC_ENABLED=false) a request has no
-// account, and it keeps them for nobody.
-func appConfig(cfg config.Config, keepsSettings bool) http.HandlerFunc {
+// account, and it keeps them for nobody. browseFilters is whether the
+// catalog's lists take the filter bar's filters; nil is that they do not.
+func appConfig(cfg config.Config, keepsSettings bool, browseFilters func(context.Context) bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Non-secret, so open CORS, and a short cache: it changes only when
 		// the deployment is reconfigured. Identical for every caller where
@@ -57,8 +59,13 @@ func appConfig(cfg config.Config, keepsSettings bool) http.HandlerFunc {
 			// settings store is kept, as for watchlist_kinds. extensions: the platform serves what
 			// its addons add to the apps, at
 			// /api/portal/contributions/chino (EXTENSIONS_ENABLED); a client
-			// asks nothing of a server where it is false.
+			// asks nothing of a server where it is false. browse_filters:
+			// GET /api/v1/items takes genre more than once and
+			// title_contains, and answers total (change 5.C1); true where the
+			// katalog-api behind this server takes them, and a client draws
+			// the filter bar only then.
 			"features": map[string]bool{
+				"browse_filters":  browseFilters != nil && browseFilters(r.Context()),
 				"feedback":        feedbackEnabled(cfg),
 				"downloads":       cfg.DownloadsEnabled,
 				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,
