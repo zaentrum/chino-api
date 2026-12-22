@@ -105,6 +105,9 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, lockToo bool)
 		// answer does not count: a session deleted ends with it.
 		{new(int64), `DELETE FROM cast_passes WHERE user_id = $1`},
 		{new(int64), `DELETE FROM cast_sessions WHERE user_id = $1`},
+		// The account's play sessions (plays.go), which the answer does not
+		// count either: the pass of one deleted plays nothing after it.
+		{new(int64), `DELETE FROM play_sessions WHERE user_id = $1`},
 	}
 	if lockToo {
 		// The account's code and the counts of its wrong tries (lock.go),

@@ -120,16 +120,16 @@ func manyLibraries(n int) []string {
 // A pass names at most 64 libraries: 64 are minted and read back, 65 are
 // ErrPassLibraries and no token, never a pass with one left out. A library
 // named twice is named once. The longest pass there can be (a subject of 255
-// bytes, 64 libraries of 32 characters, the height and a cap of the most
-// digits) is within MaxPassLength, 3,323 bytes; a longer subject is
-// ErrPassSubject.
+// bytes, a play session, 64 libraries of 32 characters, the height and a cap
+// of the most digits) is within MaxPassLength, 3,372 bytes; a longer subject
+// is ErrPassSubject.
 func TestAPassNamesAtMost64Libraries(t *testing.T) {
 	s, err := NewSigner(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if MaxPassLibraries != 64 || MaxPassLength != 3323 {
-		t.Fatalf("MaxPassLibraries %d, MaxPassLength %d; want 64 and 3323", MaxPassLibraries, MaxPassLength)
+	if MaxPassLibraries != 64 || MaxPassLength != 3372 {
+		t.Fatalf("MaxPassLibraries %d, MaxPassLength %d; want 64 and 3372", MaxPassLibraries, MaxPassLength)
 	}
 	at64 := manyLibraries(64)
 	tok, _, err := s.MintPass("kid-1", Rights{Libraries: at64}, time.Hour)
@@ -151,8 +151,8 @@ func TestAPassNamesAtMost64Libraries(t *testing.T) {
 		t.Errorf("64 libraries, two of them twice: %v, %v; read back %v", err, verr, back.Libraries)
 	}
 
-	longest, _, err := s.MintPass(strings.Repeat("s", MaxSubject),
-		Rights{Libraries: at64, MaxHeight: intp(2160), MaxRating: intp(math.MaxInt32)}, 100*365*24*time.Hour)
+	longest, err := s.MintSession(strings.Repeat("s", MaxSubject), strings.Repeat("f", 32),
+		Rights{Libraries: at64, MaxHeight: intp(2160), MaxRating: intp(math.MaxInt32)}, time.Now().Add(100*365*24*time.Hour))
 	if err != nil || len(longest) > MaxPassLength || len(longest) < MaxPassLength-100 {
 		t.Errorf("the longest pass: %d bytes (%v), want at most %d", len(longest), err, MaxPassLength)
 	}
@@ -236,8 +236,8 @@ func passPayload(t *testing.T, token string) string {
 }
 
 // The pass names the person and carries a mark for each of their libraries,
-// height and cap, in the section's order, the cap's last, and none for
-// downloads or streams (P.C8 marks those); it reads back as the account's id
+// height and cap, in the section's order, the cap's last, before them the one
+// of downloads switched off (P.C7), and none for streams; it reads back as the account's id
 // and the rights it carries, signed, said to be a pass's (FromPass), with
 // downloads off and one stream. A mark whose value chino-api does not write
 // counts as the strictest.
@@ -253,10 +253,10 @@ func TestPC4APassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
 		user      string
 		back      Rights
 	}{
-		{"every right", "kid-1", all, "kid-1;libraries=kids,shows;max_height=1080;max_rating=12",
+		{"every right", "kid-1", all, "kid-1;play=session;libraries=kids,shows;max_height=1080;max_rating=12",
 			Rights{Libraries: []string{"kids", "shows"}, MaxRating: intp(12), MaxHeight: intp(1080)}},
 		{"none", "user-1", Rights{}, "user-1", Rights{}},
-		{"downloads off", "kid-1", Rights{NoDownloads: true}, "kid-1", Rights{}},
+		{"downloads off", "kid-1", Rights{NoDownloads: true}, "kid-1;play=session", Rights{}},
 		{"streams limited", "kid-1", Rights{MaxStreams: intp(1)}, "kid-1", Rights{}},
 		{"no library", "kid-1", Rights{Libraries: []string{}}, "kid-1;libraries=", Rights{Libraries: []string{}}},
 		{"a height", "kid-1", Rights{MaxHeight: intp(480)}, "kid-1;max_height=480", Rights{MaxHeight: intp(480)}},

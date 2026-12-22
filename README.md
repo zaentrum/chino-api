@@ -50,6 +50,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `POST /api/v1/me/items/{id}/cast-pass` | bearer JWT | a cast pass for one title, good once and for 60 seconds, which the phone hands the TV it casts to ([below](#casting-to-the-tv-app)) |
 | `DELETE /api/v1/me/cast-sessions` | bearer JWT | the phone stops casting: every cast session of the person's ends, or with `?item={id}` those of one title ([below](#casting-to-the-tv-app)) |
 | `POST /api/v1/cast/session` | a cast pass, in the body | the TV's session of the sender's for that title alone; the routes under `/api/v1/cast/` take it ([below](#casting-to-the-tv-app)) |
+| `POST /api/v1/play/sessions` · `POST /api/v1/play/sessions/{sessionId}/beat` · `DELETE /api/v1/play/sessions/{sessionId}` | bearer JWT (in the header) | a play session: opened before a player asks for a stream, which answers its pass; its beat; its end ([below](#play-sessions)) |
 | `GET /api/v1/events` | bearer JWT or stream token | live catalog notifications (SSE) |
 | `GET /api/v1/notices` | bearer JWT | what addons told the signed-in person, from portal-api — best effort ([below](#notices)) |
 | `POST /api/v1/notices/{noticeId}/read` · `POST /api/v1/notices/read-all` · `DELETE /api/v1/notices/{noticeId}` | bearer JWT | one notice read, all read, one deleted — forwarded to portal-api |
@@ -127,12 +128,15 @@ there (`downloads` is `true`); one gone wrong counts as the strictest value
 number is read from its text, exactly: one with a fraction, however far down
 (`1080.0000000000001`, `12.0000000000000001`), is no whole number and has gone
 wrong; `12.0` and `1.2e1` are 12. Of
-the five, only the cap holds a person to anything yet. The stream token
+the five, the cap holds a person to what they see, and `downloads` to
+[play sessions](#play-sessions) of another kind than `download`; the others
+hold them to nothing yet. The stream token
 carries three of them: its user part is the subject and a mark for each the
 person has, in this order: `;libraries=` and the ids joined by commas,
 `;max_height=` and the height, then `;max_rating=` and the age, the cap's
 last, as chino-stream and katalog-manager read it, each library once and at
-most 64 of them ([stream tokens](#stream-tokens)). None is minted for a
+most 64 of them ([stream tokens](#stream-tokens)). Before them goes
+`;play=session` where downloads are switched off. None is minted for a
 subject that holds a `;`, which would read back as a shorter subject with
 marks of its own, or a `|`, which ends the user part, or that is longer than
 255 bytes: `POST /api/v1/me/stream-token` answers `403` then, as plain text
@@ -153,7 +157,7 @@ bearer, in the `Authorization` header (a `?token=` bearer is refused: a link
 someone could be sent). chino-api deletes what it keeps of them — playback
 progress, watch history, named watchlists and their items, likes, the legacy
 watchlist rows, the settings their account keeps, their account's code and the
-counts of its wrong tries — and asks portal-api, with the person's bearer and the
+counts of its wrong tries, their play sessions — and asks portal-api, with the person's bearer and the
 account deletion token (`ACCOUNT_DELETION_TOKEN`, sent as
 `X-Account-Deletion-Token`), to delete their account in the platform's realm
 (`DELETE /api/portal/me`). The rows are deleted in a transaction committed
@@ -185,7 +189,8 @@ Once an account's deletion has begun, by either route, nothing more is kept
 for it. That holds for every write of the person's: one that adds a watch
 position, a watched mark, a like, a title to a list or a list; one that
 removes any of them or renames a list; a change of the settings, one that
-changes nothing too; and a read of the lists, which makes the default one. It
+changes nothing too; a play session's opening, beat and end; and a read of
+the lists, which makes the default one. It
 holds for a bug report and a new stream token as well. One sent while the
 deletion is open waits for its end, up to 3 seconds; past them it answers
 `503` `account busy`, with `Retry-After: 5`, so that the requests waiting on
@@ -198,7 +203,8 @@ the deletion is committed, that one and any after it with a bearer that is
 still valid add nothing and answer `401`
 `{"error": "account_deleted", "detail": "…"}`, a code without values. Reads
 answer as before. A stream token minted before the deletion runs out by
-itself, in 6 hours; it reaches the media, the catalog's events and the
+itself, in 6 hours, and a play session's pass plays nothing from the deletion
+on; a stream token reaches the media, the catalog's events and the
 players' telemetry alone, and writes nothing. Until it runs out, the
 telemetry sent with it is taken as any other: counted, and logged with the
 account's id. Where the database does not answer the check, a stream token
@@ -763,8 +769,8 @@ in it, signed with the rest. It opens the media and artwork routes, portraits,
 `/api/v1/events` and `/api/v1/play/events` — the rows marked "or stream token"
 above — and nothing under `/api/v1/me`. It goes in the `?stream=` query of
 every segment request, so it is bounded: it names at most 64 libraries,
-each once, and is minted for a subject of at most 255 bytes, so no token is
-longer than 3,323 bytes. A person whose right `libraries` names more than 64
+each once, and is minted for a subject of at most 255 bytes, so no token, a
+play session's pass among them, is longer than 3,372 bytes. A person whose right `libraries` names more than 64
 gets no token: `POST /api/v1/me/stream-token` answers `403` with a sentence
 that says the account has more libraries than a stream pass can hold and that
 an admin can narrow them, as plain text. Never a token with some of them left
@@ -774,6 +780,60 @@ chino-stream and katalog-manager check it with the same key,
 `zaentrum-stream-signing`). A service started without it makes a key of its
 own and logs a warning: its tokens then fail on every other pod and after each
 restart.
+
+### Play sessions
+
+A play session is one player on one device, or one phone taking titles along
+([a play session](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-play-session)).
+A player opens one before it asks for a stream, and plays with the session's
+pass; whether the session is alive is asked on every play request.
+
+| Route | Answers |
+|---|---|
+| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off` |
+| `POST /api/v1/play/sessions/{sessionId}/beat` | `204`; `410` `session_ended` |
+| `DELETE /api/v1/play/sessions/{sessionId}` | `204`, however often it is sent |
+
+The three take the bearer in the `Authorization` header alone, and hold a
+session to its own person: another person's is as one there is not. The body
+of the opening is `kind` (`play`, `zap` or `download`), `itemId`, `extraId`,
+`device` (`id`, `name`, `kind`) and `client`; a beat's is `state`, `itemId`,
+`extraId`, `positionSec` and `height`, what the player plays now.
+
+- **Alive.** A session is alive for 90 seconds after its opening and after
+  each beat, and a `download` without beats; none for longer than 6 hours.
+  The times are the database's, by its clock, so every replica says the same.
+- **One a device.** An opening ends the session the person had on the same
+  device, by themselves: a player's that of a player, a download's that of a
+  download, so that a phone plays while it takes titles along. Of two at once
+  the later stays.
+- **An end is for good.** The first end stays, with by whom (`self`, `admin`
+  with `name`, `timeout`), and a beat that comes after it changes nothing: it
+  is `410` `{"error": "session_ended", "by": "self", "detail": "…"}`.
+- **The pass** is a stream token whose user part names the session straight
+  after the subject, `<subject>;sid=<id>`, before the marks of the person's
+  rights. The play routes take it in `?stream=` while the session is alive,
+  and answer `410` `session_ended` after it, before anything goes upstream;
+  where the database does not answer they play nothing (`500`). Pictures,
+  subtitles and their fonts, the two lists zap is dealt from, `/api/v1/events`
+  and `/api/v1/play/events` take it as any stream token. chino-stream and
+  katalog-manager check its signature and expiry and read the session as a
+  part of the subject: neither knows whether it is alive.
+- **Without a session** a play request is served as before, with a bearer or
+  a stream token, and asks the database nothing.
+- **Downloads switched off.** Without a session nothing tells a download from
+  a player, so a person whose downloads are switched off is served the play
+  routes with a session's pass alone: their stream token, marked
+  `;play=session` straight after the subject, and their bearer are answered
+  `403` `session_needed`. Pictures, subtitles and events take both as before.
+  An app that opens no session plays nothing for that person.
+
+A session is kept for a day after its end, so that its player is told why it
+ended, and deleted then (at the start and every hour) or with the account.
+The database keeps what the opening and the beats said, and never the pass
+(migration 016, `play_sessions`); a server without a database answers the
+three routes `503`. A chino-api from before the sessions refuses their passes
+with `401`, so an app plays with one only where every replica knows them.
 
 ### Casting to the TV app
 

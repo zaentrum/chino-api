@@ -240,9 +240,9 @@ func wrongClaim(name, sub string, raw json.RawMessage, held string) {
 // The marks of a stream pass. Its user part is the account's id and then a
 // mark for each of these rights the person has, in this order: ;libraries=
 // and the ids joined by commas, ;max_height= and the height, and
-// ;max_rating= and the age, the cap's last, as built (rating.go). The mark
-// for limited streams or downloads switched off, ;play=session, comes with
-// the play sessions that need it (P.C8). No mark's
+// ;max_rating= and the age, the cap's last, as built (rating.go). Before
+// them goes the mark of a play session, or of downloads switched off
+// (play.go); limited streams have none yet (P.C8). No mark's
 // value holds a ";", so each is read from the end of the user part as the
 // part after its last ";", the cap's first; what is left is the account's
 // id. chino-stream takes the user part for an opaque word, and

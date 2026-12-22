@@ -109,6 +109,10 @@ func seedUser(t *testing.T, st *Store, userID string) {
 	quickCodes(t)
 	setCode(t, st, userID, "482913")
 	wrong(t, "a wrong try", st.CheckLock(ctx, userID, tv, "0000"), 4)
+	// A play session that ended, and the one on the device since (P.C7).
+	for range 2 {
+		opened(t, st, userID, PlayKindPlay, tv)
+	}
 }
 
 // rowsOf counts userID's rows in each table.
@@ -126,6 +130,7 @@ func rowsOf(t *testing.T, st *Store, userID string) map[string]int {
 		"account_settings":   `SELECT count(*) FROM account_settings WHERE user_id = $1`,
 		"account_locks":      `SELECT count(*) FROM account_locks WHERE user_id = $1`,
 		"account_lock_tries": `SELECT count(*) FROM account_lock_tries WHERE user_id = $1`,
+		"play_sessions":      `SELECT count(*) FROM play_sessions WHERE user_id = $1`,
 	} {
 		var n int
 		if err := st.p.QueryRow(context.Background(), q, userID).Scan(&n); err != nil {
