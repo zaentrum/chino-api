@@ -14,7 +14,7 @@ import (
 // an admin's deletion, once chino-api is told that the account is gone:
 // DeleteUserDataBeforeAccount). The bug-report
 // ledger (feedback_reports) holds no person's data: a fingerprint and a work
-// package.
+// package. The tables are listed once (accounts.go).
 //
 // The rows go inside one transaction, all or none. A person's own deletion
 // makes it once their account is gone, and is kept until it is committed
@@ -88,47 +88,18 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, gone bool) (*
 		_ = tx.Rollback(ctx)
 		return nil, err
 	}
-	steps := []struct {
-		count *int64
-		sql   string
-	}{
-		{&d.Deleted.WatchlistItems, `DELETE FROM watchlist_items WHERE list_id IN (SELECT id FROM watchlists WHERE user_id = $1)`},
-		{&d.Deleted.Watchlists, `DELETE FROM watchlists WHERE user_id = $1`},
-		{&d.Deleted.Progress, `DELETE FROM playback_progress WHERE user_id = $1`},
-		{&d.Deleted.Watched, `DELETE FROM watched_history WHERE user_id = $1`},
-		// The account's viewings (ListViewings), which the answer does not
-		// count: Watched counts the marks.
-		{new(int64), `DELETE FROM viewings WHERE user_id = $1`},
-		{&d.Deleted.Likes, `DELETE FROM likes WHERE user_id = $1`},
-		{&d.Deleted.LegacyWatchlist, `DELETE FROM watchlist WHERE user_id = $1`},
-		{&d.Deleted.Settings, `DELETE FROM account_settings WHERE user_id = $1`},
-		// The account's cast passes and cast sessions (cast.go), which the
-		// answer does not count: a session deleted ends with it.
-		{new(int64), `DELETE FROM cast_passes WHERE user_id = $1`},
-		{new(int64), `DELETE FROM cast_sessions WHERE user_id = $1`},
-		// The account's play sessions (plays.go), which the answer does not
-		// count either: the pass of one deleted plays nothing after it.
-		{new(int64), `DELETE FROM play_sessions WHERE user_id = $1`},
-	}
-	if gone {
-		// The account's code and the counts of its wrong tries (lock.go),
-		// which the answer does not count: it says nothing of a code.
-		steps = append(steps, []struct {
-			count *int64
-			sql   string
-		}{
-			{new(int64), `DELETE FROM account_lock_tries WHERE user_id = $1`},
-			{new(int64), `DELETE FROM account_locks WHERE user_id = $1`},
-			{new(int64), `DELETE FROM own_deletions WHERE user_id = $1`},
-		}...)
-	}
-	for _, step := range steps {
-		tag, err := tx.Exec(ctx, step.sql, userID)
+	for _, table := range accountTables {
+		if table.stays && !gone {
+			continue
+		}
+		tag, err := tx.Exec(ctx, table.deletion(), userID)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return nil, err
 		}
-		*step.count = tag.RowsAffected()
+		if table.deleted != nil {
+			*table.deleted(&d.Deleted) = tag.RowsAffected()
+		}
 	}
 	return d, nil
 }
