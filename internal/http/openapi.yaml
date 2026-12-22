@@ -3502,7 +3502,7 @@ components:
             type: object
             required: [id, device, startedAt]
             properties:
-              id: { type: string, pattern: "^[0-9a-f]{32}$", description: What DELETE /v1/play/sessions/{sessionId} ends }
+              id: { type: string, pattern: "^[0-9a-f]{32}$", description: "What DELETE /v1/play/sessions/{sessionId} ends" }
               device:
                 type: object
                 required: [name, kind]
