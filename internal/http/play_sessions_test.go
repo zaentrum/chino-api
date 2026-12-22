@@ -621,7 +621,7 @@ func TestPC7OpenAPIDocumentsTheSessions(t *testing.T) {
 		op   string
 		want []string
 	}{
-		"the opening":    {open, []string{`"201":`, `"400":`, `"401":`, `"403":`, `"404":`, `"502":`, `"503":`, "title_not_found", "downloads_off", "PlaySession", "6 hours"}},
+		"the opening":    {open, []string{`"201":`, `"400":`, `"401":`, `"403":`, `"404":`, `"410":`, `"502":`, `"503":`, "title_not_found", "downloads_off", "PlaySession", "PlaySessionEnded", "6 hours"}},
 		"the beat":       {beat, []string{`"204":`, `"400":`, `"401":`, `"410":`, `"503":`, "SessionEnded", "90 seconds"}},
 		"the end":        {end, []string{`"204":`, `"401":`, `"503":`}},
 		"the 410":        {yamlBlock(doc, "    PlaySessionEnded:"), []string{"session_ended", "enum: [admin, self, timeout]", "name:"}},

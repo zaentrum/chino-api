@@ -896,7 +896,7 @@ pass; whether the session is alive is asked on every play request.
 
 | Route | Answers |
 |---|---|
-| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)) |
+| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)); `410` `session_ended`, a late opening |
 | `POST /api/v1/play/sessions/{sessionId}/beat` | `204`; `410` `session_ended` |
 | `DELETE /api/v1/play/sessions/{sessionId}` | `204`, however often it is sent |
 
@@ -911,8 +911,12 @@ of the opening is `kind` (`play`, `zap` or `download`), `itemId`, `extraId`,
   The times are the database's, by its clock, so every replica says the same.
 - **One a device.** An opening ends the session the person had on the same
   device, by themselves: a player's that of a player, a download's that of a
-  download, so that a phone plays while it takes titles along. Of two at once
-  the later stays.
+  download, so that a phone plays while it takes titles along. Of two
+  players' openings of one device the one that reached the server last stays,
+  whichever is written last: the catalog is asked in between, for longer at
+  times. A late one is `410` `session_ended` `by: self`, and nothing is kept
+  of it. "Last" is told by the database's clock alone. Two downloads' openings
+  are taken in the order they are written.
 - **An end is for good.** The first end stays, with by whom (`self`, `admin`
   with `name`, `timeout`), and a beat that comes after it changes nothing: it
   is `410` `{"error": "session_ended", "by": "self", "detail": "…"}`.

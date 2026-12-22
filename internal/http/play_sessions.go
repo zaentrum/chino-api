@@ -158,8 +158,17 @@ func playIDs(item string, extra *string) bool {
 // (playRefusedStreams). Else 201 with the session, which ends the one the
 // person had on the same device (store.OpenPlaySession), and its pass, good
 // until the session runs out.
+//
+// The catalog can take longer for one opening than for the next, so a
+// player's opening is ordered by when it arrived, not by when it is written:
+// one that a later one of its device overtook is 410 session_ended by self,
+// before the limit is asked, and nothing is kept of it. It is no 503 with a
+// Retry-After: what an app sends again arrives as the newest. A client that
+// has gone ends r's context, and nothing is written for it.
 func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// First of all: what orders the openings of one device.
+		arrived := time.Now()
 		w.Header().Set("Cache-Control", "no-store")
 		userID, _ := auth.SubjectFromContext(r.Context())
 		if userID == "" {
@@ -206,6 +215,7 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 			return
 		}
 		id, expires, err := st.OpenPlaySession(r.Context(), userID, store.PlayOpening{
+			Arrived:    arrived,
 			Name:       playText(auth.NameFromContext(r.Context())),
 			Kind:       body.Kind,
 			ItemID:     body.ItemID,
@@ -217,6 +227,10 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 			MaxHeight:  rights.MaxHeight,
 			MaxStreams: rights.MaxStreams,
 		})
+		if errors.Is(err, store.ErrPlaySuperseded) {
+			auth.WriteSessionEnded(w, store.PlayEndedBySelf, "")
+			return
+		}
 		var full *store.TooManyStreams
 		if errors.As(err, &full) {
 			writeJSON(w, http.StatusConflict, playRefusedStreams(r, kc, *rights.MaxStreams, full.Streams))

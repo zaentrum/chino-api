@@ -2122,7 +2122,9 @@ paths:
         opening and after every beat, a download's without beats, and none
         for longer than 6 hours. An opening ends the session the person had
         on the same device: a player's (play or zap) that of a player, a
-        download's that of a download. The body is checked first (400), then
+        download's that of a download. A player's opening that is written
+        after one of the same device that reached the server later is not
+        kept: 410 session_ended. The body is checked first (400), then
         that the person may see the title (404), then a download (403), and
         for play and zap the person's limit of streams (409): a person whose
         token says max_streams opens none while that many of their sessions
@@ -2184,6 +2186,17 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlayTooMany" }
+        "410":
+          description: >-
+            session_ended with by self, a player's opening that a later one of
+            the same device was written before: no session and no pass, and
+            nothing is counted or listed. Nothing to send again
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaySessionEnded" }
+              example: { error: session_ended, by: self, detail: "the play session was closed or stopped, or ran out: a player that goes on opens a new one" }
         "500":
           description: '"database error", as plain text: no session was opened'
           content:

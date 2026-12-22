@@ -57,8 +57,18 @@ const (
 // none.
 var ErrPlayNoDatabase = errors.New("play sessions need the database")
 
+// ErrPlaySuperseded refuses a player's opening that is written after one of
+// the same device that was asked for later. Nothing is opened or ended.
+var ErrPlaySuperseded = errors.New("a later opening of the device was written first")
+
 // PlayOpening is what a session is opened with.
 type PlayOpening struct {
+	// Arrived is when the request for the session arrived, as time.Now() read
+	// it in this process; zero for one asked for as it is written. Of the
+	// player's openings of one device, the one that arrived last is the one
+	// that stays, whichever is written last.
+	Arrived time.Time
+
 	// Name is the person's, as their bearer gives it; "" for none.
 	Name       string
 	Kind       string
@@ -90,8 +100,9 @@ type PlaySession struct {
 	Client     string
 	// State and Height are what the last beat that said one said: playing or
 	// paused, and the height playing; nil before one.
-	State     *string
-	Height    *int
+	State  *string
+	Height *int
+	// StartedAt is when the session was asked for.
 	StartedAt time.Time
 }
 
@@ -238,13 +249,41 @@ func (s *Store) StopPlaySession(ctx context.Context, id, name string) (*PlayEnd,
 	return end, nil
 }
 
+// playAsked is when the session o was asked for, on the database's clock, and
+// whether its opening is late: a player's, with a session of the player on its
+// device asked for since and written already. A download's is never late.
+//
+// The time is the database's now, less what passed in this process since the
+// request arrived. So the openings of every replica are compared on one clock,
+// a replica's own playing no part, and it is off only by what this statement
+// takes to reach the database.
+//
+// A session of the device, one that has ended meanwhile too, is a later one
+// where it began after this one was asked for, and by now. One whose start
+// lies ahead of the database's clock is from before that clock was set back,
+// and orders nothing.
+func playAsked(ctx context.Context, tx pgx.Tx, userID string, o PlayOpening) (asked time.Time, late bool, err error) {
+	var since time.Duration
+	if !o.Arrived.IsZero() {
+		since = time.Since(o.Arrived)
+	}
+	err = tx.QueryRow(ctx,
+		`SELECT asked.at, $3::boolean AND EXISTS (SELECT 1 FROM play_sessions
+		   WHERE user_id = $1 AND device_id = $2 AND kind <> '`+PlayKindDownload+`'
+		     AND started_at > asked.at AND started_at <= clock_timestamp())
+		 FROM (SELECT clock_timestamp() - $4 * interval '1 second' AS at) AS asked`,
+		userID, o.DeviceID, o.Kind != PlayKindDownload, since.Seconds()).Scan(&asked, &late)
+	return asked, late, err
+}
+
 // OpenPlaySession opens a session of userID's and answers its id, 16 random
 // bytes in hex, and when it runs out at the latest. It ends the one the
 // person had on the same device, by the person themselves: the player's
 // (play or zap) for a player, the download's for a download, so that a
-// phone plays while it takes titles along. A player's opening of a person with
-// MaxStreams is refused with *TooManyStreams where that many count already
-// (streamsElsewhere), and then nothing is opened or ended. ErrAccountDeleted
+// phone plays while it takes titles along. A player's opening that is late
+// (playAsked) is refused with ErrPlaySuperseded, and one of a person with
+// MaxStreams with *TooManyStreams where that many count already
+// (streamsElsewhere); then nothing is opened or ended. ErrAccountDeleted
 // once the account's deletion has begun.
 func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpening) (id string, expires time.Time, err error) {
 	if s == nil || s.p == nil {
@@ -261,7 +300,20 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 	}
 	var full *TooManyStreams
 	err = s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-		first := []string{playLock}
+		if _, err := tx.Exec(ctx, playLock, userID); err != nil {
+			return err
+		}
+		// Under the lock, so that a later opening is either written and seen
+		// here, or comes after this one and ends it. Before the limit: a late
+		// opening is not refused for that.
+		asked, late, err := playAsked(ctx, tx, userID, o)
+		if err != nil {
+			return err
+		}
+		if late {
+			return ErrPlaySuperseded
+		}
+		var first []string
 		if limit != nil {
 			first = append(first, holdOpen)
 		}
@@ -292,11 +344,11 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 		}
 		return tx.QueryRow(ctx,
 			`INSERT INTO play_sessions (id, user_id, user_name, kind, item_id, extra_id,
-			   device_id, device_name, device_kind, client, max_height, expires_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 second')
+			   device_id, device_name, device_kind, client, max_height, expires_at, started_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 second', $13)
 			 RETURNING expires_at`,
 			id, userID, o.Name, o.Kind, o.ItemID, o.ExtraID,
-			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds()).Scan(&expires)
+			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds(), asked).Scan(&expires)
 	})
 	if err == nil && full != nil {
 		err = full
