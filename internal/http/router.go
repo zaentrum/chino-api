@@ -332,6 +332,8 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// With a play session's pass, only while the session is alive
 			// (play_sessions.go).
 			r.Use(playGate(st))
+			// With a download's, for its own title alone.
+			r.Use(heldToTitle)
 			r = corsGroup{r}
 			// Artwork: served from the stream group so <img src=...>
 			// URLs stay stable across silent renews. With the OIDC

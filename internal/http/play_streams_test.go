@@ -405,7 +405,7 @@ func TestPC8OpenAPIDocumentsTheRefusal(t *testing.T) {
 		}
 	}
 	body := yamlBlock(doc, "    PlayTooMany:")
-	for _, want := range []string{"enum: [too_many_streams]", "maxStreams:", "sessions:", "device:", "title:", "state:", "startedAt:"} {
+	for _, want := range []string{"enum: [too_many_streams, too_many_downloads]", "maxStreams:", "maxDownloads:", "sessions:", "device:", "title:", "state:", "startedAt:"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("PlayTooMany lacks %s", want)
 		}

@@ -19,15 +19,20 @@ import (
 // It holds for players that open a session. A play request without a
 // session's pass, with a stream token or a bearer, is served as before and is
 // counted nowhere.
+//
+// A download is no stream, and has a limit of its own, the same for every
+// account: store.MaxDownloadSessions, refused as too_many_downloads.
 
-// playTooMany is the answer, with 409, to an opening at the limit of streams:
-// the code of ADR-0023, part 4, the limit and the streams that count, all of
-// the bearer's own account.
+// playTooMany is the answer, with 409, to an opening at a limit: of streams
+// the code of ADR-0023, part 4, with maxStreams; of downloads
+// too_many_downloads with maxDownloads. Both with the sessions that count, all
+// of the bearer's own account.
 type playTooMany struct {
-	Error      string          `json:"error"`
-	MaxStreams int             `json:"maxStreams"`
-	Sessions   []playCountedIn `json:"sessions"`
-	Detail     string          `json:"detail"`
+	Error        string          `json:"error"`
+	MaxStreams   int             `json:"maxStreams,omitempty"`
+	MaxDownloads int             `json:"maxDownloads,omitempty"`
+	Sessions     []playCountedIn `json:"sessions"`
+	Detail       string          `json:"detail"`
 }
 
 // playCountedIn is a stream that counts, as the player that was refused lists
@@ -48,14 +53,19 @@ type playListDevice struct {
 	Kind string `json:"kind"`
 }
 
-// playRefusedStreams is the refusal of r's opening for the streams that count
-// against limit, their titles asked of the catalog with r's bearer.
-func playRefusedStreams(r *http.Request, kc *katalog.Client, limit int, streams []store.PlaySession) playTooMany {
+// playRefusedStreams is the refusal of r's opening of the kind for the
+// sessions of full, their titles asked of the catalog with r's bearer.
+func playRefusedStreams(r *http.Request, kc *katalog.Client, kind string, full *store.TooManyStreams) playTooMany {
 	titles, done := newPlayTitles(r, kc)
 	defer done()
-	out := playTooMany{Error: "too_many_streams", MaxStreams: limit, Sessions: make([]playCountedIn, 0, len(streams)),
+	out := playTooMany{Error: "too_many_streams", MaxStreams: full.Limit,
 		Detail: "the account plays as many streams at once as it may: end one of them, then open again"}
-	for _, s := range streams {
+	if kind == store.PlayKindDownload {
+		out = playTooMany{Error: "too_many_downloads", MaxDownloads: full.Limit,
+			Detail: "as many devices of the account download at once as may: end one of the downloads, then open again"}
+	}
+	out.Sessions = make([]playCountedIn, 0, len(full.Streams))
+	for _, s := range full.Streams {
 		c := playCountedIn{ID: s.ID, Device: playListDevice{Name: s.DeviceName, Kind: s.DeviceKind},
 			State: s.State, StartedAt: s.StartedAt.UTC().Format(time.RFC3339)}
 		if s.Kind == store.PlayKindZap {

@@ -70,11 +70,13 @@ func (g gate) font(next http.Handler) http.Handler {
 
 // owned holds a limited viewer's request for one asset of a title (the URL
 // parameter id) to what its limits allow, the asset's title as titleOf says
-// it.
+// it; and one with a download's pass, of any viewer, to the title the pass is
+// for (heldToTitle): an asset of another title's, and one there is not, is
+// 403 download_other_title.
 func (g gate) owned(next http.Handler, what string, titleOf func(context.Context, string) (string, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limits := auth.LimitsFromContext(r.Context())
-		if !limits.Limited() {
+		limits, own := auth.LimitsFromContext(r.Context()), auth.PlayItemFromContext(r.Context())
+		if !limits.Limited() && own == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -82,6 +84,14 @@ func (g gate) owned(next http.Handler, what string, titleOf func(context.Context
 		if err != nil {
 			logFailure(r, "katalog-api", "the title of a "+what, err)
 			http.Error(w, errCatalog, http.StatusBadGateway)
+			return
+		}
+		if own != "" && item != own {
+			writeOtherTitle(w)
+			return
+		}
+		if !limits.Limited() {
+			next.ServeHTTP(w, r)
 			return
 		}
 		g.serve(w, r, next, limits, item)

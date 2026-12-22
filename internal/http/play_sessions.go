@@ -67,6 +67,10 @@ var (
 		Detail: "there is no such title, or the account may not see it"}
 	playDownloadsOff = codeAnswer{Error: "downloads_off",
 		Detail: "downloads are switched off for this account"}
+	// downloadOtherTitle is the answer, with 403, to a media request with a
+	// download's pass for another title than its own (heldToTitle).
+	downloadOtherTitle = codeAnswer{Error: "download_other_title",
+		Detail: "the pass is for the title its download was opened for: open a session for each title"}
 )
 
 // The answers, as plain text: 400 to a body that is not what the route takes,
@@ -155,9 +159,10 @@ func playIDs(item string, extra *string) bool {
 // are switched off; 403, as plain text, for an account no pass can be made
 // for (passRefused); 401 account_deleted; 409 too_many_streams for a player
 // of a person at their limit of streams, with those that count
-// (playRefusedStreams). Else 201 with the session, which ends the one the
-// person had on the same device (store.OpenPlaySession), and its pass, good
-// until the session runs out.
+// (playRefusedStreams), and too_many_downloads for a download of an account
+// that has store.MaxDownloadSessions. Else 201 with the session, which ends
+// the one the person had on the same device (store.OpenPlaySession), and its
+// pass, good until the session runs out, a download's for its title alone.
 //
 // The catalog can take longer for one opening than for the next, so a
 // player's opening is ordered by when it arrived, not by when it is written:
@@ -211,7 +216,13 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 		}
 		// A person no pass can be made for opens no session: asked before
 		// there is one, with an id of none.
-		if _, err := signer.MintSession(userID, strings.Repeat("0", 32), rights, time.Now()); passRefused(w, r, userID, err) {
+		mint := func(id string, exp time.Time) (string, error) {
+			if body.Kind == store.PlayKindDownload {
+				return signer.MintDownload(userID, id, body.ItemID, rights, exp)
+			}
+			return signer.MintSession(userID, id, rights, exp)
+		}
+		if _, err := mint(strings.Repeat("0", 32), time.Now()); passRefused(w, r, userID, err) {
 			return
 		}
 		id, expires, err := st.OpenPlaySession(r.Context(), userID, store.PlayOpening{
@@ -233,14 +244,14 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 		}
 		var full *store.TooManyStreams
 		if errors.As(err, &full) {
-			writeJSON(w, http.StatusConflict, playRefusedStreams(r, kc, *rights.MaxStreams, full.Streams))
+			writeJSON(w, http.StatusConflict, playRefusedStreams(r, kc, body.Kind, full))
 			return
 		}
 		if err != nil {
 			storeFailed(w, r, err)
 			return
 		}
-		pass, err := signer.MintSession(userID, id, rights, expires)
+		pass, err := mint(id, expires)
 		if passRefused(w, r, userID, err) {
 			return
 		}
@@ -264,7 +275,8 @@ func playDeviceKind(kind string) bool {
 }
 
 // postPlayBeat -> POST /api/v1/play/sessions/{sessionId}/beat: 204 where the session
-// is alive, now for another store.PlayAlive; 410 session_ended with by whom
+// is alive, now for another store.PlayAlive, and a download's keeps its title
+// whichever the beat names; 410 session_ended with by whom
 // where it is not, which the beat does not change; 400 for a body it does not
 // take; 401 account_deleted; 503 without a database.
 func postPlayBeat(st *store.Store) http.HandlerFunc {
@@ -365,6 +377,44 @@ var notPlayed = func() map[string]bool {
 // route.
 func isPlayRoute(r *http.Request) bool {
 	return !notPlayed[chi.RouteContext(r.Context()).RoutePattern()]
+}
+
+// pictures are the routes of the media group a download's pass opens for every
+// title: an episode's download keeps its series' poster. What a person may
+// not see of them the title gate holds back, as for every pass.
+var pictures = map[string]bool{
+	"/api/v1/items/{id}/poster":   true,
+	"/api/v1/items/{id}/backdrop": true,
+	"/api/v1/people/{id}/profile": true,
+}
+
+// heldToTitle is the middleware of the media group that holds a download's
+// pass to the title it is for: a route of one title answers it for that title
+// alone, its extras among it, and a route of none (zap's two lists) does not.
+// A subtitle's and a font's title is the catalog's to say: their gate asks
+// (gate.owned). Any other title is 403 download_other_title, the same whether
+// there is such a title or not, and nothing goes upstream. The ids are
+// compared byte for byte, as chino-stream compares them after it. A route
+// added to the group is held too.
+func heldToTitle(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		item := auth.PlayItemFromContext(r.Context())
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		switch {
+		case item == "", pictures[route],
+			strings.HasPrefix(route, "/api/v1/play/subs/"), strings.HasPrefix(route, "/api/v1/play/fonts/"),
+			strings.HasPrefix(route, "/api/v1/items/{id}/") && chi.URLParam(r, "id") == item:
+			next.ServeHTTP(w, r)
+		default:
+			writeOtherTitle(w)
+		}
+	})
+}
+
+// writeOtherTitle answers 403 download_other_title.
+func writeOtherTitle(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusForbidden, downloadOtherTitle)
 }
 
 // playGate is the middleware of the media group that holds a play route's

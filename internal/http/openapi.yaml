@@ -1645,6 +1645,7 @@ paths:
               schema: { type: string, format: binary }
         "401":
           description: No credential, or one that is not valid
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "404":
           description: No such subtitle, or one of a title the viewer's rating cap leaves out
         "502":
@@ -1671,6 +1672,7 @@ paths:
               schema: { type: string }
         "401":
           description: No credential, or one that is not valid
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "404":
           description: >-
             No such subtitle, one without a styled original, or one of a title
@@ -1743,6 +1745,7 @@ paths:
           description: Unchanged since the ETag sent in If-None-Match
         "401":
           description: No credential, or one that is not valid
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "404":
           description: No such font, or one of a title the viewer's rating cap leaves out
         "502":
@@ -1807,6 +1810,7 @@ paths:
               schema: { $ref: "#/components/schemas/PlayInfo" }
         "404":
           description: No playback asset for the item
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/master.m3u8:
@@ -1840,6 +1844,7 @@ paths:
               schema: { type: string }
         "404":
           description: No playback asset for the item
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/prewarm:
@@ -1859,6 +1864,7 @@ paths:
       responses:
         "202":
           description: Warming ("packaged-warming" or "warming")
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/playlist.m3u8:
@@ -1880,6 +1886,7 @@ paths:
               schema: { type: string }
         "404":
           description: No such rendition
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/init.mp4:
@@ -1898,6 +1905,7 @@ paths:
           content:
             video/mp4:
               schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/seg-{n}.m4s:
@@ -1920,6 +1928,7 @@ paths:
           content:
             video/iso.segment:
               schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/seg-{n}.vtt:
@@ -1945,6 +1954,7 @@ paths:
           content:
             text/vtt:
               schema: { type: string }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/iframes.m3u8:
@@ -1963,6 +1973,7 @@ paths:
           content:
             application/vnd.apple.mpegurl:
               schema: { type: string }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/master.m3u8:
@@ -2000,6 +2011,7 @@ paths:
               schema: { type: string }
         "404":
           description: No such extra of the title, or a title the viewer's rating cap does not allow
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/info:
@@ -2031,6 +2043,7 @@ paths:
               schema: { $ref: "#/components/schemas/PlayInfo" }
         "404":
           description: No such extra of the title, or a title the viewer's rating cap does not allow
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
         "502":
@@ -2055,6 +2068,7 @@ paths:
               schema: { type: string }
         "404":
           description: No such rendition or extra of the title
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/init.mp4:
@@ -2074,6 +2088,7 @@ paths:
           content:
             video/mp4:
               schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/seg-{n}.m4s:
@@ -2097,6 +2112,7 @@ paths:
           content:
             video/iso.segment:
               schema: { type: string, format: binary }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/seg-{n}.vtt:
@@ -2120,6 +2136,7 @@ paths:
           content:
             text/vtt:
               schema: { type: string }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/iframes.m3u8:
@@ -2139,6 +2156,7 @@ paths:
           content:
             application/vnd.apple.mpegurl:
               schema: { type: string }
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/play/sessions:
@@ -2159,11 +2177,17 @@ paths:
         for play and zap the person's limit of streams (409): a person whose
         token says max_streams opens none while that many of their sessions
         of the kinds play and zap, paused ones among them, are alive on other
-        devices. A download is never counted nor refused for it. A play
-        request without a session's pass is served with a bearer or a stream
-        token as before, and is counted nowhere: the limit holds for players
-        that open a session. The bearer goes in the Authorization header
-        alone.
+        devices. A download is never counted nor refused for it, and has a
+        limit of its own (409 too_many_downloads): 5 alive on other devices
+        of the account. A download's pass is for the title it was opened for
+        alone, its extras, subtitles and fonts among it, and 403
+        download_other_title for any other, where a player's goes on to the
+        next title; pictures (poster, backdrop, portrait) it opens of every
+        title. A phone that takes several titles along opens a session for
+        each as its turn comes, which ends the one before. A play request
+        without a session's pass is served with a bearer or a stream token
+        as before, and is counted nowhere: the limits hold for apps that
+        open a session. The bearer goes in the Authorization header alone.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -2208,9 +2232,10 @@ paths:
         "409":
           description: >-
             too_many_streams, the person plays as many streams at once as
-            max_streams says: nothing was opened or ended. The player ends one
-            of those listed (DELETE /v1/play/sessions/{sessionId}), and opens
-            again
+            max_streams says; or too_many_downloads, 5 other devices of the
+            account have a download alive: nothing was opened or ended. The
+            app ends one of those listed (DELETE
+            /v1/play/sessions/{sessionId}), and opens again
           headers:
             Cache-Control: { schema: { type: string, example: no-store } }
           content:
@@ -2246,8 +2271,9 @@ paths:
         Every 30 seconds (beatSeconds), and as the player goes on to the next
         episode or the next zap card. The session is alive for another
         90 seconds, and not past its 6 hours. A field left out or null leaves
-        what the session said before; extraId goes with itemId. A beat that
-        comes after the end changes nothing.
+        what the session said before; extraId goes with itemId. A download's
+        session keeps the title it was opened for, whichever a beat names. A
+        beat that comes after the end changes nothing.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/PlaySessionID"
@@ -2796,6 +2822,19 @@ components:
       description: The session's id, as its opening answered it
       schema: { type: string, pattern: "^[0-9a-f]{32}$" }
   responses:
+    DownloadOtherTitle:
+      description: >-
+        download_other_title, the pass is of a play session of the kind
+        download, and the request is for another title than the one the
+        session was opened for: the same whether there is such a title or
+        not. The app opens a session for each title. No other pass, no stream
+        token and no bearer is answered this.
+      headers:
+        Cache-Control: { schema: { type: string, example: no-store } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PlayRefusal" }
+          example: { error: download_other_title, detail: "the pass is for the title its download was opened for: open a session for each title" }
     SessionEnded:
       description: >-
         session_ended, the request's play session was closed or stopped, or
@@ -3702,19 +3741,21 @@ components:
       required: [id, stream, expiresAt, beatSeconds, maxHeight]
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
-        stream: { type: string, maxLength: 3372, description: "The session's pass, for ?stream= on every play address" }
+        stream: { type: string, maxLength: 3428, description: "The session's pass, for ?stream= on every play address; a download's for its own title's alone" }
         expiresAt: { type: string, format: date-time, description: "When the session and its pass run out at the latest, 6 hours after the opening" }
         beatSeconds: { type: integer, example: 30, description: How often the player sends a beat }
         maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160, null], description: "The highest quality the person plays; null for no limit" }
     PlayTooMany:
       type: object
-      required: [error, maxStreams, sessions, detail]
+      required: [error, sessions, detail]
       description: >-
-        ADR-0023, part 4: too_many_streams, with the person's limit and the
-        streams of theirs that count, newest first
+        ADR-0023, part 4: too_many_streams, with maxStreams, the person's
+        limit, or too_many_downloads, with maxDownloads, the same for every
+        account; and the sessions of theirs that count, newest first
       properties:
-        error: { type: string, enum: [too_many_streams] }
-        maxStreams: { type: integer, minimum: 1, example: 2 }
+        error: { type: string, enum: [too_many_streams, too_many_downloads] }
+        maxStreams: { type: integer, minimum: 1, example: 2, description: With too_many_streams alone }
+        maxDownloads: { type: integer, enum: [5], description: With too_many_downloads alone }
         sessions:
           type: array
           items:
@@ -3807,7 +3848,7 @@ components:
         ADR-0023, part 4: a code that needs no values and sends none, and a
         line of English for the log and for details.
       properties:
-        error: { type: string, enum: [title_not_found, downloads_off] }
+        error: { type: string, enum: [title_not_found, downloads_off, download_other_title] }
         detail: { type: string }
   securitySchemes:
     bearerAuth:
