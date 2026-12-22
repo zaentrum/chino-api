@@ -40,9 +40,11 @@ of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
-passes and sessions, play sessions: 176 of the 400) need a
-PostgreSQL in which they may create and drop schemas, named by
+passes and sessions, play sessions, the connections' time zone: 178 of the
+402) need a PostgreSQL in which they may create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
+The two of the time zone make a database of their own, in Europe/Zurich, and
+drop it, so the URL's role has to be allowed to create databases.
 Without it they are skipped, and where `CI` is set (GitHub's runners set it)
 they fail, so that the workflow cannot pass without them. Every other
 service is a fake the tests start with `httptest`: katalog-api,
