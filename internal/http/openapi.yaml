@@ -2076,9 +2076,14 @@ paths:
         for longer than 6 hours. An opening ends the session the person had
         on the same device: a player's (play or zap) that of a player, a
         download's that of a download. The body is checked first (400), then
-        that the person may see the title (404), then a download (403). A
-        play request without a session's pass is served with a bearer or a
-        stream token as before. The bearer goes in the Authorization header
+        that the person may see the title (404), then a download (403), and
+        for play and zap the person's limit of streams (409): a person whose
+        token says max_streams opens none while that many of their sessions
+        of the kinds play and zap, paused ones among them, are alive on other
+        devices. A download is never counted nor refused for it. A play
+        request without a session's pass is served with a bearer or a stream
+        token as before, and is counted nowhere: the limit holds for players
+        that open a session. The bearer goes in the Authorization header
         alone.
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -2121,6 +2126,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PlayRefusal" }
               example: { error: title_not_found, detail: "there is no such title, or the account may not see it" }
+        "409":
+          description: >-
+            too_many_streams, the person plays as many streams at once as
+            max_streams says: nothing was opened or ended. The player ends one
+            of those listed (DELETE /v1/play/sessions/{sessionId}), and opens
+            again
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayTooMany" }
         "500":
           description: '"database error", as plain text: no session was opened'
           content:
@@ -3471,6 +3487,37 @@ components:
         expiresAt: { type: string, format: date-time, description: "When the session and its pass run out at the latest, 6 hours after the opening" }
         beatSeconds: { type: integer, example: 30, description: How often the player sends a beat }
         maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160, null], description: "The highest quality the person plays; null for no limit" }
+    PlayTooMany:
+      type: object
+      required: [error, maxStreams, sessions, detail]
+      description: >-
+        ADR-0023, part 4: too_many_streams, with the person's limit and the
+        streams of theirs that count, newest first
+      properties:
+        error: { type: string, enum: [too_many_streams] }
+        maxStreams: { type: integer, minimum: 1, example: 2 }
+        sessions:
+          type: array
+          items:
+            type: object
+            required: [id, device, startedAt]
+            properties:
+              id: { type: string, pattern: "^[0-9a-f]{32}$", description: What DELETE /v1/play/sessions/{sessionId} ends }
+              device:
+                type: object
+                required: [name, kind]
+                properties:
+                  name: { type: string }
+                  kind: { type: string, enum: [tv, phone, tablet, computer] }
+              title:
+                type: string
+                description: >-
+                  What plays, "Sintel (2010)", "Pioneer One · S01E01 ·
+                  Earthfall", "Sintel · trailer", or "zap"; left out where
+                  the catalog does not give it to the person
+              state: { type: string, enum: [playing, paused], description: Left out before a beat said one }
+              startedAt: { type: string, format: date-time }
+        detail: { type: string }
     PlayBeat:
       type: object
       properties:

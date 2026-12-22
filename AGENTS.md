@@ -40,8 +40,9 @@ of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
-passes and sessions, play sessions, the connections' time zone: 178 of the
-402) need a PostgreSQL in which they may create and drop schemas, named by
+passes and sessions, play sessions, streams at once, the connections' time
+zone: 187 of the 412) need a PostgreSQL in which they may create and drop
+schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 The two of the time zone make a database of their own, in Europe/Zurich, and
 drop it, so the URL's role has to be allowed to create databases.
@@ -135,7 +136,8 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   clock set back is played the same way. Two replicas are two routers on one
   database, in one process. That a session's pass plays from a real
   chino-stream was checked with its own verifier out of this tree; here it is
-  a copy of it. No player that opens a session is tested here.
+  a copy of it. No player that opens a session is tested here, and none that
+  lists the streams of a refusal and ends one.
 - The process's start (`cmd/server`) has no test, the hourly sweeps it starts
   among it, of the cast passes and sessions (`store.SweepCast` itself has
   one) and of the play sessions (`store.SweepPlaySessions` has one).

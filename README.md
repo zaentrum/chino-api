@@ -793,7 +793,7 @@ pass; whether the session is alive is asked on every play request.
 
 | Route | Answers |
 |---|---|
-| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off` |
+| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)) |
 | `POST /api/v1/play/sessions/{sessionId}/beat` | `204`; `410` `session_ended` |
 | `DELETE /api/v1/play/sessions/{sessionId}` | `204`, however often it is sent |
 
@@ -831,6 +831,38 @@ The database keeps what the opening and the beats said, and never the pass
 (migration 016, `play_sessions`); a server without a database answers the
 three routes `503`. A chino-api from before the sessions refuses their passes
 with `401`, so an app plays with one only where every replica knows them.
+
+### Streams at once
+
+A person whose access token says `max_streams`
+([streams at once](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#streams-at-once))
+opens no session of the kind `play` or `zap` while that many of theirs are
+alive on other devices. The opening is answered `409`, and nothing is opened
+or ended by it:
+
+```json
+{"error": "too_many_streams", "maxStreams": 2, "detail": "…", "sessions": [
+  {"id": "…", "device": {"name": "Living Room TV", "kind": "tv"},
+   "title": "Sintel (2010)", "state": "paused", "startedAt": "2026-11-15T18:42:00Z"}]}
+```
+
+The list is the person's own sessions, newest first. A player ends one with
+`DELETE /api/v1/play/sessions/{sessionId}`, whose player then reads `410`
+`by: self`, and opens again. A paused session counts. One that was ended, or
+that had no beat for 90 seconds, does not. A `download` is neither counted nor
+refused. The limit is asked at the opening alone, never while a title plays,
+and two openings at once are counted one after the other. `title` is asked of
+the catalog with the person's bearer, is `zap` for a visit to zap, and is left
+out where the catalog does not give it to them.
+
+The limit holds for players that open a session. These are served as before
+and counted nowhere:
+
+- a play request with a stream token or a bearer, which is every app that
+  opens no session: the stream token of a limited person is not marked;
+- a `download` session's pass, which opens every play route for up to 6 hours;
+- [casting to the TV app](#casting-to-the-tv-app), which has sessions of its
+  own.
 
 ### Casting to the TV app
 

@@ -70,6 +70,32 @@ type PlayOpening struct {
 	Client     string
 	// MaxHeight is the highest quality the person plays; nil for no limit.
 	MaxHeight *int
+	// MaxStreams is how many streams the person plays at once; nil for no
+	// limit. A download's opening is held to none.
+	MaxStreams *int
+}
+
+// PlaySession is a session that is alive, as it is listed.
+type PlaySession struct {
+	ID         string
+	Kind       string
+	ItemID     string
+	ExtraID    *string
+	DeviceName string
+	DeviceKind string
+	// State is what the last beat that said one said, playing or paused; nil
+	// before one.
+	State     *string
+	StartedAt time.Time
+}
+
+// TooManyStreams refuses an opening of a person who is at their limit of
+// streams (P.C8; people.md, Streams at once). Streams are those that count,
+// newest first.
+type TooManyStreams struct{ Streams []PlaySession }
+
+func (*TooManyStreams) Error() string {
+	return "the person plays as many streams at once as they may"
 }
 
 // PlayBeat is what a beat says of its session; a field that is nil was not
@@ -123,15 +149,41 @@ func notAhead(matches string) string {
 
 // playLock serialises, within a transaction, the openings of userID's
 // sessions, so that of two at once on one device the later finds the
-// earlier's and ends it.
+// earlier's and ends it, and of two at the limit of streams the later counts
+// the earlier's.
 const playLock = `SELECT pg_advisory_xact_lock(hashtextextended('play:' || $1, 0))`
+
+// holdOpen locks userID's sessions that have not ended until the transaction
+// ends, waiting for a beat or an end that is writing one of them: the count
+// that follows reads each as that left it, and none changes under it.
+const holdOpen = `SELECT id FROM play_sessions WHERE user_id = $1 AND ended_at IS NULL ORDER BY id FOR UPDATE`
+
+// streamsElsewhere are the streams of userID's that count against the limit
+// of an opening on the device deviceID: those that are alive, of the kinds
+// play and zap, paused ones among them, on other devices; newest first.
+func streamsElsewhere(ctx context.Context, tx pgx.Tx, userID, deviceID string) ([]PlaySession, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id, kind, item_id, extra_id, device_name, device_kind, state, started_at FROM play_sessions
+		 WHERE user_id = $1 AND device_id <> $2 AND kind <> '`+PlayKindDownload+`' AND `+playAlive+`
+		 ORDER BY started_at DESC, id`, userID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PlaySession, error) {
+		var p PlaySession
+		err := row.Scan(&p.ID, &p.Kind, &p.ItemID, &p.ExtraID, &p.DeviceName, &p.DeviceKind, &p.State, &p.StartedAt)
+		return p, err
+	})
+}
 
 // OpenPlaySession opens a session of userID's and answers its id, 16 random
 // bytes in hex, and when it runs out at the latest. It ends the one the
 // person had on the same device, by the person themselves: the player's
 // (play or zap) for a player, the download's for a download, so that a
-// phone plays while it takes titles along. ErrAccountDeleted once the
-// account's deletion has begun.
+// phone plays while it takes titles along. A player's opening of a person with
+// MaxStreams is refused with *TooManyStreams where that many count already
+// (streamsElsewhere), and then nothing is opened or ended. ErrAccountDeleted
+// once the account's deletion has begun.
 func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpening) (id string, expires time.Time, err error) {
 	if s == nil || s.p == nil {
 		return "", time.Time{}, ErrPlayNoDatabase
@@ -141,10 +193,27 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 		return "", time.Time{}, err
 	}
 	id = hex.EncodeToString(b[:])
+	limit := o.MaxStreams
+	if o.Kind == PlayKindDownload {
+		limit = nil
+	}
 	err = s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-		for _, sql := range []string{playLock, notAhead(`user_id = $1`), runOut(`user_id = $1`)} {
+		first := []string{playLock}
+		if limit != nil {
+			first = append(first, holdOpen)
+		}
+		for _, sql := range append(first, notAhead(`user_id = $1`), runOut(`user_id = $1`)) {
 			if _, err := tx.Exec(ctx, sql, userID); err != nil {
 				return err
+			}
+		}
+		if limit != nil {
+			streams, err := streamsElsewhere(ctx, tx, userID, o.DeviceID)
+			if err != nil {
+				return err
+			}
+			if len(streams) >= *limit {
+				return &TooManyStreams{Streams: streams}
 			}
 		}
 		if _, err := tx.Exec(ctx,

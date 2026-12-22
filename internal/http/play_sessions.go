@@ -153,9 +153,11 @@ func playIDs(item string, extra *string) bool {
 // title there is not or the person may not see, asked of the catalog with
 // their bearer; 403 downloads_off for a download of a person whose downloads
 // are switched off; 403, as plain text, for an account no pass can be made
-// for (passRefused); 401 account_deleted. Else 201 with the session, which
-// ends the one the person had on the same device (store.OpenPlaySession),
-// and its pass, good until the session runs out.
+// for (passRefused); 401 account_deleted; 409 too_many_streams for a player
+// of a person at their limit of streams, with those that count
+// (playRefusedStreams). Else 201 with the session, which ends the one the
+// person had on the same device (store.OpenPlaySession), and its pass, good
+// until the session runs out.
 func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -213,7 +215,13 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 			DeviceKind: body.Device.Kind,
 			Client:     playText(body.Client),
 			MaxHeight:  rights.MaxHeight,
+			MaxStreams: rights.MaxStreams,
 		})
+		var full *store.TooManyStreams
+		if errors.As(err, &full) {
+			writeJSON(w, http.StatusConflict, playRefusedStreams(r, kc, *rights.MaxStreams, full.Streams))
+			return
+		}
 		if err != nil {
 			storeFailed(w, r, err)
 			return
