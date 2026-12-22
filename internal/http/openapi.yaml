@@ -35,7 +35,13 @@ info:
     admin's packaging that katalog-manager does not answer, 502 "packaging
     unavailable"; a bug report OpenProject does not take, 502 "bug reports
     unavailable". A bearer that does not verify is 401 "invalid token", and
-    one made for another audience 401 "invalid token: wrong audience".
+    one made for another audience 401
+    {"error": "token_audience", "detail": "invalid token: wrong audience"}.
+
+    A failure that is a case of its own answers {"error": code, "detail": …},
+    with values where the code has any, and no message (ADR-0023, part 4);
+    an app has its own sentence for the code. The codes are listed with the
+    routes that answer them.
 
     A route that answers its read or write of chino-api's database failing
     answers 500 "database error", as plain text, whatever the error. Account
@@ -2812,14 +2818,22 @@ components:
           schema: { $ref: "#/components/schemas/CastCode" }
     Unauthorized:
       description: >-
-        No bearer, or one that is not valid, as plain text; or account_deleted,
-        a write for an account whose deletion has begun, sent while it is open
-        or after it: nothing more is kept for the account, and the app signs
-        it out.
+        No bearer, or one that is not valid, as plain text; token_audience, on
+        every route that takes a bearer, a bearer made for another audience
+        than this server takes; or account_deleted, a write for an account
+        whose deletion has begun, sent while it is open or after it: nothing
+        more is kept for the account, and the app signs it out.
       content:
         application/json:
-          schema: { $ref: "#/components/schemas/AccountDeleted" }
-          example: { error: account_deleted, detail: "the account's deletion has begun: nothing more is kept for it" }
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/AccountDeleted"
+              - $ref: "#/components/schemas/TokenAudience"
+          examples:
+            account_deleted:
+              value: { error: account_deleted, detail: "the account's deletion has begun: nothing more is kept for it" }
+            token_audience:
+              value: { error: token_audience, detail: "invalid token: wrong audience" }
         text/plain:
           schema: { type: string, example: invalid token }
     NoNotice:
@@ -3447,6 +3461,16 @@ components:
           properties:
             name: { type: string, description: The field the store does not keep }
         detail: { type: string }
+    TokenAudience:
+      type: object
+      required: [error, detail]
+      description: >-
+        ADR-0023, part 4, as SettingRefusal: token_audience, the bearer was made
+        for another audience than OIDC_AUDIENCE. An app asks /api/config for
+        the server's sign-in again, and signs in.
+      properties:
+        error: { type: string, enum: [token_audience] }
+        detail: { type: string, example: "invalid token: wrong audience" }
     ListRefusal:
       type: object
       required: [error, values, detail]

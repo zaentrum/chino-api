@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -275,7 +276,7 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*
 		tok, err := verifier.Verify(r.Context(), raw)
 		if err != nil {
 			log.Printf("chino-api: %s %s: a bearer was refused: %s", r.Method, logline.Route(r), logline.Quote(err.Error()))
-			http.Error(w, refusal(err), http.StatusUnauthorized)
+			refuse(w, err)
 			return
 		}
 		ctx := context.WithValue(r.Context(), subjectKey, tok.Subject)
@@ -294,21 +295,26 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*
 
 // The answers to a bearer the verifier refuses, with 401: a fixed line,
 // whatever the reason, which is logged on the server. One made for another
-// audience than OIDC_AUDIENCE is answered as such, so that an app can say
-// that this server does not take the sign-in it used.
+// audience than OIDC_AUDIENCE is a case of its own, with the code
+// token_audience (ADR-0023, part 4; change 16.C24), so that an app can ask
+// the server for its sign-in again. Its detail is the line it was answered
+// with before the code, which an app of before reads for a word.
 const (
 	invalidToken  = "invalid token"
-	otherAudience = "invalid token: wrong audience"
+	otherAudience = `{"error":"token_audience","detail":"invalid token: wrong audience"}`
 )
 
-// refusal is the answer to a bearer the verifier refused with err. go-oidc
-// says an audience it does not expect in no error of its own, only by the
-// first words of the error's text.
-func refusal(err error) string {
-	if strings.HasPrefix(err.Error(), "oidc: expected audience ") {
-		return otherAudience
+// refuse answers a bearer the verifier refused with err. go-oidc says an
+// audience it does not expect in no error of its own, only by the first
+// words of the error's text.
+func refuse(w http.ResponseWriter, err error) {
+	if !strings.HasPrefix(err.Error(), "oidc: expected audience ") {
+		http.Error(w, invalidToken, http.StatusUnauthorized)
+		return
 	}
-	return invalidToken
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = io.WriteString(w, otherAudience+"\n")
 }
 
 func SubjectFromContext(ctx context.Context) (string, error) {

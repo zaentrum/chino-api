@@ -1227,8 +1227,9 @@ error's text.
   and else carries its `message` for the person.
 - A bearer that does not verify (expired, not signed by `OIDC_ISSUER`'s
   keys, malformed) is `401` `invalid token`, and one made for another
-  audience than `OIDC_AUDIENCE` `401` `invalid token: wrong audience`, as
-  plain text. Where `OIDC_ISSUER` does not answer its sign-in discovery
+  audience than `OIDC_AUDIENCE` `401`
+  `{"error": "token_audience", "detail": "invalid token: wrong audience"}`
+  (change 16.C24). The first is plain text. Where `OIDC_ISSUER` does not answer its sign-in discovery
   (within 10 seconds) a bearer is `503` `oidc provider unavailable`. A
   discovery that failed is not kept: a bearer a second after it has it
   asked again, one in between is answered the failure at once, and the

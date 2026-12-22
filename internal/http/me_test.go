@@ -437,8 +437,8 @@ func TestPC4ATokenOfAnotherIssuerOrAudienceIsRefused(t *testing.T) {
 	}{
 		"another issuer":                  {other.tokenWith(t, "kid-1", "chino", mia), "invalid token\n"},
 		"another issuer, naming this one": {other.tokenWith(t, "kid-1", "chino", map[string]any{"iss": is.URL, "libraries": []string{"kids"}}), "invalid token\n"},
-		"another audience":                {is.tokenWith(t, "kid-1", "chino-web", mia), "invalid token: wrong audience\n"},
-		"another audience, a cap of 21":   {is.tokenWith(t, "kid-1", "katalog", map[string]any{"max_rating": 21}), "invalid token: wrong audience\n"},
+		"another audience":                {is.tokenWith(t, "kid-1", "chino-web", mia), wrongAudience},
+		"another audience, a cap of 21":   {is.tokenWith(t, "kid-1", "katalog", map[string]any{"max_rating": 21}), wrongAudience},
 		"expired":                         {is.tokenWith(t, "kid-1", "chino", map[string]any{"exp": time.Now().Add(-time.Hour).Unix(), "max_rating": 12}), "invalid token\n"},
 	} {
 		header := http.Header{"Authorization": {"Bearer " + c.token}}

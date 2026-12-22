@@ -512,10 +512,14 @@ func TestABugReportOpenProjectDoesNotTakeAnswersAFixedLine(t *testing.T) {
 	loggedOnce(t, "the bug report", logged, `POST /api/v1/feedback: OpenProject failed: "openproject: create work package`, "SQLSTATE")
 }
 
+// wrongAudience is the answer to a bearer made for another audience (change
+// 16.C24): a code, and as its detail the line an app of before reads for a
+// word.
+const wrongAudience = `{"error":"token_audience","detail":"invalid token: wrong audience"}` + "\n"
+
 // A bearer the verifier refuses is 401 "invalid token", whatever the reason,
-// and one made for another audience 401 "invalid token: wrong audience"
-// (the word an app reads), told by the first words of the reason; the
-// reason is in the log, once, never in the answer.
+// and one made for another audience 401 token_audience, told by the first
+// words of the reason; the reason is in the log, once, never in the answer.
 func TestARefusedBearerIsAnsweredAFixedLine(t *testing.T) {
 	is := newIssuer(t)
 	h := oidcRouter(t, is) // audience chino
@@ -524,7 +528,7 @@ func TestARefusedBearerIsAnsweredAFixedLine(t *testing.T) {
 	for _, c := range []struct {
 		name, bearer, want, reason string
 	}{
-		{"another audience", is.token(t, "viewer-1", "chino-web"), "invalid token: wrong audience\n", "oidc: expected audience "},
+		{"another audience", is.token(t, "viewer-1", "chino-web"), wrongAudience, "oidc: expected audience "},
 		{"another issuer, named as an audience", is.tokenWith(t, "viewer-1", "chino", map[string]any{"iss": "oidc: expected audience x"}),
 			"invalid token\n", "different provider"},
 		{"expired", is.tokenWith(t, "viewer-1", "chino", map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}),
