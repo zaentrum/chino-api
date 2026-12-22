@@ -500,6 +500,9 @@ func testStoreAt(t *testing.T) (*store.Store, string) {
 	}
 	q := u.Query()
 	q.Set("search_path", schema)
+	// The tests' own connections write now() into columns without a zone, as
+	// the store's do: in UTC, whatever the database's default is.
+	q.Set("timezone", "UTC")
 	u.RawQuery = q.Encode()
 	st, err := store.New(ctx, u.String())
 	if err != nil {
