@@ -998,11 +998,6 @@ func castSidecar(text, bitmap http.Handler) http.Handler {
 	})
 }
 
-// castQuality are the shapes of a rung chino-stream serves under
-// /api/play/{id}/{quality}/: the transcoded ladder, the stream copy, the
-// copied video, a copied audio track and one converted to 5.1.
-const castQuality = "(high|medium|low|copy|video|audiocopy[0-9]+|surround[0-9]+)"
-
 // castRoutes registers the routes of a cast session under r (/api/v1): the
 // pass's trade, without a sign-in, and the routes the session opens, each
 // held to its title.
@@ -1040,9 +1035,9 @@ func castRoutes(r chi.Router, st *store.Store, kc, streamKC *katalog.Client, sig
 		itemBytes := func(h http.HandlerFunc) http.Handler { return chi.Chain(castTitle, title, bytesUp).Handler(h) }
 		itemPicture := func(h http.HandlerFunc) http.Handler { return chi.Chain(castTitle, title, pictureUp).Handler(h) }
 		// The path parameters that go upstream take only the shapes
-		// chino-stream serves (castQuality, digits), so that nothing with a
+		// chino-stream serves (rungShapes, digits), so that nothing with a
 		// dot, a slash or a percent sign goes to it.
-		q := "{quality:" + castQuality + "}"
+		q := "{quality:" + rungShapes + "}"
 		r.Method(http.MethodGet, "/cast/items/{id}/poster", itemPicture(proxyArtwork(kc, "poster")))
 		r.Method(http.MethodGet, "/cast/items/{id}/backdrop", itemPicture(proxyArtwork(kc, "backdrop")))
 		r.Method(http.MethodGet, "/cast/items/{id}/play/info", item(proxyPlayInfo(streamKC)))

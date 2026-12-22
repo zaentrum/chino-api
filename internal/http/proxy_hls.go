@@ -44,12 +44,11 @@ func proxyZapFeed(kc *katalog.Client, g gate) http.HandlerFunc {
 
 // playUpstream is chino-stream's path of what a play request names, the
 // on-the-fly ladder's routes under it: an item's (itemUpstream) or an
-// extra's (extraUpstream). "" when it has answered the request itself, and
-// chino-stream is not asked.
-type playUpstream func(w http.ResponseWriter, r *http.Request) string
+// extra's (extraUpstream).
+type playUpstream func(r *http.Request) string
 
 // itemUpstream is chino-stream's path of the item r names, /api/play/{id}.
-func itemUpstream(_ http.ResponseWriter, r *http.Request) string {
+func itemUpstream(r *http.Request) string {
 	return "/api/play/" + chi.URLParam(r, "id")
 }
 
@@ -58,9 +57,7 @@ func itemUpstream(_ http.ResponseWriter, r *http.Request) string {
 // <upstream>/{quality}/<leaf>.
 func proxyHLSQ(kc *katalog.Client, upstream playUpstream, leaf string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := upstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/"+chi.URLParam(r, "quality")+"/"+leaf, bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, upstream(r)+"/"+chi.URLParam(r, "quality")+"/"+leaf, bearerFrom(r))
 	}
 }
 
@@ -72,9 +69,7 @@ func proxyHLSQ(kc *katalog.Client, upstream playUpstream, leaf string) http.Hand
 // group no middleware.Timeout, and a client gone cancels the request.
 func proxyHLSSegment(kc *katalog.Client, upstream playUpstream) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := upstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/"+chi.URLParam(r, "quality")+"/"+chi.URLParam(r, "seg")+".m4s", bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, upstream(r)+"/"+chi.URLParam(r, "quality")+"/"+chi.URLParam(r, "seg")+".m4s", bearerFrom(r))
 	}
 }
 
@@ -83,9 +78,7 @@ func proxyHLSSegment(kc *katalog.Client, upstream playUpstream) http.HandlerFunc
 // chino-stream's <upstream>/audio/{audioIdx}/<leaf>.
 func proxyHLSAudio(kc *katalog.Client, upstream playUpstream, leaf string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := upstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/audio/"+chi.URLParam(r, "audioIdx")+"/"+leaf, bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, upstream(r)+"/audio/"+chi.URLParam(r, "audioIdx")+"/"+leaf, bearerFrom(r))
 	}
 }
 
@@ -95,9 +88,7 @@ func proxyHLSAudio(kc *katalog.Client, upstream playUpstream, leaf string) http.
 // does a rung's.
 func proxyHLSAudioSegment(kc *katalog.Client, upstream playUpstream) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := upstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/audio/"+chi.URLParam(r, "audioIdx")+"/"+chi.URLParam(r, "seg")+".m4s", bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, upstream(r)+"/audio/"+chi.URLParam(r, "audioIdx")+"/"+chi.URLParam(r, "seg")+".m4s", bearerFrom(r))
 	}
 }
 
@@ -161,31 +152,22 @@ func proxyTrickplaySprite(kc *katalog.Client) http.HandlerFunc {
 	}
 }
 
-// extraID is what an extra's id may be on the way to chino-stream: a UUID,
-// as katalog-manager gives them, so nothing that reads as more than one path
-// segment is forwarded. The parameter is extraId; {id} is the title's, which
-// the parental gate checks.
+// extraID is what an extra's id may be: a UUID, as katalog-manager gives
+// them. In a path the parameter is extraId (pathForms); {id} is the title's,
+// which the parental gate checks.
 var extraID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // extraUpstream is chino-stream's path of the extra r names,
-// /api/play/{id}/extras/{extraId}, or "" when the extra's id is no UUID,
-// which it has answered 404 without asking chino-stream.
-func extraUpstream(w http.ResponseWriter, r *http.Request) string {
-	extra := chi.URLParam(r, "extraId")
-	if !extraID.MatchString(extra) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return ""
-	}
-	return "/api/play/" + chi.URLParam(r, "id") + "/extras/" + extra
+// /api/play/{id}/extras/{extraId}.
+func extraUpstream(r *http.Request) string {
+	return "/api/play/" + chi.URLParam(r, "id") + "/extras/" + chi.URLParam(r, "extraId")
 }
 
 // proxyExtra forwards /api/v1/items/{id}/extras/{extraId}/play/<leaf> (the
 // master, /info) to chino-stream's /api/play/{id}/extras/{extraId}/<leaf>.
 func proxyExtra(kc *katalog.Client, leaf string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := extraUpstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/"+leaf, bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, extraUpstream(r)+"/"+leaf, bearerFrom(r))
 	}
 }
 
@@ -194,9 +176,7 @@ func proxyExtra(kc *katalog.Client, leaf string) http.HandlerFunc {
 // chino-stream's /api/play/{id}/extras/{extraId}/{rendId}/<leaf>.
 func proxyExtraRendition(kc *katalog.Client, leaf string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := extraUpstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/"+chi.URLParam(r, "rendId")+"/"+leaf, bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, extraUpstream(r)+"/"+chi.URLParam(r, "rendId")+"/"+leaf, bearerFrom(r))
 	}
 }
 
@@ -205,8 +185,6 @@ func proxyExtraRendition(kc *katalog.Client, leaf string) http.HandlerFunc {
 // chino-stream's /api/play/{id}/extras/{extraId}/{rendId}/seg-{seg}<ext>.
 func proxyExtraSegment(kc *katalog.Client, ext string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if base := extraUpstream(w, r); base != "" {
-			kc.ProxyStream(w, r, base+"/"+chi.URLParam(r, "rendId")+"/seg-"+chi.URLParam(r, "seg")+ext, bearerFrom(r))
-		}
+		kc.ProxyStream(w, r, extraUpstream(r)+"/"+chi.URLParam(r, "rendId")+"/seg-"+chi.URLParam(r, "seg")+ext, bearerFrom(r))
 	}
 }
