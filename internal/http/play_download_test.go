@@ -162,16 +162,73 @@ func TestAPlayersPassStillPlaysTheNextTitle(t *testing.T) {
 	for _, kind := range []string{"play", "zap"} {
 		_, pass := opensPlay(t, h, person, kind, castE1, playPhone)
 		for _, path := range []string{
-			"/api/v1/items/" + castE2 + "/play/master.m3u8", "/api/v1/items/" + castE2 + "/play/v0/seg-00001.m4s",
-			"/api/v1/items/" + castE2 + "/play/trickplay/thumbnails.vtt", "/api/v1/items/" + castE2 + "/poster",
-			"/api/v1/items/" + castE2 + "/extras/" + castExtra + "/play/master.m3u8",
-			"/api/v1/play/subs/sub-" + castE2 + ".vtt", "/api/v1/play/fonts/font-" + castE2 + ".ttf",
+			"/api/v1/items/" + castE2 + "/play/master.m3u8",
+			"/api/v1/items/" + castOther + "/play/master.m3u8", "/api/v1/items/" + castOther + "/play/v0/seg-00001.m4s",
+			"/api/v1/items/" + castOther + "/play/trickplay/thumbnails.vtt", "/api/v1/items/" + castOther + "/poster",
+			"/api/v1/items/" + castOther + "/extras/" + castExtra + "/play/master.m3u8",
+			"/api/v1/play/subs/sub-" + castOther + ".vtt", "/api/v1/play/fonts/font-" + castOther + ".ttf",
 			"/api/v1/play/packaged-ids", "/api/v1/play/zap-feed",
 		} {
 			cw.up.take()
 			w := do(h, "GET", path+"?stream="+pass, nil)
 			if w.Code != http.StatusOK && !strings.HasSuffix(path, "/thumbnails.vtt") || len(cw.up.take()) != 1 {
 				t.Errorf("%s, %s: %d %q, want it asked upstream", kind, path, w.Code, w.Body)
+			}
+		}
+	}
+}
+
+// A file of several episodes is downloaded with the id of its holder, as its
+// subtitles and fonts are the holder's: the holder's pass opens all of it. The opening
+// for an episode the holder covers is refused with the holder's id, and opens
+// and ends nothing; a player's opening for it is not, nor a download of an
+// extra of its own.
+func TestADownloadOfAFileOfSeveralEpisodesIsOpenedForItsHolder(t *testing.T) {
+	cw := newCastWorld(t)
+	h := cw.router(t)
+	kid := bearerWith(t, cw.is, "kid-1", 12)
+	id, pass := opensPlay(t, h, kid, "download", castE1, playPhone)
+	for _, path := range []string{"/api/v1/items/" + castE1 + "/play/master.m3u8", "/api/v1/items/" + castE1 + "/play/v0/seg-00001.m4s",
+		"/api/v1/play/subs/sub-" + castE1 + ".vtt", "/api/v1/play/subs/sub-" + castE1 + ".ass", "/api/v1/play/fonts/font-" + castE1 + ".ttf"} {
+		if w := do(h, "GET", path+"?stream="+pass, nil); w.Code != http.StatusOK {
+			t.Errorf("%s with the holder's pass: %d %q", path, w.Code, w.Body)
+		}
+	}
+	w := send(h, http.MethodPost, playSessionsRoute, kid, playJSON("download", castE2, playPhone, nil))
+	refusedWith(t, "a download of the covered episode", w, http.StatusConflict, "episode_covered")
+	if values, _ := answerOf(t, w)["values"].(map[string]any); values["coveredBy"] != castE1 {
+		t.Errorf("the refusal names %v, want the holder", values)
+	}
+	if n := cw.count(t, `SELECT count(*) FROM play_sessions WHERE ended_at IS NULL AND id = $1`, id); n != 1 {
+		t.Error("the refused opening ended the download under way")
+	}
+	if n := cw.count(t, `SELECT count(*) FROM play_sessions`); n != 1 {
+		t.Errorf("%d sessions after the refusal, want the holder's alone", n)
+	}
+	opensPlay(t, h, kid, "play", castE2, playPhone)
+	w = send(h, http.MethodPost, playSessionsRoute, kid, playJSON("download", castE2, playPhone, map[string]any{"extraId": castExtra}))
+	if w.Code != http.StatusCreated {
+		t.Errorf("a download of the covered episode's extra: %d %q", w.Code, w.Body)
+	}
+}
+
+// A download's own title is held to the person's cap with its pass, its
+// subtitles and fonts among it: rated above the cap after the opening, it is
+// 404 on all of them.
+func TestADownloadsOwnTitleIsHeldToTheCap(t *testing.T) {
+	cw := newCastWorld(t)
+	_, pass := opensPlay(t, cw.router(t), bearerWith(t, cw.is, "kid-1", 12), "download", castFilm, playPhone)
+	paths := []string{"/api/v1/items/" + castFilm + "/play/master.m3u8", "/api/v1/play/subs/sub-" + castFilm + ".vtt",
+		"/api/v1/play/subs/sub-" + castFilm + ".ass", "/api/v1/play/fonts/font-" + castFilm + ".ttf"}
+	for age, code := range map[int]int{12: http.StatusOK, 18: http.StatusNotFound} {
+		cw.kat.rate(castFilm, age)
+		// A chino-api that has kept no answer of the catalog's.
+		h := cw.router(t)
+		for _, path := range paths {
+			cw.up.take()
+			w := do(h, "GET", path+"?stream="+pass, nil)
+			if n := len(cw.up.take()); w.Code != code || (n == 1) != (code == http.StatusOK) {
+				t.Errorf("%s, the title rated %d: %d %q, %d requests upstream, want %d", path, age, w.Code, w.Body, n, code)
 			}
 		}
 	}
@@ -278,7 +335,7 @@ func TestAnAccountHasFiveDownloadsAtOnce(t *testing.T) {
 func TestOpenAPIDocumentsADownloadsRefusals(t *testing.T) {
 	doc := string(openapi)
 	open := yamlBlock(yamlBlock(doc, "  /v1/play/sessions:"), "    post:")
-	for _, want := range []string{"too_many_downloads", "download_other_title", "5 alive on other devices"} {
+	for _, want := range []string{"too_many_downloads", "download_other_title", "5 alive on other devices", "episode_covered", "PlayEpisodeCovered", "coveredBy", "/v1/events"} {
 		if !strings.Contains(open, want) {
 			t.Errorf("the opening in openapi.yaml lacks %s", want)
 		}

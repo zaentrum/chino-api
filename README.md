@@ -944,7 +944,7 @@ pass; whether the session is alive is asked on every play request.
 
 | Route | Answers |
 |---|---|
-| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)) or `too_many_downloads`; `410` `session_ended`, a late opening |
+| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)), `too_many_downloads` or `episode_covered`; `410` `session_ended`, a late opening |
 | `POST /api/v1/play/sessions/{sessionId}/beat` | `204`; `410` `session_ended` |
 | `DELETE /api/v1/play/sessions/{sessionId}` | `204`, however often it is sent |
 
@@ -988,6 +988,11 @@ of the opening is `kind` (`play`, `zap` or `download`), `itemId`, `extraId`,
   beat leaves the session's title as it is. A player's pass is for every
   title the person may play: a player asks for the next episode or card
   before the beat that names it.
+- **A file of several episodes** is downloaded with its holder's id
+  ([above](#one-file-several-episodes)): its subtitles and fonts are the
+  holder's. A download of an episode the holder covers is refused, `409`
+  `{"error": "episode_covered", "values": {"coveredBy": "…"}, "detail": "…"}`:
+  the app opens it with that id. A download of an extra is not refused so.
 - **Several titles** a phone takes one after the other, a session for each as
   its turn comes; the opening ends the one before on that phone, whose
   subtitles and fonts still come with its own pass. A title that takes longer

@@ -73,6 +73,13 @@ var (
 		Detail: "the pass is for the title its download was opened for: open a session for each title"}
 )
 
+// playEpisodeCovered is the answer, with 409, to the opening of a download for
+// an episode whose file another holds: the app opens it with holder's id.
+func playEpisodeCovered(holder string) codeAnswer {
+	return codeAnswer{Error: "episode_covered", Values: map[string]any{"coveredBy": holder},
+		Detail: "the episode is in another's file: open the download with the id of coveredBy"}
+}
+
 // The answers, as plain text: 400 to a body that is not what the route takes,
 // and 503 on a server without a database, which keeps no sessions.
 const (
@@ -156,10 +163,11 @@ func playIDs(item string, extra *string) bool {
 // body it does not take; 503 without a database; 404 title_not_found for a
 // title there is not or the person may not see, asked of the catalog with
 // their bearer; 403 downloads_off for a download of a person whose downloads
-// are switched off; 403, as plain text, for an account no pass can be made
-// for (passRefused); 401 account_deleted; 409 too_many_streams for a player
-// of a person at their limit of streams, with those that count
-// (playRefusedStreams), and too_many_downloads for a download of an account
+// are switched off; 409 episode_covered for a download of an episode whose
+// file another holds (playEpisodeCovered); 403, as plain text, for an account
+// no pass can be made for (passRefused); 401 account_deleted; 409
+// too_many_streams for a player of a person at their limit of streams, with
+// those that count (playRefusedStreams), and too_many_downloads for a download of an account
 // that has store.MaxDownloadSessions. Else 201 with the session, which ends
 // the one the person had on the same device (store.OpenPlaySession), and its
 // pass, good until the session runs out, a download's for its title alone.
@@ -212,6 +220,13 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 		rights := auth.RightsFromContext(r.Context())
 		if body.Kind == store.PlayKindDownload && rights.NoDownloads {
 			writeJSON(w, http.StatusForbidden, playDownloadsOff)
+			return
+		}
+		// The subtitles and fonts of a file of several episodes are its
+		// holder's: a download's pass for another of them would not open
+		// them. An extra is its own episode's.
+		if body.Kind == store.PlayKindDownload && body.ExtraID == nil && it.CoveredBy != "" && it.CoveredBy != body.ItemID {
+			writeJSON(w, http.StatusConflict, playEpisodeCovered(it.CoveredBy))
 			return
 		}
 		// A person no pass can be made for opens no session: asked before

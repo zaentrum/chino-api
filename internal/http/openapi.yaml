@@ -2183,11 +2183,16 @@ paths:
         alone, its extras, subtitles and fonts among it, and 403
         download_other_title for any other, where a player's goes on to the
         next title; pictures (poster, backdrop, portrait) it opens of every
-        title. A phone that takes several titles along opens a session for
-        each as its turn comes, which ends the one before. A play request
-        without a session's pass is served with a bearer or a stream token
-        as before, and is counted nowhere: the limits hold for apps that
-        open a session. The bearer goes in the Authorization header alone.
+        title, and the live notes (/v1/events) and /v1/play/events, as any
+        pass does. A file of several episodes is downloaded with the id of
+        its holder, the item's coveredBy: its subtitles and fonts are the
+        holder's. A download of an episode it covers is 409 episode_covered with that
+        id, unless it is of an extra. A phone that takes several titles
+        along opens a session for each as its turn comes, which ends the one
+        before. A play request without a session's pass is served with a
+        bearer or a stream token as before, and is counted nowhere: the
+        limits hold for apps that open a session. The bearer goes in the
+        Authorization header alone.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -2235,12 +2240,17 @@ paths:
             max_streams says; or too_many_downloads, 5 other devices of the
             account have a download alive: nothing was opened or ended. The
             app ends one of those listed (DELETE
-            /v1/play/sessions/{sessionId}), and opens again
+            /v1/play/sessions/{sessionId}), and opens again. Or
+            episode_covered, a download of an episode whose file another
+            holds: the app opens it with the id of coveredBy
           headers:
             Cache-Control: { schema: { type: string, example: no-store } }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/PlayTooMany" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/PlayTooMany"
+                  - $ref: "#/components/schemas/PlayEpisodeCovered"
         "410":
           description: >-
             session_ended with by self, a player's opening that a later one of
@@ -3745,6 +3755,18 @@ components:
         expiresAt: { type: string, format: date-time, description: "When the session and its pass run out at the latest, 6 hours after the opening" }
         beatSeconds: { type: integer, example: 30, description: How often the player sends a beat }
         maxHeight: { type: integer, nullable: true, enum: [480, 720, 1080, 2160, null], description: "The highest quality the person plays; null for no limit" }
+    PlayEpisodeCovered:
+      type: object
+      required: [error, values, detail]
+      description: "ADR-0023, part 4: a code with its value, the id of the episode that holds the file"
+      properties:
+        error: { type: string, enum: [episode_covered] }
+        values:
+          type: object
+          required: [coveredBy]
+          properties:
+            coveredBy: { type: string }
+        detail: { type: string }
     PlayTooMany:
       type: object
       required: [error, sessions, detail]
