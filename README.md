@@ -923,7 +923,8 @@ in it, signed with the rest. It opens the media and artwork routes, portraits,
 above — and nothing under `/api/v1/me`. It goes in the `?stream=` query of
 every segment request, so it is bounded: it names at most 64 libraries,
 each once, and is minted for a subject of at most 255 bytes, so no token, a
-play session's pass among them, is longer than 3,372 bytes. A person whose right `libraries` names more than 64
+player's pass among them, is longer than 3,372 bytes, and a download's pass,
+which names its title, than 3,428. A person whose right `libraries` names more than 64
 gets no token: `POST /api/v1/me/stream-token` answers `403` with a sentence
 that says the account has more libraries than a stream pass can hold and that
 an admin can narrow them, as plain text. Never a token with some of them left
@@ -943,7 +944,7 @@ pass; whether the session is alive is asked on every play request.
 
 | Route | Answers |
 |---|---|
-| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)); `410` `session_ended`, a late opening |
+| `POST /api/v1/play/sessions` | `201` with `id`, `stream` (the pass), `expiresAt`, `beatSeconds` (30) and `maxHeight`; `404` `title_not_found`; `403` `downloads_off`; `409` `too_many_streams` ([below](#streams-at-once)) or `too_many_downloads`; `410` `session_ended`, a late opening |
 | `POST /api/v1/play/sessions/{sessionId}/beat` | `204`; `410` `session_ended` |
 | `DELETE /api/v1/play/sessions/{sessionId}` | `204`, however often it is sent |
 
@@ -976,6 +977,27 @@ of the opening is `kind` (`play`, `zap` or `download`), `itemId`, `extraId`,
   and `/api/v1/play/events` take it as any stream token. chino-stream and
   katalog-manager check its signature and expiry and read the session as a
   part of the subject: neither knows whether it is alive.
+- **A download's pass is for one title,** the one its session was opened for:
+  the title is in it straight after the session, `;item=<id>`, the mark of
+  [a cast session's pass](#casting-to-the-tv-app). It opens the title's play
+  routes, its extras, subtitles and fonts. Any other title, one there is not
+  among them, and zap's two lists are `403`
+  `{"error": "download_other_title", "detail": "…"}`, and nothing goes
+  upstream; chino-stream holds the mark against the title again. Pictures it
+  opens of every title: an episode's download keeps its series' poster. A
+  beat leaves the session's title as it is. A player's pass is for every
+  title the person may play: a player asks for the next episode or card
+  before the beat that names it.
+- **Several titles** a phone takes one after the other, a session for each as
+  its turn comes; the opening ends the one before on that phone, whose
+  subtitles and fonts still come with its own pass. A title that takes longer
+  than 6 hours goes on with a new session.
+- **Five downloads an account.** An account has at most 5 downloads alive on
+  devices other than the one that asks (`store.MaxDownloadSessions`), the
+  same for everyone. One more is `409` `too_many_downloads` with
+  `maxDownloads` and `sessions`, as [streams at once](#streams-at-once) lists
+  them, and nothing is opened or ended. A download that ended or ran out
+  frees its place: an app closes the session (`DELETE`) once it has the title.
 - **Without a session** a play request is served as before, with a bearer or
   a stream token, and asks the database nothing.
 
@@ -1004,7 +1026,7 @@ The list is the person's own sessions, newest first. A player ends one with
 `DELETE /api/v1/play/sessions/{sessionId}`, whose player then reads `410`
 `by: self`, and opens again. A paused session counts. One that was ended, or
 that had no beat for 90 seconds, does not. A `download` is neither counted nor
-refused. The limit is asked at the opening alone, never while a title plays,
+refused by it. The limit is asked at the opening alone, never while a title plays,
 and two openings at once are counted one after the other. `title` is asked of
 the catalog with the person's bearer, is `zap` for a visit to zap, and is left
 out where the catalog does not give it to them.
@@ -1014,7 +1036,8 @@ and counted nowhere:
 
 - a play request with a stream token or a bearer, which is every app that
   opens no session: the stream token of a limited person is not marked;
-- a `download` session's pass, which opens every play route for up to 6 hours;
+- a `download` session's pass, which opens the play routes of its one title
+  for up to 6 hours, on at most 5 devices an account;
 - [casting to the TV app](#casting-to-the-tv-app), which has sessions of its
   own.
 
