@@ -109,7 +109,7 @@ func wholeNumber(raw json.RawMessage, most int64) (int64, bool) {
 // streamCapMark joins the subject and the cap in the user part of a capped
 // viewer's stream token: "<subject>;max_rating=<age>|<expiry>", the last of
 // the pass's marks (rights.go). katalog-manager reads the cap after the last
-// mark and chino-stream takes the user part for an opaque word (their
-// verifiers parse the expiry after the first "|", which the marks leave where
-// it was).
+// mark; chino-stream reads the height's and the item's marks, not the cap
+// (their verifiers parse the expiry after the first "|", which the marks
+// leave where it was).
 const streamCapMark = ";" + MaxRatingClaim + "="
