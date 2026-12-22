@@ -208,21 +208,49 @@ func TestAZapFeedEndsWithThePersonsTitles(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `"items":[]`) {
 		t.Errorf("a library with nothing packaged: %d %s", code, body)
 	}
-	// A library of nothing but what a feed leaves out is looked through no
-	// further than the bound.
+}
+
+// titlesAsked is how many titles zw's catalog was asked for since it was last
+// asked here.
+func (zw *zapWorld) titlesAsked() (n int) {
+	for _, req := range zw.kat.take() {
+		if strings.HasPrefix(req, "GET /api/v1/items/") {
+			n++
+		}
+	}
+	return n
+}
+
+// A library of mostly short clips has its long titles among them: while the
+// feed has no card, more are looked at, up to a bound; once it has one, no
+// more than for any feed.
+func TestAZapFeedLooksOnWhileItHasNoCard(t *testing.T) {
+	titles, pool := manyTitles(3)
+	for i := range 97 {
+		titles[fmt.Sprintf("k-clip-%02d", i)] = zapTitle{library: "kids", durationMs: 90000}
+	}
 	for i := range 500 {
 		titles[fmt.Sprintf("clip-%03d", i)] = zapTitle{library: "clips", durationMs: 30000}
 	}
-	clips := newZapWorld(t, titles, pool)
-	_, ids, code, _ = clips.feed(t, "?limit=8", limitedTo(t, clips.is, "kid-3", []string{"clips"}))
-	items := 0
-	for _, req := range clips.kat.take() {
-		if strings.HasPrefix(req, "GET /api/v1/items/") {
-			items++
+	zw := newZapWorld(t, titles, pool)
+	kid := limitedTo(t, zw.is, "kid-1", []string{"kids"})
+	for i := range 40 {
+		if _, ids, code, body := zw.feed(t, "?limit=8", kid); code != http.StatusOK || len(ids) == 0 {
+			t.Fatalf("feed %d of 3 long titles among 100: %d %s", i, code, body)
 		}
 	}
-	if code != http.StatusOK || len(ids) != 0 || items != zapLooked {
-		t.Errorf("a library of clips: %d %q, %d titles asked for, want %d", code, ids, items, zapLooked)
+	zw.kat.take()
+
+	// Nothing but clips: looked through up to the bound, and empty.
+	_, ids, code, _ := zw.feed(t, "?limit=8", limitedTo(t, zw.is, "kid-2", []string{"clips"}))
+	if n := zw.titlesAsked(); code != http.StatusOK || len(ids) != 0 || n != zapLookedMost {
+		t.Errorf("a library of clips: %d %q, %d titles asked for, want %d", code, ids, n, zapLookedMost)
+	}
+	// A card of the pool's is a card: no further than for any feed.
+	pooled := newZapWorld(t, titles, append(pool, "clip-000"))
+	_, ids, code, _ = pooled.feed(t, "?limit=8", limitedTo(t, pooled.is, "kid-3", []string{"clips"}))
+	if n := pooled.titlesAsked(); code != http.StatusOK || !slices.Equal(ids, []string{"clip-000"}) || n != zapLooked {
+		t.Errorf("clips and one pooled card: %d %q, %d titles asked for, want %d", code, ids, n, zapLooked)
 	}
 }
 

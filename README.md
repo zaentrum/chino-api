@@ -128,9 +128,10 @@ sets hold at most 200,000 ids between them.
 chino-stream keeps one pool of 8 Zap cards for everyone, of which a limited
 person is left their own, often none. Their feed is filled up, after those,
 with titles picked at random from the packaged ids they may see, until it holds
-as many cards as `limit` asked for or there are none left (at most 32 titles
-are looked at; one that plays another's file, or lasts 150 seconds or less, is
-left out). Such a card has the title's poster and backdrop and no second to
+as many cards as `limit` asked for or there are none left. One that plays
+another's file, or lasts 150 seconds or less, is left out. At most 32 titles are
+looked at, and while the feed has no card at all up to 200, as for a library of
+mostly short clips. Such a card has the title's poster and backdrop and no second to
 start at. A request with a stream pass and no bearer gets what of the pool is
 the person's, as the catalog gives a title to a bearer alone. Where the feed
 cannot be filled and has no card, it is 502. A person without a limit gets

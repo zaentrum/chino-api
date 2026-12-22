@@ -22,9 +22,13 @@ import (
 const (
 	// zapFeedMax is the most cards chino-stream's feed answers.
 	zapFeedMax = 8
-	// zapLooked is how many titles are asked for to fill one feed, at most:
-	// one that a feed leaves out is looked at all the same.
+	// zapLooked is how many titles are asked for to fill a feed that has a
+	// card, at most: one that a feed leaves out is looked at all the same.
 	zapLooked = 4 * zapFeedMax
+	// zapLookedMost is how many are asked for at most while the feed has no
+	// card at all: a library of mostly short clips has its long titles among
+	// them.
+	zapLookedMost = 25 * zapFeedMax
 	// zapTooShort is the length up to which a title is left out: there is no
 	// scene to be dropped into.
 	zapTooShort = 150 * time.Second
@@ -121,7 +125,8 @@ func (g gate) zapCardsOf(r *http.Request, stream *katalog.Client, bearer string,
 	var cards []zapCard
 	looked := 0
 	for _, id := range allowed {
-		if len(cards) == n || looked == zapLooked {
+		// Past zapLooked, only while the feed has no card at all.
+		if len(cards) == n || looked == zapLookedMost || looked >= zapLooked && len(held)+len(cards) > 0 {
 			break
 		}
 		if held[id] {
