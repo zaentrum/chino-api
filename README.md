@@ -1037,9 +1037,8 @@ least k viewings; its day is that of the latest of the episodes' k-th
 viewings, counted from each one's oldest.
 
 An episode added to the catalog after a run was completed, or released after
-it, does not undo it, unless it was watched by then: the run then asks as
-many viewings of it as of any other. Both of these make an episode later than
-a run:
+it, does not undo it: run k asks such an episode only if it had k viewings by
+then. Both of these make an episode later than a run:
 
 - added after: its `added_at`, which katalog-api sends with a series'
   episodes, is a later instant than the run's last viewing. No time zone
@@ -1049,7 +1048,16 @@ a run:
   year, so this is a year later than that of the run's day in `tz`.
 
 An episode without `added_at` (an older katalog-api sends none) is held to the
-year alone, and one without a year to the date alone. The episodes are those katalog-api lists for the
+year alone, and one without a year to the date alone.
+
+The date of adding excuses an episode only where every episode counted in the
+run had itself been added by the run's end. A viewing can be older than the
+date the catalog gives its title (a day chosen or moved, a title taken in
+again, a date written anew); then the dates do not tell what was there, and the
+year alone decides that run. Without this, one old viewing in a show imported
+since would count as a run-through. A run counts at least one episode.
+
+The episodes are those katalog-api lists for the
 viewer. A mark set on a series itself adds nothing. A title the viewer is not
 served is 404.
 

@@ -1292,11 +1292,12 @@ paths:
         viewings, and its day is that of the latest of the episodes' k-th
         viewings, counted from each one's oldest. An episode added to the
         catalog after a run was completed, or released after it, does not
-        undo it, unless it was watched by then. Added after goes by the time
+        undo it: the run asks it only if it had k viewings by then. Added after goes by the time
         the catalog got the episode; released after by the year, which is all
         the catalog knows of a release, so by a later year than the run's
         day. Where the catalog says no date of adding, the year alone
-        decides. Episodes are those the catalog lists
+        decides, and so it does for a run in which an episode that counts was
+        added after the run's end. Episodes are those the catalog lists
         for this viewer. A mark on the series itself counts for nothing.
       security: [{ bearerAuth: [] }]
       parameters:
