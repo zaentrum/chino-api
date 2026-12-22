@@ -117,7 +117,6 @@ func TestAccountsWithData(t *testing.T) {
 		}
 		want = append(want, a)
 	}
-	slices.Reverse(want) // the last written for first
 	// The mark of a deletion alone is no data.
 	if _, err := st.p.Exec(ctx, `INSERT INTO deleted_accounts (user_id, deleted_at, deletion) VALUES ('marked', now(), 'x')`); err != nil {
 		t.Fatal(err)
@@ -143,7 +142,7 @@ func TestAccountsWithData(t *testing.T) {
 	for _, n := range rowsOf(t, st, "full") {
 		all += n
 	}
-	// full is the account written for last: it is the first of the list, and
+	// full is the account written for last: it is the last of the list, and
 	// listed once.
 	full := func(t *testing.T, rows int) {
 		t.Helper()
@@ -157,8 +156,9 @@ func TestAccountsWithData(t *testing.T) {
 				times++
 			}
 		}
-		if times != 1 || got[0].UserID != "full" || got[0].Rows != int64(rows) || time.Since(got[0].LastActivity).Abs() > time.Minute {
-			t.Errorf("an account over many tables, with %d rows: listed %d times, first %+v", rows, times, got[0])
+		last := got[len(got)-1]
+		if times != 1 || last.UserID != "full" || last.Rows != int64(rows) || time.Since(last.LastActivity).Abs() > time.Minute {
+			t.Errorf("an account over many tables, with %d rows: listed %d times, last %+v", rows, times, last)
 		}
 	}
 	full(t, all)

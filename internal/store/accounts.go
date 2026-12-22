@@ -76,14 +76,16 @@ func (t accountTable) rows() string {
 	return "SELECT " + account + "::text AS account, count(*) AS n, max(" + t.at + ")::timestamptz AS at FROM " + from + " GROUP BY 1"
 }
 
-// accountsQuery is every account a table of accountTables has a row of.
+// accountsQuery is every account a table of accountTables has a row of, the
+// longest without activity first: a count that ends before it has asked for
+// every account has asked for those whose account is likeliest gone.
 func accountsQuery() string {
 	each := make([]string, len(accountTables))
 	for i, t := range accountTables {
 		each[i] = t.rows()
 	}
 	return `SELECT account, sum(n)::bigint, max(at) FROM (` + strings.Join(each, " UNION ALL ") + `) every
-		WHERE account <> '' GROUP BY account ORDER BY max(at) DESC, account`
+		WHERE account <> '' GROUP BY account ORDER BY max(at), account`
 }
 
 // AccountData is an account chino-api keeps rows of: its subject, how many
@@ -94,8 +96,8 @@ type AccountData struct {
 	LastActivity time.Time
 }
 
-// AccountsWithData is every account chino-api keeps a row of, the last
-// written for first. It changes nothing. A nil Store keeps none.
+// AccountsWithData is every account chino-api keeps a row of, the longest
+// without activity first. It changes nothing. A nil Store keeps none.
 func (s *Store) AccountsWithData(ctx context.Context) ([]AccountData, error) {
 	if s == nil || s.p == nil {
 		return nil, nil

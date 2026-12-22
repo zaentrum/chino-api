@@ -186,7 +186,8 @@ func askGone(ctx context.Context, pc *portal.Client, token string, accounts []st
 }
 
 // countOf is the numbers and lists of what was found of accounts, in their
-// order: the last written for first, so that a list that is cut keeps those.
+// order: the longest without activity first, so that a list that is cut keeps
+// those, and leaves out the latest.
 func countOf(accounts []store.AccountData, states []accountState) goneCount {
 	c := goneCount{Accounts: len(accounts), GoneAccounts: []countedAccount{}, UnknownAccounts: []countedAccount{}}
 	list := func(to *[]countedAccount, a store.AccountData) {

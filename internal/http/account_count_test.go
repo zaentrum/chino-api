@@ -32,13 +32,13 @@ func counting(t *testing.T, pa *accountsPortal, st *store.Store) (http.Handler, 
 	return h, http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "boss", "chino", realm("zaentrum-admin"))}}
 }
 
-// accountsOf gives each of subs two rows, each account written for later than
-// the one after it, so that a count asks for them in subs' order.
+// accountsOf gives each of subs two rows, each account written for earlier
+// than the one after it, so that a count asks for them in subs' order.
 func accountsOf(t *testing.T, st *store.Store, dsn string, subs ...string) {
 	t.Helper()
 	for i, sub := range subs {
 		person64(t, st, sub)
-		at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Hour)
+		at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Hour)
 		sqlIn(t, dsn, `UPDATE playback_progress SET updated_at = $2 WHERE user_id = $1`, sub, at.Add(-time.Minute))
 		sqlIn(t, dsn, `UPDATE likes SET liked_at = $2 WHERE user_id = $1`, sub, at)
 	}
@@ -332,8 +332,46 @@ func TestACountWhereThereCanBeNone(t *testing.T) {
 	}
 }
 
-// A list names goneListed accounts at most, the last written for; the numbers
-// count them all.
+// A count that ends early has asked for the accounts longest without activity:
+// they are asked for first, whatever their ids and however they were stored.
+func TestACountAsksTheLongestWithoutActivityFirst(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	// Neither their ids nor the order they are stored in is that of their
+	// activity.
+	for _, a := range []struct{ sub, last string }{
+		{"a-yesterday", "2026-12-21"},
+		{"b-two-years-ago", "2024-12-22"},
+		{"c-last-month", "2026-11-22"},
+		{"d-last-year", "2025-12-22"},
+	} {
+		person64(t, st, a.sub)
+		sqlIn(t, dsn, `UPDATE playback_progress SET updated_at = $2 WHERE user_id = $1`, a.sub, a.last)
+		sqlIn(t, dsn, `UPDATE likes SET liked_at = $2 WHERE user_id = $1`, a.sub, a.last)
+	}
+	defer func(n int) { goneAsks = n }(goneAsks)
+	goneAsks = 1
+	pa := newAccountsPortal(t, func(sub string) (int, string) {
+		if sub == "c-last-month" {
+			return http.StatusServiceUnavailable, ""
+		}
+		return gone64(sub)
+	})
+	h, admin := counting(t, pa, st)
+	v := counted(t, h, admin)
+	if got, want := numbers(v), "complete=false accounts=4 there=0 gone=2 unknown=1 notAsked=1"; got != want {
+		t.Errorf("%s\nwant %s", got, want)
+	}
+	oldest := []string{"b-two-years-ago", "d-last-year", "c-last-month"}
+	if asked := pa.take(); !slices.Equal(asked, oldest) {
+		t.Errorf("asked about %v, want %v", asked, oldest)
+	}
+	if got := subs(t, v, "goneAccounts"); !slices.Equal(got, oldest[:2]) {
+		t.Errorf("gone: %v", got)
+	}
+}
+
+// A list names goneListed accounts at most, the longest without activity; the
+// numbers count them all.
 func TestTheListsOfACountAreCut(t *testing.T) {
 	st, dsn := testStoreAt(t)
 	accountsOf(t, st, dsn, numbered("gone", 5)...)
