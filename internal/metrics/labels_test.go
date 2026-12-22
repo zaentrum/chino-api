@@ -78,9 +78,9 @@ func TestTheSeriesStayBounded(t *testing.T) {
 	for i := -200_000; i <= 20_000; i++ {
 		OnPlayerEvent("media_error", map[string]any{"name": fmt.Sprint(i)}, "")
 	}
-	// 100 of AVPlayer's form, Shaka's 172 numbers, unknown.
-	if got := seriesIn(t, MediaErrors); got != 100+172+1 {
-		t.Errorf("%d series after every number, want %d", got, 100+172+1)
+	// 100 of AVPlayer's form, Shaka's 165 numbers, unknown.
+	if got := seriesIn(t, MediaErrors); got != 100+165+1 {
+		t.Errorf("%d series after every number, want %d", got, 100+165+1)
 	}
 	if got, max := len(qualities)+len(playModes), 28; got != max {
 		t.Errorf("%d qualities, want %d", got, max)
