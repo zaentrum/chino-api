@@ -406,6 +406,16 @@ kinds, the answer is `502` and nothing of the list. A capped viewer's lists by k
 leave out what the cap does not allow, as its lists do. `GET /api/config`
 says `features.watchlist_kinds` where the account keeps the setting.
 
+### A list refused
+
+Creating a list (`POST /api/v1/me/watchlists`) or renaming one (`PATCH
+/api/v1/me/watchlists/{listId}`) answers `409` with a code, the value its
+sentence needs and a line for the log (change 16.C24):
+`{"error": "list_name_taken", "values": {"name": "…"}, "detail": "name exists"}`
+where another of the person's lists has the name, and, creating one,
+`{"error": "list_limit", "values": {"limit": 50}, "detail": "too many lists"}`.
+The other refusals of the lists stay a line of plain text.
+
 ### Notices
 
 An addon can tell one person something — "your title is ready". portal-api

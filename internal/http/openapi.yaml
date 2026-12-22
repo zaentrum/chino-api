@@ -1312,7 +1312,18 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/AccountBusy" }
         "409":
-          description: Too many lists (max 50) or case-insensitive duplicate name
+          description: >-
+            list_name_taken, with values.name: a list of the caller's has the
+            name, whatever its case. list_limit, with values.limit: the caller
+            has as many lists as an account can have (50).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListRefusal" }
+              examples:
+                list_name_taken:
+                  value: { error: list_name_taken, values: { name: Sunday nights }, detail: name exists }
+                list_limit:
+                  value: { error: list_limit, values: { limit: 50 }, detail: too many lists }
   /v1/me/watchlists/memberships:
     get:
       summary: Which of the caller's lists each item belongs to
@@ -1414,7 +1425,13 @@ paths:
         "404":
           description: Not the caller's list
         "409":
-          description: Case-insensitive duplicate name
+          description: >-
+            list_name_taken, with values.name: another list of the caller's has
+            the name, whatever its case.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListRefusal" }
+              example: { error: list_name_taken, values: { name: Sunday nights }, detail: name exists }
     delete:
       summary: Delete a list (cascades its items)
       security: [{ bearerAuth: [] }]
@@ -3416,6 +3433,18 @@ components:
           description: setting_unknown alone; the other codes send none
           properties:
             name: { type: string, description: The field the store does not keep }
+        detail: { type: string }
+    ListRefusal:
+      type: object
+      required: [error, values, detail]
+      description: ADR-0023, part 4, as SettingRefusal
+      properties:
+        error: { type: string, enum: [list_name_taken, list_limit] }
+        values:
+          type: object
+          properties:
+            name: { type: string, description: "list_name_taken: the name, trimmed" }
+            limit: { type: integer, description: "list_limit: the lists an account can have" }
         detail: { type: string }
     WatchedOnRefusal:
       type: object

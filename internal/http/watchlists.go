@@ -159,15 +159,27 @@ func listError(w http.ResponseWriter, r *http.Request, err error) bool {
 	case errors.Is(err, store.ErrListNotFound):
 		http.Error(w, "list not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrListLimit):
-		http.Error(w, "too many lists", http.StatusConflict)
-	case errors.Is(err, store.ErrDuplicateName):
-		http.Error(w, "name exists", http.StatusConflict)
+		// The detail is the line this was answered with before the code: an
+		// app of before reads it for a word.
+		writeJSON(w, http.StatusConflict, codeAnswer{Error: "list_limit",
+			Values: map[string]any{"limit": store.MaxListsPerUser}, Detail: "too many lists"})
 	case errors.Is(err, store.ErrCannotDeleteDefault):
 		http.Error(w, "cannot delete default", http.StatusConflict)
 	default:
 		storeFailed(w, r, err)
 	}
 	return true
+}
+
+// namedListError is listError for a request that names a list name: one
+// another list of the person's has is 409 list_name_taken, with the name.
+func namedListError(w http.ResponseWriter, r *http.Request, err error, name string) bool {
+	if errors.Is(err, store.ErrDuplicateName) {
+		writeJSON(w, http.StatusConflict, codeAnswer{Error: "list_name_taken",
+			Values: map[string]any{"name": name}, Detail: "name exists"})
+		return true
+	}
+	return listError(w, r, err)
 }
 
 // listWatchlists -> GET /me/watchlists. Default list first, then others
@@ -271,7 +283,7 @@ func createWatchlist(st *store.Store) http.HandlerFunc {
 			return
 		}
 		row, err := st.CreateWatchlist(r.Context(), userID, name)
-		if listError(w, r, err) {
+		if namedListError(w, r, err, name) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, toWatchlistJSON(row))
@@ -301,7 +313,7 @@ func renameWatchlist(st *store.Store) http.HandlerFunc {
 			return
 		}
 		row, err := st.RenameWatchlist(r.Context(), userID, listID, name)
-		if listError(w, r, err) {
+		if namedListError(w, r, err, name) {
 			return
 		}
 		writeJSON(w, http.StatusOK, toWatchlistJSON(row))

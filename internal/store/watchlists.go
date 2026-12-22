@@ -30,9 +30,9 @@ var (
 	ErrListNotFound        = errors.New("list not found")
 )
 
-// maxListsPerUser caps how many lists a single subject may own. Matches
-// the frozen API contract (50 → 409 "too many lists").
-const maxListsPerUser = 50
+// MaxListsPerUser caps how many lists a single subject may own. Matches
+// the frozen API contract (50 → 409 list_limit).
+const MaxListsPerUser = 50
 
 // defaultListName is the name every user's lazily-created default list
 // carries. The contract pins this exact string.
@@ -173,7 +173,7 @@ func (s *Store) CreateWatchlist(ctx context.Context, userID, name string) (Watch
 			`SELECT COUNT(*) FROM watchlists WHERE user_id = $1`, userID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= maxListsPerUser {
+		if count >= MaxListsPerUser {
 			return ErrListLimit
 		}
 		dup, err := nameExists(ctx, tx, userID, name, "")
