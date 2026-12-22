@@ -513,7 +513,9 @@ paths:
           description: >-
             Refused, and nothing changed. setting_unknown: a field the store
             does not keep, named in values.name (the first such field, in the
-            order of their names). watchlist_by_kind_invalid: a value of
+            order of their names). language_invalid: a value of language that
+            is neither null nor a BCP 47 tag of at most 35 characters.
+            watchlist_by_kind_invalid: a value of
             watchlist_by_kind that is neither true, false nor null.
             home_rows_hidden_invalid: a value of home_rows_hidden that is
             not an object of add and remove, each a list of ids of home's rows (a
@@ -528,6 +530,8 @@ paths:
               examples:
                 setting_unknown:
                   value: { error: setting_unknown, values: { name: theme }, detail: the settings store keeps no such field }
+                language_invalid:
+                  value: { error: language_invalid, detail: "language takes a language tag of at most 35 characters, or null" }
                 watchlist_by_kind_invalid:
                   value: { error: watchlist_by_kind_invalid, detail: "watchlist_by_kind takes true, false or null" }
                 home_rows_hidden_invalid:
@@ -2851,7 +2855,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, feedback, downloads, watchlist_kinds, home_rows, extensions]
+          required: [browse_filters, feedback, downloads, watchlist_kinds, home_rows, language, extensions]
           properties:
             browse_filters:
               type: boolean
@@ -2888,6 +2892,13 @@ components:
                 /api/v1/me/settings, home_rows_hidden): true on a server with a
                 database and sign-in on. False, a client leaves the home group out
                 of settings and shows every row.
+            language:
+              type: boolean
+              description: >-
+                The account keeps the language chosen for the apps (GET and PATCH
+                /api/v1/me/settings, language): true on a server with a database
+                and sign-in on. False, or absent on an older server, an app keeps
+                the choice on the device.
             extensions:
               type: boolean
               description: >-
@@ -3337,8 +3348,14 @@ components:
             series: { type: integer, description: series, episodes and every other kind, example: 3 }
     Settings:
       type: object
-      required: [watchlist_by_kind, home_rows_hidden]
+      required: [language, watchlist_by_kind, home_rows_hidden]
       properties:
+        language:
+          type: string
+          nullable: true
+          maxLength: 35
+          description: The BCP 47 tag of the language chosen for the apps; null while nothing is chosen
+          example: de-CH
         watchlist_by_kind:
           type: boolean
           description: Whether every list shows its movies and its shows apart; false while nothing is set
@@ -3353,6 +3370,13 @@ components:
       type: object
       additionalProperties: false
       properties:
+        language:
+          type: string
+          nullable: true
+          maxLength: 35
+          description: >-
+            A BCP 47 tag (de, de-CH, zh-Hans), kept as sent, also one no app
+            has yet; null clears the choice
         watchlist_by_kind:
           type: boolean
           nullable: true
@@ -3386,10 +3410,10 @@ components:
         a line of English for the log and for details, never a sentence for
         a person. A code that needs no values sends no values.
       properties:
-        error: { type: string, enum: [setting_unknown, watchlist_by_kind_invalid, home_rows_hidden_invalid] }
+        error: { type: string, enum: [setting_unknown, language_invalid, watchlist_by_kind_invalid, home_rows_hidden_invalid] }
         values:
           type: object
-          description: setting_unknown alone; watchlist_by_kind_invalid and home_rows_hidden_invalid send none
+          description: setting_unknown alone; the other codes send none
           properties:
             name: { type: string, description: The field the store does not keep }
         detail: { type: string }

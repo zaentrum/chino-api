@@ -57,7 +57,9 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters func() bool)
 			// database, or with sign-in off, nothing is kept, and a client
 			// leaves the setting out. home_rows: the account keeps the home rows it
 			// switched off (home_rows_hidden, change 16.C28), true where the
-			// settings store is kept, as for watchlist_kinds. extensions: the platform serves what
+			// settings store is kept, as for watchlist_kinds. language: the account
+			// keeps the language chosen for the apps (language, change 16.C24),
+			// true where the settings store is kept. extensions: the platform serves what
 			// its addons add to the apps, at
 			// /api/portal/contributions/chino (EXTENSIONS_ENABLED); a client
 			// asks nothing of a server where it is false. browse_filters:
@@ -71,6 +73,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters func() bool)
 				"downloads":       cfg.DownloadsEnabled,
 				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,
 				"home_rows":       keepsSettings && cfg.OIDCEnabled,
+				"language":        keepsSettings && cfg.OIDCEnabled,
 				"extensions":      cfg.ExtensionsEnabled,
 			},
 		}

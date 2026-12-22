@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 
 	"github.com/zaentrum/chino-api/internal/auth"
@@ -15,7 +16,9 @@ import (
 // The settings an account keeps on the server, the same on every device it
 // signs in on, in one store: GET and PATCH /api/v1/me/settings, by the
 // person's subject, deleted with the rest of their data (DELETE /api/v1/me).
-// It answers the fields it keeps: watchlist_by_kind, whether every list shows
+// It answers the fields it keeps: language, the BCP 47 tag of the language
+// the person chose for the apps, null while nothing is chosen (change
+// 16.C24); watchlist_by_kind, whether every list shows
 // its movies and its shows apart (the lists by kind, watchlists.go), and
 // home_rows_hidden, the ids of the home rows the person switched off (change
 // 16.C28; store.HomeRows names the ids).
@@ -29,8 +32,26 @@ import (
 // is refused.
 const maxSettingsBody = 4096
 
+// maxLanguageTag is the longest language tag kept, in characters.
+const maxLanguageTag = 35
+
+// languageTag is the syntax of a BCP 47 language tag (RFC 5646, 2.1): a
+// language with its script, region, variants, extensions and private use,
+// each where it has one, or private use alone. Which subtags are registered
+// is not asked: a tag no app has yet is kept too. The irregular tags of
+// before the syntax (i-klingon, en-GB-oed) are not of it.
+var languageTag = regexp.MustCompile(`^(?:` +
+	`(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8})` +
+	`(?:-[A-Za-z]{4})?` +
+	`(?:-(?:[A-Za-z]{2}|[0-9]{3}))?` +
+	`(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*` +
+	`(?:-[0-9A-WYZa-wyz](?:-[A-Za-z0-9]{2,8})+)*` +
+	`(?:-[Xx](?:-[A-Za-z0-9]{1,8})+)?` +
+	`|[Xx](?:-[A-Za-z0-9]{1,8})+)$`)
+
 // settingsJSON is the settings as the store answers them.
 type settingsJSON struct {
+	Language        *string  `json:"language"`
 	WatchlistByKind bool     `json:"watchlist_by_kind"`
 	HomeRowsHidden  []string `json:"home_rows_hidden"`
 }
@@ -40,7 +61,11 @@ func toSettingsJSON(s store.Settings) settingsJSON {
 	if hidden == nil {
 		hidden = []string{}
 	}
-	return settingsJSON{WatchlistByKind: s.WatchlistByKind, HomeRowsHidden: hidden}
+	out := settingsJSON{WatchlistByKind: s.WatchlistByKind, HomeRowsHidden: hidden}
+	if s.Language != "" {
+		out.Language = &s.Language
+	}
+	return out
 }
 
 // codeAnswer is a refusal in the form of ADR-0023, part 4: the case's code,
@@ -70,7 +95,8 @@ func getSettings(st *store.Store) http.HandlerFunc {
 	}
 }
 
-// patchSettings -> PATCH /me/settings {"watchlist_by_kind": true|false|null,
+// patchSettings -> PATCH /me/settings {"language": tag|null,
+// "watchlist_by_kind": true|false|null,
 // "home_rows_hidden": {"add": [row ids], "remove": [row ids]}}.
 // 200 with the settings as kept. Without a database, where nothing is kept,
 // a change the store takes is answered as creating, renaming or deleting a
@@ -149,6 +175,18 @@ func settingsChange(body map[string]json.RawMessage) (store.SettingsChange, *cod
 	var change store.SettingsChange
 	for _, name := range slices.Sorted(maps.Keys(body)) {
 		switch name {
+		case "language":
+			var tag *string
+			if err := json.Unmarshal(body[name], &tag); err != nil ||
+				tag != nil && (len(*tag) > maxLanguageTag || !languageTag.MatchString(*tag)) {
+				return store.SettingsChange{}, &codeAnswer{Error: "language_invalid",
+					Detail: "language takes a language tag of at most 35 characters, or null"}
+			}
+			// null clears the choice.
+			if tag == nil {
+				tag = new(string)
+			}
+			change.Language = tag
 		case "watchlist_by_kind":
 			var on *bool
 			if err := json.Unmarshal(body[name], &on); err != nil {

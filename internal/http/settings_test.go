@@ -24,15 +24,15 @@ const settingsRoute = "/api/v1/me/settings"
 const (
 	unknownTheme   = `{"error":"setting_unknown","values":{"name":"theme"},"detail":"the settings store keeps no such field"}` + "\n"
 	byKindInvalid  = `{"error":"watchlist_by_kind_invalid","detail":"watchlist_by_kind takes true, false or null"}` + "\n"
-	settingsOff    = `{"watchlist_by_kind":false,"home_rows_hidden":[]}` + "\n"
-	settingsByKind = `{"watchlist_by_kind":true,"home_rows_hidden":[]}` + "\n"
+	settingsOff    = `{"language":null,"watchlist_by_kind":false,"home_rows_hidden":[]}` + "\n"
+	settingsByKind = `{"language":null,"watchlist_by_kind":true,"home_rows_hidden":[]}` + "\n"
 	homeInvalid    = `{"error":"home_rows_hidden_invalid","detail":"home_rows_hidden takes {\"add\": [home row ids], \"remove\": [home row ids]}"}` + "\n"
 )
 
 // settingsWith is the settings as the store answers them with by-kind as
 // given and the home rows hidden that are listed (ids, as JSON text).
 func settingsWith(byKind bool, hidden string) string {
-	return fmt.Sprintf(`{"watchlist_by_kind":%v,"home_rows_hidden":[%s]}`+"\n", byKind, hidden)
+	return fmt.Sprintf(`{"language":null,"watchlist_by_kind":%v,"home_rows_hidden":[%s]}`+"\n", byKind, hidden)
 }
 
 // settingsCase is a request of the settings store and the answer it gets.
@@ -77,8 +77,6 @@ func Test16C25TheSettingsStoreRefusesWhatItDoesNotKeep(t *testing.T) {
 	bearer := bearerWith(t, is, "viewer-1", nil)
 	checkSettings(t, h, bearer, []settingsCase{
 		{"a field the store does not keep", http.MethodPatch, `{"theme":"dark"}`, http.StatusBadRequest, unknownTheme},
-		{"the app's language, not kept yet", http.MethodPatch, `{"language":"de"}`, http.StatusBadRequest,
-			`{"error":"setting_unknown","values":{"name":"language"},"detail":"the settings store keeps no such field"}` + "\n"},
 		{"two it does not keep: the first by name", http.MethodPatch, `{"zoom":2,"autoplay":true}`, http.StatusBadRequest,
 			`{"error":"setting_unknown","values":{"name":"autoplay"},"detail":"the settings store keeps no such field"}` + "\n"},
 		{"one it does not keep, before a value refused by name", http.MethodPatch, `{"watchlist_by_kind":"off","theme":"dark"}`,
@@ -362,7 +360,7 @@ func Test16C25OpenAPIListsTheSettingsCodes(t *testing.T) {
 			t.Errorf("/v1/me/settings in openapi.yaml does not say %q", want)
 		}
 	}
-	if refusal := yamlBlock(doc, "    SettingRefusal:"); !strings.Contains(refusal, "enum: [setting_unknown, watchlist_by_kind_invalid, home_rows_hidden_invalid]") {
+	if refusal := yamlBlock(doc, "    SettingRefusal:"); !strings.Contains(refusal, "enum: [setting_unknown, language_invalid, watchlist_by_kind_invalid, home_rows_hidden_invalid]") {
 		t.Errorf("SettingRefusal does not list both codes:\n%s", refusal)
 	}
 	if list := yamlBlock(doc, "  /v1/me/watchlists/{listId}:"); !strings.Contains(list, "name: kind") || !strings.Contains(list, "enum: [movie, series]") {

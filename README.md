@@ -244,12 +244,15 @@ signed in to a deleted account elsewhere signs it out on `401`
 ### The account's settings
 
 `GET /api/v1/me/settings` answers the settings the account keeps, the same on
-every device it signs in on: `{"watchlist_by_kind": false, "home_rows_hidden": []}`,
-whether every list shows its movies and its shows apart, `false` while nothing
+every device it signs in on: `{"language": null, "watchlist_by_kind": false, "home_rows_hidden": []}`:
+the language chosen for the apps (change 16.C24), `null` while nothing is
+chosen; whether every list shows its movies and its shows apart, `false` while nothing
 is set, and the rows of home the person switched off (change 16.C28), by id:
 `continue-watching`, `next-up`, `recently-added-movies`, `recently-added-shows`,
 `top-rated`; empty, which it is while nothing is set, shows every row.
-`PATCH /api/v1/me/settings` with `{"watchlist_by_kind": true}` sets it and
+`PATCH /api/v1/me/settings` with `{"language": "de-CH"}` keeps any BCP 47 tag of
+at most 35 characters, also one no app has yet, and `null` clears it. With
+`{"watchlist_by_kind": true}` it sets that and
 answers the settings as kept; `null` puts it back to `false`. `{"home_rows_hidden":
 {"add": ["next-up"], "remove": ["top-rated"]}}` sends the rows a device changed
 and no others: the server applies them to the list it holds, so a change made on
@@ -265,6 +268,7 @@ line for the log; a code that needs no values sends no `values`:
 | Answer | When |
 |---|---|
 | `{"error": "setting_unknown", "values": {"name": "…"}, "detail": "…"}` | a field the store does not keep (the first such, by name) |
+| `{"error": "language_invalid", "detail": "…"}` | a value of `language` that is neither `null` nor a language tag of at most 35 characters |
 | `{"error": "watchlist_by_kind_invalid", "detail": "…"}` | a value of `watchlist_by_kind` that is neither `true`, `false` nor `null` |
 | `{"error": "home_rows_hidden_invalid", "detail": "…"}` | a value of `home_rows_hidden` that is not an object of `add` and `remove`, each a list of the ids above (a plain list and `null` are not), or an id in both |
 | `bad json`, as plain text | a body that is no JSON object: one that names a field twice, has more than white space after the object, or is longer than 4096 bytes, too |
@@ -272,10 +276,10 @@ line for the log; a code that needs no values sends no `values`:
 Without a database nothing is kept: the settings answer their first values, a
 `PATCH` the store takes answers `404` `list not found`, as creating, renaming
 or deleting a list answers without one, and `GET /api/config` says
-`features.watchlist_kinds: false` and `features.home_rows: false`, so the apps
-leave the settings out. With
+`features.watchlist_kinds`, `features.home_rows` and `features.language` as
+`false`, so the apps leave the settings out or keep them on the device. With
 sign-in off (`OIDC_ENABLED=false`) a request has no account: the routes
-answer `401`, and `features.watchlist_kinds` and `features.home_rows` are `false`
+answer `401`, and those three features are `false`
 as well. The apps offer the home group of settings where `features.home_rows` is true.
 
 ### The account lock

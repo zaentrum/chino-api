@@ -15,6 +15,9 @@ import (
 
 // Settings are an account's settings, as the store keeps them.
 type Settings struct {
+	// Language is the BCP 47 tag of the language the person chose for the
+	// apps; "" while nothing is chosen.
+	Language string
 	// WatchlistByKind is whether every list shows its movies and its shows
 	// apart; false at first.
 	WatchlistByKind bool
@@ -36,6 +39,8 @@ var HomeRows = []string{
 // SettingsChange is what one request changes of an account's settings: a
 // field left nil stays as it is.
 type SettingsChange struct {
+	// Language is the tag chosen; a pointer to "" clears the choice.
+	Language        *string
 	WatchlistByKind *bool
 	// HomeRows changes the switched-off home rows by the rows a device
 	// changed, applied to the list the store holds.
@@ -56,8 +61,8 @@ func (s *Store) GetSettings(ctx context.Context, userID string) (Settings, error
 	}
 	var out Settings
 	err := s.p.QueryRow(ctx,
-		`SELECT watchlist_by_kind, home_rows_hidden FROM account_settings WHERE user_id = $1`,
-		userID).Scan(&out.WatchlistByKind, &out.HomeRowsHidden)
+		`SELECT COALESCE(language, ''), watchlist_by_kind, home_rows_hidden FROM account_settings WHERE user_id = $1`,
+		userID).Scan(&out.Language, &out.WatchlistByKind, &out.HomeRowsHidden)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Settings{}, nil
 	}
@@ -78,10 +83,10 @@ func (s *Store) ChangeSettings(ctx context.Context, userID string, change Settin
 	}
 	var out Settings
 	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
-		if change.WatchlistByKind == nil && change.HomeRows == nil {
+		if change.Language == nil && change.WatchlistByKind == nil && change.HomeRows == nil {
 			err := tx.QueryRow(ctx,
-				`SELECT watchlist_by_kind, home_rows_hidden FROM account_settings WHERE user_id = $1`,
-				userID).Scan(&out.WatchlistByKind, &out.HomeRowsHidden)
+				`SELECT COALESCE(language, ''), watchlist_by_kind, home_rows_hidden FROM account_settings WHERE user_id = $1`,
+				userID).Scan(&out.Language, &out.WatchlistByKind, &out.HomeRowsHidden)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -99,19 +104,20 @@ func (s *Store) ChangeSettings(ctx context.Context, userID string, change Settin
 			remove = append(remove, change.HomeRows.Remove...)
 		}
 		return tx.QueryRow(ctx,
-			`INSERT INTO account_settings (user_id, watchlist_by_kind, home_rows_hidden, updated_at)
-			 VALUES ($1, COALESCE($2::boolean, false),
+			`INSERT INTO account_settings (user_id, language, watchlist_by_kind, home_rows_hidden, updated_at)
+			 VALUES ($1, NULLIF($7::text, ''), COALESCE($2::boolean, false),
 			   (SELECT COALESCE(array_agg(r ORDER BY o), '{}') FROM unnest($6::text[]) WITH ORDINALITY AS u(r, o)
 			     WHERE r = ANY($4::text[]) AND NOT r = ANY($5::text[])), now())
 			 ON CONFLICT (user_id) DO UPDATE
-			   SET watchlist_by_kind = COALESCE($2::boolean, account_settings.watchlist_by_kind),
+			   SET language          = CASE WHEN $7::text IS NULL THEN account_settings.language ELSE NULLIF($7::text, '') END,
+			       watchlist_by_kind = COALESCE($2::boolean, account_settings.watchlist_by_kind),
 			       home_rows_hidden  = CASE WHEN $3::boolean THEN
 			         (SELECT COALESCE(array_agg(r ORDER BY o), '{}') FROM unnest($6::text[]) WITH ORDINALITY AS u(r, o)
 			           WHERE (r = ANY(account_settings.home_rows_hidden) OR r = ANY($4::text[])) AND NOT r = ANY($5::text[]))
 			         ELSE account_settings.home_rows_hidden END,
 			       updated_at        = now()
-			 RETURNING watchlist_by_kind, home_rows_hidden`,
-			userID, change.WatchlistByKind, changed, add, remove, HomeRows).Scan(&out.WatchlistByKind, &out.HomeRowsHidden)
+			 RETURNING COALESCE(language, ''), watchlist_by_kind, home_rows_hidden`,
+			userID, change.WatchlistByKind, changed, add, remove, HomeRows, change.Language).Scan(&out.Language, &out.WatchlistByKind, &out.HomeRowsHidden)
 	})
 	if err != nil {
 		return Settings{}, err
