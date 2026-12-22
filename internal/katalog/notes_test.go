@@ -10,17 +10,18 @@ import (
 	"time"
 )
 
-// noteCatalog is a katalog-api that answers theirs for every question, once
-// hold lets it, counting them.
+// noteCatalog is a katalog-api that answers theirs, as it was when asked, once
+// hold lets it, counting the questions.
 func noteCatalog(t *testing.T, theirs *atomic.Bool, hold <-chan struct{}) (*Client, *atomic.Int32) {
 	t.Helper()
 	questions := &atomic.Int32{}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		yes := theirs.Load()
 		questions.Add(1)
 		if hold != nil {
 			<-hold
 		}
-		if theirs.Load() {
+		if yes {
 			_, _ = w.Write([]byte(`{"ids":["a"]}`))
 			return
 		}
@@ -105,6 +106,87 @@ func TestANoteIsAskedOnceForEveryStream(t *testing.T) {
 	others.Wait()
 	if yes.Load() != 20 || questions.Load() != 1 {
 		t.Errorf("%d of 20 streams were answered yes, after %d questions; want 20 after 1", yes.Load(), questions.Load())
+	}
+}
+
+// reaches says whether n questions were asked, waiting a few seconds for them.
+func reaches(questions *atomic.Int32, n int32) bool {
+	late := time.After(3 * time.Second)
+	for questions.Load() < n {
+		select {
+		case <-late:
+			return false
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return true
+}
+
+// A note published after a question went out is not answered by it: the title
+// may have become theirs in between.
+func TestALaterNoteDoesNotJoinAnOlderQuestion(t *testing.T) {
+	var theirs atomic.Bool
+	hold := make(chan struct{})
+	c, questions := noteCatalog(t, &theirs, hold)
+	ask := func() <-chan bool {
+		since, answer := time.Now(), make(chan bool, 1)
+		go func() {
+			ok, err := c.VisibleSince(context.Background(), cappedAt(12), "a", since)
+			answer <- ok && err == nil
+		}()
+		return answer
+	}
+	older := ask()
+	if !reaches(questions, 1) {
+		t.Fatal("not asked")
+	}
+	theirs.Store(true)
+	later := ask()
+	asked := reaches(questions, 2)
+	close(hold)
+	if was, is := <-older, <-later; !asked || was || !is {
+		t.Errorf("asked anew: %v; the older note %v, the later %v; want the later one asked anew and yes", asked, was, is)
+	}
+}
+
+// An answer that comes late is not kept over one asked since.
+func TestAnOlderAnswerDoesNotOverwriteANewerOne(t *testing.T) {
+	var theirs atomic.Bool
+	questions := &atomic.Int32{}
+	release := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		yes := theirs.Load()
+		if questions.Add(1) == 1 {
+			<-release
+		}
+		if yes {
+			_, _ = w.Write([]byte(`{"ids":["a"]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ids":[]}`))
+	}))
+	t.Cleanup(up.Close)
+	c := New(up.URL)
+	ctx := context.Background()
+	older := make(chan error, 1)
+	go func() {
+		_, err := c.VisibleSince(ctx, cappedAt(12), "a", time.Now())
+		older <- err
+	}()
+	if !reaches(questions, 1) {
+		t.Fatal("not asked")
+	}
+	// The title's routes ask meanwhile, and keep what they are told.
+	theirs.Store(true)
+	if ok, err := c.VisibleOne(ctx, cappedAt(12), "a"); !ok || err != nil {
+		t.Fatalf("meanwhile: %v %v", ok, err)
+	}
+	close(release)
+	if err := <-older; err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := c.VisibleOne(ctx, cappedAt(12), "a"); !ok || err != nil || questions.Load() != 2 {
+		t.Errorf("after the late answer: %v %v after %d questions, want yes after 2", ok, err, questions.Load())
 	}
 }
 

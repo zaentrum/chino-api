@@ -2,6 +2,7 @@ package katalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -235,6 +236,49 @@ func TestCallsAtOnceAskOnceBetweenThem(t *testing.T) {
 			t.Errorf("failing %v: asked %d times, want once", fails, n)
 		}
 		up.Close()
+	}
+}
+
+// A call that goes while its question is out is no failure of the catalog's:
+// one waiting for the turn asks for itself.
+func TestACallThatGoesDoesNotFailTheWaitingOne(t *testing.T) {
+	var questions atomic.Int32
+	asked, release := make(chan struct{}, 1), make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if questions.Add(1) == 1 {
+			asked <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		_, _ = w.Write([]byte(`{"ids":["a"]}`))
+	}))
+	t.Cleanup(up.Close)
+	t.Cleanup(func() { close(release) })
+	c := New(up.URL)
+
+	gone, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.VisibleList(gone, cappedAt(12), []string{"a", "b"})
+		first <- err
+	}()
+	<-asked
+	w := &waited{Context: context.Background(), waiting: make(chan struct{})}
+	second := make(chan string, 1)
+	go func() {
+		got, err := c.VisibleList(w, cappedAt(12), []string{"a", "b"})
+		second <- fmt.Sprintf("%q %v", got, err)
+	}()
+	<-w.waiting
+	cancel()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("the call that went: %v", err)
+	}
+	if got := <-second; got != `["a"] <nil>` {
+		t.Errorf("the call that waited: %s", got)
 	}
 }
 
