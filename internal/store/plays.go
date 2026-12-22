@@ -37,6 +37,12 @@ const (
 	// PlaySweepEvery is how often SweepPlaySessions runs, besides at the
 	// start.
 	PlaySweepEvery = time.Hour
+	// MaxDownloadSessions is how many sessions of the kind download an
+	// account has alive at once. A device has one at a time, so it is how
+	// many of the account's phones and tablets take titles along at once,
+	// with room for one that was never closed: that one holds its place for
+	// up to PlaySessionTTL, as a download sends no beat.
+	MaxDownloadSessions = 5
 )
 
 // The kinds of a session.
@@ -81,7 +87,7 @@ type PlayOpening struct {
 	// MaxHeight is the highest quality the person plays; nil for no limit.
 	MaxHeight *int
 	// MaxStreams is how many streams the person plays at once; nil for no
-	// limit. A download's opening is held to none.
+	// limit. A download's opening is held to MaxDownloadSessions instead.
 	MaxStreams *int
 }
 
@@ -127,16 +133,21 @@ func playSessions(ctx context.Context, q interface {
 }
 
 // TooManyStreams refuses an opening of a person who is at their limit of
-// streams (P.C8; people.md, Streams at once). Streams are those that count,
-// newest first.
-type TooManyStreams struct{ Streams []PlaySession }
+// streams (P.C8; people.md, Streams at once), or, of a download, whose
+// account has MaxDownloadSessions. Limit is the one reached; Streams are
+// those that count, newest first.
+type TooManyStreams struct {
+	Limit   int
+	Streams []PlaySession
+}
 
 func (*TooManyStreams) Error() string {
-	return "the person plays as many streams at once as they may"
+	return "the person has as many streams or downloads at once as they may"
 }
 
 // PlayBeat is what a beat says of its session; a field that is nil was not
-// said. A beat that names a title names its extra too, or none.
+// said. A beat that names a title names its extra too, or none; a download's
+// session keeps the title it was opened for, which its pass is for alone.
 type PlayBeat struct {
 	State       *string
 	ItemID      *string
@@ -195,12 +206,13 @@ const playLock = `SELECT pg_advisory_xact_lock(hashtextextended('play:' || $1, 0
 // that follows reads each as that left it, and none changes under it.
 const holdOpen = `SELECT id FROM play_sessions WHERE user_id = $1 AND ended_at IS NULL ORDER BY id FOR UPDATE`
 
-// streamsElsewhere are the streams of userID's that count against the limit
-// of an opening on the device deviceID: those that are alive, of the kinds
-// play and zap, paused ones among them, on other devices; newest first.
-func streamsElsewhere(ctx context.Context, tx pgx.Tx, userID, deviceID string) ([]PlaySession, error) {
+// streamsElsewhere are the sessions of userID's that count against the limit
+// of an opening on the device deviceID: those that are alive on other
+// devices, newest first; of the kinds play and zap, paused ones among them,
+// for a player's opening, and downloads for a download's.
+func streamsElsewhere(ctx context.Context, tx pgx.Tx, userID, deviceID string, download bool) ([]PlaySession, error) {
 	return playSessions(ctx, tx,
-		`user_id = $1 AND device_id <> $2 AND kind <> '`+PlayKindDownload+`' AND `+playAlive, userID, deviceID)
+		`user_id = $1 AND device_id <> $2 AND (kind = '`+PlayKindDownload+`') = $3 AND `+playAlive, userID, deviceID, download)
 }
 
 // ListPlaySessions are the sessions that are alive, of every account and of
@@ -283,8 +295,8 @@ func playAsked(ctx context.Context, tx pgx.Tx, userID string, o PlayOpening) (as
 // phone plays while it takes titles along. A player's opening that is late
 // (playAsked) is refused with ErrPlaySuperseded, and one of a person with
 // MaxStreams with *TooManyStreams where that many count already
-// (streamsElsewhere); then nothing is opened or ended. ErrAccountDeleted
-// once the account's deletion has begun.
+// (streamsElsewhere), as a download is at MaxDownloadSessions; then nothing
+// is opened or ended. ErrAccountDeleted once the account's deletion has begun.
 func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpening) (id string, expires time.Time, err error) {
 	if s == nil || s.p == nil {
 		return "", time.Time{}, ErrPlayNoDatabase
@@ -296,7 +308,8 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 	id = hex.EncodeToString(b[:])
 	limit := o.MaxStreams
 	if o.Kind == PlayKindDownload {
-		limit = nil
+		most := MaxDownloadSessions
+		limit = &most
 	}
 	var full *TooManyStreams
 	err = s.asAccount(ctx, userID, func(tx pgx.Tx) error {
@@ -323,7 +336,7 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 			}
 		}
 		if limit != nil {
-			streams, err := streamsElsewhere(ctx, tx, userID, o.DeviceID)
+			streams, err := streamsElsewhere(ctx, tx, userID, o.DeviceID, o.Kind == PlayKindDownload)
 			if err != nil {
 				return err
 			}
@@ -331,7 +344,7 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 				// No error here: the transaction commits, and with it what
 				// notAhead and runOut repaired. Rolled back, a clock set
 				// back would hold a gone player's place at every retry.
-				full = &TooManyStreams{Streams: streams}
+				full = &TooManyStreams{Limit: *limit, Streams: streams}
 				return nil
 			}
 		}
@@ -359,11 +372,11 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 	return id, expires, nil
 }
 
-// BeatPlaySession says userID's session id is alive, and what it plays: nil
-// where it is, and how it ended where it is not, which a beat does not
-// change. A session there is none of (deleted a day after its end, or
-// another person's) ran out. ErrAccountDeleted once the account's deletion
-// has begun.
+// BeatPlaySession says userID's session id is alive, and what it plays, but
+// for a download's title, which stays (PlayBeat): nil where it is, and how it
+// ended where it is not, which a beat does not change. A session there is
+// none of (deleted a day after its end, or another person's) ran out.
+// ErrAccountDeleted once the account's deletion has begun.
 func (s *Store) BeatPlaySession(ctx context.Context, userID, id string, b PlayBeat) (*PlayEnd, error) {
 	if s == nil || s.p == nil {
 		return nil, ErrPlayNoDatabase
@@ -373,8 +386,8 @@ func (s *Store) BeatPlaySession(ctx context.Context, userID, id string, b PlayBe
 		tag, err := tx.Exec(ctx,
 			`UPDATE play_sessions SET last_beat_at = now(),
 			   state = COALESCE($3, state),
-			   item_id = COALESCE($4, item_id),
-			   extra_id = CASE WHEN $4::text IS NULL THEN extra_id ELSE $5 END,
+			   item_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN item_id ELSE $4 END,
+			   extra_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN extra_id ELSE $5 END,
 			   position_sec = COALESCE($6, position_sec),
 			   height = COALESCE($7, height)
 			 WHERE id = $1 AND user_id = $2 AND `+playAlive,
