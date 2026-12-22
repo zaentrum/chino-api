@@ -442,6 +442,9 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// held to a capped viewer's cap by the title they belong to, as
 			// a subtitle is.
 			r.With(g.subtitle).Get("/play/subs/{id}.ass", proxyStyledSubtitle(streamKC))
+			// A VobSub subtitle's second file, its pictures, which the list
+			// names as pictures_url: held as its .vtt, the index, is.
+			r.With(g.subtitle).Get("/play/subs/{id}.sub", proxySubtitlePictures(streamKC))
 			for _, ext := range fontExtensions {
 				r.With(g.font).Get("/play/fonts/{id}."+ext, proxyFont(streamKC, ext))
 			}
@@ -764,6 +767,11 @@ func sidecarEntry(s katalog.Subtitle) katalog.Subtitle {
 	s.URL = "/api/v1/play/subs/" + s.ID + ".vtt"
 	if strings.EqualFold(s.Format, "srt") {
 		s.Format = "webvtt"
+	}
+	// A VobSub subtitle is two files: its index at the .vtt URL, as before,
+	// and its pictures.
+	if isVobSub(s) {
+		s.PicturesURL = "/api/v1/play/subs/" + s.ID + ".sub"
 	}
 	// A styled original is offered beside it, at its .ass URL, in a format
 	// chino-stream serves; the entry itself is as before.

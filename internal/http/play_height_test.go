@@ -51,7 +51,7 @@ var playRoutes = func() [][2]string {
 	for _, leaf := range []string{"info", "master.m3u8", "v0/seg-00001.m4s", "high/index.m3u8", "audio/0/init.mp4"} {
 		routes = append(routes, [2]string{"GET", extra + leaf})
 	}
-	for _, path := range []string{"subs/1.vtt", "subs/1.ass", "fonts/1.ttf"} {
+	for _, path := range []string{"subs/1.vtt", "subs/1.ass", "subs/1.sub", "fonts/1.ttf"} {
 		routes = append(routes, [2]string{"GET", "/api/v1/play/" + path})
 	}
 	return routes

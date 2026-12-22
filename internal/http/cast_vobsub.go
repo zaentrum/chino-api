@@ -14,35 +14,15 @@ import (
 	"github.com/zaentrum/chino-api/internal/store"
 )
 
-// A VobSub subtitle is two files: its index (.idx), which a cast session
-// opens at the .vtt address every subtitle has, and its pictures (.sub), which
-// chino-stream serves at /api/play/subs/{id}.sub. The session's list names the
-// second address beside the first (castSubtitles), and the route of it
-// (castRoutes) is held as the first is, to the session's title and its list,
-// and to a VobSub subtitle of it (castVobSub).
-
-// castSubtitle is a subtitle as a cast session's list gives it: as the
-// sender's own list does, and for a VobSub one the address of its pictures.
-type castSubtitle struct {
-	katalog.Subtitle
-	PicturesURL string `json:"pictures_url,omitempty"`
-}
+// A VobSub subtitle is two files: its index (.idx), at the .vtt address every
+// subtitle has, and its pictures (.sub), which chino-stream serves at
+// /api/play/subs/{id}.sub. The subtitles list names the second address beside
+// the first (sidecarEntry). A cast session's list does so under /api/v1/cast,
+// and its route of the pictures (castRoutes) is held as the first is, to the
+// session's title and its list, and to a VobSub subtitle of it (castVobSub).
 
 // isVobSub reports whether the catalog recorded s as a VobSub subtitle.
 func isVobSub(s katalog.Subtitle) bool { return strings.EqualFold(s.Format, "vobsub") }
-
-// castSubtitles is subs, a session's subtitles with their addresses under
-// /api/v1/cast, each VobSub one with the address of its pictures.
-func castSubtitles(subs []katalog.Subtitle) []castSubtitle {
-	out := make([]castSubtitle, len(subs))
-	for i, s := range subs {
-		out[i].Subtitle = s
-		if isVobSub(s) {
-			out[i].PicturesURL = castPath("/api/v1/play/subs/" + s.ID + ".sub")
-		}
-	}
-	return out
-}
 
 // castVobSub holds the route of a subtitle's pictures (its URL parameter id)
 // to a subtitle the session's list, made with the pass, names as VobSub: 404
@@ -59,7 +39,7 @@ func castVobSub(st *store.Store) func(http.Handler) http.Handler {
 			var (
 				a    castAnswers
 				list struct {
-					Subtitles []castSubtitle `json:"subtitles"`
+					Subtitles []katalog.Subtitle `json:"subtitles"`
 				}
 			)
 			if err == nil {
@@ -74,7 +54,7 @@ func castVobSub(st *store.Store) func(http.Handler) http.Handler {
 				return
 			}
 			id := chi.URLParam(r, "id")
-			if !slices.ContainsFunc(list.Subtitles, func(s castSubtitle) bool { return s.ID == id && isVobSub(s.Subtitle) }) {
+			if !slices.ContainsFunc(list.Subtitles, func(s katalog.Subtitle) bool { return s.ID == id && isVobSub(s) }) {
 				http.Error(w, "not found", http.StatusNotFound)
 				return
 			}
@@ -92,8 +72,9 @@ func castVobSubPictures(contentType string) bool {
 	return err == nil && mt == "application/octet-stream"
 }
 
-// proxySubtitlePictures forwards a cast session's request of a VobSub
-// subtitle's pictures to chino-stream, by the subtitle's id.
+// proxySubtitlePictures forwards the request of a VobSub subtitle's pictures,
+// a signed-in app's (GET /api/v1/play/subs/{id}.sub) or a cast session's, to
+// chino-stream, by the subtitle's id.
 func proxySubtitlePictures(kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")

@@ -351,6 +351,7 @@ var notPlayed = func() map[string]bool {
 		"/api/v1/items/{id}/play/subtitles/{streamIndex:[0-9]+}.vtt": true,
 		"/api/v1/play/subs/{id}.vtt":                                 true,
 		"/api/v1/play/subs/{id}.ass":                                 true,
+		"/api/v1/play/subs/{id}.sub":                                 true,
 		"/api/v1/play/packaged-ids":                                  true,
 		"/api/v1/play/zap-feed":                                      true,
 	}

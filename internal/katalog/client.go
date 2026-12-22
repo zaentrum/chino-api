@@ -216,6 +216,11 @@ type Subtitle struct {
 	// by katalog-api. Points at /api/v1/play/subs/<id>.vtt which the
 	// chino-api proxy forwards to chino-stream → file on disk.
 	URL string `json:"url,omitempty"`
+	// PicturesURL is set by chino-api's subtitles handler, not katalog-api:
+	// where a VobSub subtitle's second file, its pictures (.sub), is served,
+	// /api/v1/play/subs/<id>.sub; URL serves its index. "" for every other
+	// subtitle, which is one file.
+	PicturesURL string `json:"pictures_url,omitempty"`
 	// StyledFormat is katalog-api's styled_format: the format of the styled
 	// original its package keeps beside the subtitle's file (ass, an ASS or
 	// an SSA script), for a player that draws styles; "" for a subtitle

@@ -267,6 +267,7 @@ func castGrantOf(it *katalog.Item, segs []katalog.Segment, files []string, marks
 			g.BitmapSubtitleIDs = append(g.BitmapSubtitleIDs, subs[i].ID)
 		}
 		subs[i].URL = castPath(subs[i].URL)
+		subs[i].PicturesURL = castPath(subs[i].PicturesURL)
 		if subs[i].Styled != nil {
 			styled := *subs[i].Styled
 			styled.URL = castPath(styled.URL)
@@ -279,7 +280,7 @@ func castGrantOf(it *katalog.Item, segs []katalog.Segment, files []string, marks
 	}
 	// The fonts of the package open with the session where a styled
 	// original is drawn with them, as the list offers them.
-	subtitles := map[string]any{"subtitles": castSubtitles(subs)}
+	subtitles := map[string]any{"subtitles": subs}
 	if fonts != nil {
 		subtitles["fonts"] = fonts
 	}

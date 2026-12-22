@@ -1567,7 +1567,9 @@ paths:
       description: >-
         The subtitles of the file the item plays, each at its URL. Every
         client plays an entry's url, in the format format names (a SubRip
-        file is served as WebVTT, and listed so). A subtitle whose package
+        file is served as WebVTT, and listed so). A VobSub subtitle is two
+        files: url serves its index and pictures_url its pictures, for a
+        player that draws them. A subtitle whose package
         keeps its styled original (an ASS or an SSA script) offers it beside
         that in styled, for a player that draws styles (a libass renderer);
         fonts are then the fonts of the package the script asks for by
@@ -1673,6 +1675,34 @@ paths:
           description: >-
             No such subtitle, one without a styled original, or one of a title
             the viewer's rating cap leaves out
+        "502":
+          description: The catalog or chino-stream did not answer
+  /v1/play/subs/{id}.sub:
+    get:
+      summary: A VobSub subtitle's pictures, at the pictures_url of its entry (ranges accepted)
+      description: >-
+        The second of a VobSub subtitle's two files; its index, which says
+        when each picture is shown and where it lies in this file, is at the
+        entry's url. Any other subtitle is one file, which this address
+        serves too, in its own format; its entry names no pictures_url.
+      security: [{ bearerAuth: [] }, { streamToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The pictures' file
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401":
+          description: No credential, or one that is not valid
+        "404":
+          description: >-
+            No such subtitle, one whose pictures are missing, or one of a
+            title the viewer's rating cap or libraries leave out
         "502":
           description: The catalog or chino-stream did not answer
   /v1/play/fonts/{id}.{ext}:
@@ -3297,10 +3327,11 @@ components:
         pictures_url:
           type: string
           description: >-
-            On a cast session's list, for a VobSub subtitle: where its second
-            file, the pictures (.sub), is served; url serves its index. Omitted
-            everywhere else.
-          example: /api/v1/cast/play/subs/6f1c.sub
+            For a VobSub subtitle: where its second file, the pictures
+            (.sub), is served; url serves its index. On a cast session's list
+            it is under /api/v1/cast, as url is. Omitted for every other
+            subtitle.
+          example: /api/v1/play/subs/6f1c.sub
         styled:
           type: object
           required: [url, format]

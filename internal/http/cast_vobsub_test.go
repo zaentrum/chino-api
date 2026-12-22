@@ -15,7 +15,8 @@ func castVobSubAt(title string) string    { return "/api/v1/cast/play/subs/vob-"
 // A VobSub subtitle plays through a cast session: the session's list names
 // both its files, the index and the pictures are each passed as they come, of
 // their types and of any size, and chino-stream is asked for each by the id
-// with the session's pass in the header. The sender's own list is as before.
+// with the session's pass in the header. The sender's own list names both at
+// the sender's own addresses.
 func TestACastSessionPlaysAVobSubSubtitle(t *testing.T) {
 	cw := newCastWorld(t)
 	sw := &castSwitch{}
@@ -42,7 +43,7 @@ func TestACastSessionPlaysAVobSubSubtitle(t *testing.T) {
 		t.Errorf("the subtitles with a second address: %v, want the VobSub one alone: %s", pictures, w.Body)
 	}
 	if w := do(h, "GET", "/api/v1/items/"+castFilm+"/subtitles", sender); w.Code != http.StatusOK ||
-		!strings.Contains(w.Body.String(), "vob-"+castFilm) || strings.Contains(w.Body.String(), "pictures_url") {
+		!strings.Contains(w.Body.String(), `"pictures_url":"/api/v1/play/subs/vob-`+castFilm+`.sub"`) || strings.Contains(w.Body.String(), "/api/v1/cast/") {
 		t.Errorf("the sender's own list: %d %s", w.Code, w.Body)
 	}
 

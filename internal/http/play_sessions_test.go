@@ -87,6 +87,7 @@ var playedAnyway = []string{
 	"/api/v1/play/fonts/{id}.woff2",
 	"/api/v1/play/packaged-ids",
 	"/api/v1/play/subs/{id}.ass",
+	"/api/v1/play/subs/{id}.sub",
 	"/api/v1/play/subs/{id}.vtt",
 	"/api/v1/play/zap-feed",
 }
