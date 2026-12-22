@@ -289,6 +289,8 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*
 		if at, ok := authTimeOf(tok); ok {
 			ctx = context.WithValue(ctx, signInKey, at)
 		}
+		// When the bearer runs out, for a request that stays open (RunsOut).
+		ctx = withBearerUntil(ctx, tok.Expiry)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

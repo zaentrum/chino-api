@@ -63,6 +63,9 @@ type answers struct {
 	// the order of the calls that ask for them (lists.go).
 	lists map[string]listed
 	turns map[string]*turn
+	// noteAsks are the questions out for a live note, "<limits>|<id>" -> the
+	// one question (notes.go).
+	noteAsks map[string]*noteAsk
 }
 
 type answer struct {
@@ -70,6 +73,8 @@ type answer struct {
 	item    string
 	items   []string
 	until   time.Time
+	// asked is when the question of a visible answer was asked.
+	asked time.Time
 	// failed is when katalog-api last failed for the title (kindFailed).
 	failed time.Time
 }
@@ -134,7 +139,7 @@ func (c *Client) Visible(ctx context.Context, limits auth.Limits, ids []string) 
 		c.visible.mu.Lock()
 		for _, id := range batch {
 			known[id] = allowed[id]
-			keep(c.visible.visible, key+id, answer{visible: allowed[id], until: now.Add(visibleTTL)}, now)
+			keep(c.visible.visible, key+id, answer{visible: allowed[id], asked: now, until: now.Add(visibleTTL)}, now)
 		}
 		c.visible.mu.Unlock()
 	}

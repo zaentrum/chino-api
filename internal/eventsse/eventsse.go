@@ -114,10 +114,12 @@ type itemEvent struct {
 	Type   string `json:"type,omitempty"`
 }
 
-// sent is a note as it goes to a client: payload, the note as JSON.
+// sent is a note as it goes to a client: payload, the note as JSON, and at,
+// when it was published, which what it tells of happened before.
 type sent struct {
 	note    Note
 	payload []byte
+	at      time.Time
 }
 
 // bare is the note that names no title: the catalog changed, a client
@@ -140,11 +142,12 @@ func (b *Broker) Publish(n Note) {
 	if err != nil {
 		return
 	}
+	at := time.Now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for ch := range b.subs {
 		select {
-		case ch <- sent{note: n, payload: payload}:
+		case ch <- sent{note: n, payload: payload, at: at}:
 		default:
 			delete(b.subs, ch)
 			close(ch)
@@ -169,8 +172,10 @@ func (b *Broker) unsubscribe(ch chan sent) {
 	b.mu.Unlock()
 }
 
-// Visible reports whether a client may know of the title itemID.
-type Visible func(ctx context.Context, itemID string) (bool, error)
+// Visible reports whether a client may know of the title itemID, of which a
+// note of something that happened at since tells. A title may have become the
+// client's meanwhile: a no from before since does not answer.
+type Visible func(ctx context.Context, itemID string, since time.Time) (bool, error)
 
 // Handler serves the SSE stream. Mount inside an AUTHENTICATED group WITHOUT a
 // request timeout (the server's WriteTimeout is already 0 for long-lived
@@ -191,7 +196,7 @@ func heldTo(ctx context.Context, s sent, visible Visible) ([]byte, bool) {
 	if visible == nil || s.note.ItemID == "" {
 		return s.payload, true
 	}
-	ok, err := visible(ctx, s.note.ItemID)
+	ok, err := visible(ctx, s.note.ItemID, s.at)
 	switch {
 	case err != nil:
 		return bare, true

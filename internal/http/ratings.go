@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -162,6 +163,24 @@ func pageOf[T any](w http.ResponseWriter, r *http.Request, g gate, offset, limit
 	}
 }
 
+// untilRunsOut ends a request that stays open when the credential it was let
+// in with runs out (auth.Verifier.RunsOut): the event stream is held to the
+// rights of that credential, so an app connects again with one renewed since,
+// which carries the person's rights as they are then. A person without a limit
+// too, who may have been given one.
+func untilRunsOut(v *auth.Verifier) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if until, ok := v.RunsOut(r); ok {
+				ctx, cancel := context.WithDeadline(r.Context(), until)
+				defer cancel()
+				r = r.WithContext(ctx)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // notes is which titles the catalog's live notes (/events) may name to the
 // viewer of r: those its limits allow, where it is limited to some libraries;
 // nil, every one, for any other viewer.
@@ -170,8 +189,8 @@ func (g gate) notes(r *http.Request) eventsse.Visible {
 	if limits.Libraries == nil {
 		return nil
 	}
-	return func(ctx context.Context, id string) (bool, error) {
-		ok, err := g.kc.VisibleOne(ctx, limits, id)
+	return func(ctx context.Context, id string, since time.Time) (bool, error) {
+		ok, err := g.kc.VisibleSince(ctx, limits, id, since)
 		if err != nil {
 			logFailure(r, "katalog-api", "what the viewer may be served", err)
 		}
