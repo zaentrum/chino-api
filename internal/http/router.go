@@ -277,6 +277,10 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// person who forgot it (lock.go).
 			r.With(bearerInHeader).Get("/admin/accounts/{sub}/lock", getAccountLock(st, admin))
 			r.With(bearerInHeader).Delete("/admin/accounts/{sub}/lock", deleteAccountLock(st, admin))
+			// Admin: the streams playing now, and stopping one
+			// (play_admin.go).
+			r.With(bearerInHeader).Get("/admin/play/sessions", getPlayingNow(st, kc, admin))
+			r.With(bearerInHeader).Delete("/admin/play/sessions/{sessionId}", stopPlaying(st, admin))
 		})
 
 		// A cast session's routes, under /cast (cast.go): the trade of a

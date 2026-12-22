@@ -19,12 +19,12 @@ const playTitleLimit = 3 * time.Second
 // watching now): a movie by its name and year, an episode by its series, code
 // and name, an extra by its title beside them.
 type playTitle struct {
-	Name  string
-	Year  *int
-	Kind  string
-	Show  string
-	Code  string
-	Extra string
+	Name  string `json:"name"`
+	Year  *int   `json:"year,omitempty"`
+	Kind  string `json:"kind"`
+	Show  string `json:"show,omitempty"`
+	Code  string `json:"code,omitempty"`
+	Extra string `json:"extra,omitempty"`
 }
 
 // line is t in one line: "Sintel (2010)", "Pioneer One · S01E01 · Earthfall",

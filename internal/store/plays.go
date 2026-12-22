@@ -77,16 +77,42 @@ type PlayOpening struct {
 
 // PlaySession is a session that is alive, as it is listed.
 type PlaySession struct {
-	ID         string
+	ID string
+	// UserID and UserName are the account's, as its bearer gave them at the
+	// opening; UserName is "" where it gave none.
+	UserID     string
+	UserName   string
 	Kind       string
 	ItemID     string
 	ExtraID    *string
 	DeviceName string
 	DeviceKind string
-	// State is what the last beat that said one said, playing or paused; nil
-	// before one.
+	Client     string
+	// State and Height are what the last beat that said one said: playing or
+	// paused, and the height playing; nil before one.
 	State     *string
+	Height    *int
 	StartedAt time.Time
+}
+
+// selectPlaySessions reads PlaySessions; the condition follows it.
+const selectPlaySessions = `SELECT id, user_id, user_name, kind, item_id, extra_id,
+	device_name, device_kind, client, state, height, started_at FROM play_sessions `
+
+// playSessions are the sessions the condition where takes, newest first.
+func playSessions(ctx context.Context, q interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, where string, args ...any) ([]PlaySession, error) {
+	rows, err := q.Query(ctx, selectPlaySessions+`WHERE `+where+` ORDER BY started_at DESC, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PlaySession, error) {
+		var p PlaySession
+		err := row.Scan(&p.ID, &p.UserID, &p.UserName, &p.Kind, &p.ItemID, &p.ExtraID,
+			&p.DeviceName, &p.DeviceKind, &p.Client, &p.State, &p.Height, &p.StartedAt)
+		return p, err
+	})
 }
 
 // TooManyStreams refuses an opening of a person who is at their limit of
@@ -162,18 +188,54 @@ const holdOpen = `SELECT id FROM play_sessions WHERE user_id = $1 AND ended_at I
 // of an opening on the device deviceID: those that are alive, of the kinds
 // play and zap, paused ones among them, on other devices; newest first.
 func streamsElsewhere(ctx context.Context, tx pgx.Tx, userID, deviceID string) ([]PlaySession, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT id, kind, item_id, extra_id, device_name, device_kind, state, started_at FROM play_sessions
-		 WHERE user_id = $1 AND device_id <> $2 AND kind <> '`+PlayKindDownload+`' AND `+playAlive+`
-		 ORDER BY started_at DESC, id`, userID, deviceID)
-	if err != nil {
+	return playSessions(ctx, tx,
+		`user_id = $1 AND device_id <> $2 AND kind <> '`+PlayKindDownload+`' AND `+playAlive, userID, deviceID)
+}
+
+// ListPlaySessions are the sessions that are alive, of every account and of
+// every kind, newest first: what an admin is shown. ErrPlayNoDatabase without
+// one.
+func (s *Store) ListPlaySessions(ctx context.Context) ([]PlaySession, error) {
+	if s == nil || s.p == nil {
+		return nil, ErrPlayNoDatabase
+	}
+	return playSessions(ctx, s.p, playAlive)
+}
+
+// StopPlaySession ends the session id, of whichever account, by an admin
+// named name ("" where it is not known): nil where this ended it, and how it
+// had ended where it had, which stays; one there is none of ran out. Its
+// player is told by whom (BeatPlaySession, PlaySessionEnd).
+func (s *Store) StopPlaySession(ctx context.Context, id, name string) (*PlayEnd, error) {
+	if s == nil || s.p == nil {
+		return nil, ErrPlayNoDatabase
+	}
+	// One whose time ran out ended by that, not by the admin.
+	if _, err := s.p.Exec(ctx, runOut(`id = $1`), id); err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PlaySession, error) {
-		var p PlaySession
-		err := row.Scan(&p.ID, &p.Kind, &p.ItemID, &p.ExtraID, &p.DeviceName, &p.DeviceKind, &p.State, &p.StartedAt)
-		return p, err
-	})
+	tag, err := s.p.Exec(ctx,
+		`UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedByAdmin+`', ended_by_name = NULLIF($2, '')
+		 WHERE id = $1 AND ended_at IS NULL`, id, name)
+	if err != nil || tag.RowsAffected() == 1 {
+		return nil, err
+	}
+	var by, byName *string
+	err = s.p.QueryRow(ctx, `SELECT ended_by, ended_by_name FROM play_sessions WHERE id = $1`, id).Scan(&by, &byName)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return &PlayEnd{By: PlayEndedByTimeout}, nil
+	case err != nil:
+		return nil, err
+	}
+	end := &PlayEnd{By: PlayEndedByTimeout}
+	if by != nil {
+		end.By = *by
+	}
+	if byName != nil {
+		end.Name = *byName
+	}
+	return end, nil
 }
 
 // OpenPlaySession opens a session of userID's and answers its id, 16 random

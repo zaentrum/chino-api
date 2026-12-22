@@ -57,6 +57,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `POST /api/v1/feedback` | bearer JWT | bug report → an OpenProject work package or a GitLab issue (503 when unconfigured) |
 | `POST /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | an item's packaging, forwarded to katalog-manager with the bearer |
 | `GET /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | the item's processing steps, from katalog-manager |
+| `GET /api/v1/admin/play/sessions` · `DELETE /api/v1/admin/play/sessions/{sessionId}` | bearer JWT with the admin role (in the header) | the streams playing now, and stopping one ([below](#the-streams-playing-now)) |
 | `DELETE /api/v1/admin/accounts/{sub}/data` | bearer JWT with the admin role and the account deletion token | what chino keeps of an account an admin deletes on the portal's People page, for portal-api |
 | `DELETE /api/v1/admin/accounts/{sub}/deleted?deletion=…` | bearer JWT with the admin role and the account deletion token | that deletion, forgotten, where portal-api then cannot delete the account: the person writes again at once ([below](#deleting-an-account)) |
 | `GET /api/v1/admin/accounts/{sub}/lock` · `DELETE /api/v1/admin/accounts/{sub}/lock` | bearer JWT with the admin role | whether an account has a code and since when, never the code; the code cleared ([below](#the-account-lock)) |
@@ -863,6 +864,25 @@ and counted nowhere:
 - a `download` session's pass, which opens every play route for up to 6 hours;
 - [casting to the TV app](#casting-to-the-tv-app), which has sessions of its
   own.
+
+### The streams playing now
+
+For an admin
+([the page watching now](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#the-page-watching-now)),
+with the bearer in the `Authorization` header:
+
+| Route | Answers |
+|---|---|
+| `GET /api/v1/admin/play/sessions` | `{"sessions": […], "required": false}`: every session that is alive, of every account and kind, newest first |
+| `DELETE /api/v1/admin/play/sessions/{sessionId}` | `204`, the session ended; `410` `session_ended` with `by` where it had ended or there is none |
+
+A session is `id`, `sub`, `name`, `kind`, `title` (`name`, `year`, `kind`, and
+`show` and `code` for an episode, `extra` for an extra), `device` (`name`,
+`kind`), `client`, `state`, `height`, `quality` (the height's name, such as
+"High (1080p)") and `startedAt`. What is not known is left out, and a visit to
+zap has no title. A stopped player reads `410` `by: admin` with the admin's
+name at its next beat or play request. `required` says whether a stream needs a
+session: it does not yet, so a player that opens none plays and is not listed.
 
 ### Casting to the TV app
 
