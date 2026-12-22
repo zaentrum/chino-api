@@ -112,7 +112,7 @@ func getGoneAccounts(st *store.Store, pc *portal.Client, admin adminAccess, toke
 		count := countOf(accounts, states)
 		switch {
 		case stop != nil:
-			logErrorAt(slog.LevelWarn, r, "account count: stopped, portal-api did not say whether an account is gone", stop)
+			logErrorAt(slog.LevelWarn, r, "account count: stopped, portal-api did not say whether an account is gone", unheard(stop))
 			count.Stopped = cannotTell(stop)
 		case count.NotAsked > 0:
 			count.Stopped = &codeAnswer{Error: "time_up",

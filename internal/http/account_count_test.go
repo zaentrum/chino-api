@@ -2,18 +2,25 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"go.yaml.in/yaml/v2"
 
+	"github.com/zaentrum/chino-api/internal/portal"
 	"github.com/zaentrum/chino-api/internal/store"
 )
 
@@ -190,6 +197,62 @@ func TestACountStopsWherePortalAPICannotTell(t *testing.T) {
 				t.Errorf("stopped with the status %v, portal-api answered %d", values, c.status)
 			}
 		})
+	}
+}
+
+// The warning of a count that stopped says why, and names no account and not
+// portal-api's address, though the client's error carries both.
+func TestTheWarningOfACountNamesNoAccountAndNoAddress(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	accountsOf(t, st, dsn, "sub-of-a-person")
+	logged := levelled(t)
+	for _, c := range []struct{ status, why string }{
+		{"", "connection refused"},
+		{"503", "it answered 503"},
+	} {
+		logged.Reset()
+		pa := newAccountsPortal(t, func(string) (int, string) { return http.StatusServiceUnavailable, "" })
+		if c.status == "" {
+			pa.Close()
+		}
+		h, admin := counting(t, pa, st)
+		counted(t, h, admin)
+		loggedAt(t, logged, "WARN", "account count: stopped")
+		all := strings.Join(logged.lines(), "\n")
+		if !strings.Contains(all, c.why) {
+			t.Errorf("logged without %q: %s", c.why, all)
+		}
+		for _, not := range []string{"sub-of-a-person", strings.TrimPrefix(pa.URL, "http://"), "127.0.0.1", "/api/portal/"} {
+			if strings.Contains(all, not) {
+				t.Errorf("logged with %q: %s", not, all)
+			}
+		}
+	}
+}
+
+// Whatever kept an answer from coming, its cause is said without the address
+// and the account the client's error names.
+func TestACountsCauseCarriesNoAddress(t *testing.T) {
+	const address, sub = "people.internal.example:8443", "sub-of-a-person"
+	of := func(cause error) error {
+		return fmt.Errorf("%w: %w", portal.ErrPortalUnavailable,
+			&url.Error{Op: "Get", URL: "http://" + address + "/api/portal/accounts/" + sub, Err: cause})
+	}
+	for want, cause := range map[string]error{
+		"no answer: its name was not resolved": &net.OpError{Op: "dial", Net: "tcp",
+			Err: &net.DNSError{Err: "no such host", Name: "people.internal.example", Server: "10.1.2.3:53"}},
+		"no answer: connection refused": &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 1, 2, 3), Port: 8443},
+			Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+		"no answer in time":                    context.DeadlineExceeded,
+		"no answer: the connection was closed": io.EOF,
+		"no answer (*errors.errorString)":      errors.New("tls: a certificate for " + address),
+	} {
+		if got := unheard(of(cause)).Error(); got != want {
+			t.Errorf("%v: %q, want %q", cause, got, want)
+		}
+	}
+	if got, want := unheard(&portal.Answered{Status: http.StatusForbidden}).Error(), "portal-api unavailable: it answered 403"; got != want {
+		t.Errorf("an answer: %q, want %q", got, want)
 	}
 }
 

@@ -172,7 +172,9 @@ func (c *Client) AccountGone(ctx context.Context, sub, token string) (bool, erro
 	req.Header.Set(DeletionHeader, token)
 	resp, err := c.Deletion.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("%w: %v", ErrPortalUnavailable, err)
+		// The cause stays one errors.As finds: its words name the address and
+		// the account, and a log may want neither.
+		return false, fmt.Errorf("%w: %w", ErrPortalUnavailable, err)
 	}
 	defer resp.Body.Close()
 	var said struct {
