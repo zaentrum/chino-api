@@ -6,6 +6,7 @@ package metrics
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -92,11 +93,17 @@ var (
 	}, []string{"route", "status"})
 )
 
+// unmatched is the route label of a request no route matches, or none by its
+// method.
+const unmatched = "unmatched"
+
 // Middleware records request rate + latency. Captures the chi-route
-// pattern (not the literal URL) so cardinality stays bounded. A request
-// whose handler panics is counted too, and the panic goes on: an answer cut
-// off (http.ErrAbortHandler) with the status it went out with, one that had
-// none out yet as 500, what middleware.Recoverer answers it.
+// pattern (not the literal URL) so cardinality stays bounded: a request no
+// route matches is counted as unmatched, since its path is the caller's to
+// choose, and need not be text a label takes. A request whose handler panics
+// is counted too, and the panic goes on: an answer cut off
+// (http.ErrAbortHandler) with the status it went out with, one that had none
+// out yet as 500, what middleware.Recoverer answers it.
 func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -108,8 +115,9 @@ func Middleware(next http.Handler) http.Handler {
 				status = http.StatusInternalServerError
 			}
 			route := chi.RouteContext(r.Context()).RoutePattern()
-			if route == "" {
-				route = r.URL.Path
+			// no pattern, or a mounted router's alone ("/api/v1/*")
+			if route == "" || strings.HasSuffix(route, "/*") {
+				route = unmatched
 			}
 			label := strconv.Itoa(status)
 			HTTPRequests.WithLabelValues(route, label).Inc()
