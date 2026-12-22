@@ -946,9 +946,14 @@ func (c *Client) ProxyStream(w http.ResponseWriter, r *http.Request, upstreamPat
 			base = c.ArtworkBaseURL
 		}
 	}
+	query := r.URL.RawQuery
+	if upstream == proxyStream {
+		// the person's highest quality, never one the client names (height.go)
+		query = playQuery(r)
+	}
 	u := base + upstreamPath
-	if r.URL.RawQuery != "" {
-		u += "?" + r.URL.RawQuery
+	if query != "" {
+		u += "?" + query
 	}
 	// Forward the original HTTP method so POST endpoints (e.g. the
 	// Zap pre-warm fire) flow through. Body is intentionally left

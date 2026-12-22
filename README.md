@@ -130,8 +130,19 @@ number is read from its text, exactly: one with a fraction, however far down
 (`1080.0000000000001`, `12.0000000000000001`), is no whole number and has gone
 wrong; `12.0` and `1.2e1` are 12. Of
 the five, the cap holds a person to what they see, and `downloads` refuses a
-[play session](#play-sessions) of kind `download`; the others hold them to
-nothing yet. The stream token
+[play session](#play-sessions) of kind `download`, and `max_height` goes with
+every play request to chino-stream; the others hold them to nothing yet.
+
+chino-api puts `max_height=<height>` on every request it proxies to
+chino-stream for a person with the right, as their bearer or their stream pass
+says it (a cast session: its sender's), and takes out a `max_height` a client
+sent, with the right or without. chino-stream serves no rendition that is
+taller. It reads the claim of a bearer and the mark of a pass itself as well,
+so an address used at chino-stream directly is held too. A chino-stream that
+does not know the parameter ignores it and limits nothing: update chino-stream
+first.
+
+The stream token
 carries three of them: its user part is the subject and a mark for each the
 person has, in this order: `;libraries=` and the ids joined by commas,
 `;max_height=` and the height, then `;max_rating=` and the age, the cap's
