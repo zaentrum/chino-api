@@ -58,6 +58,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `POST /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | an item's packaging, forwarded to katalog-manager with the bearer |
 | `GET /api/v1/admin/items/{id}/package` | bearer JWT with the admin role | the item's processing steps, from katalog-manager |
 | `GET /api/v1/admin/play/sessions` · `DELETE /api/v1/admin/play/sessions/{sessionId}` | bearer JWT with the admin role (in the header) | the streams playing now, and stopping one ([below](#the-streams-playing-now)) |
+| `GET /api/v1/admin/accounts/gone` | bearer JWT with the admin role (in the header) | the accounts chino keeps data of that are gone, counted and listed; nothing is changed ([below](#deleting-an-account)) |
 | `DELETE /api/v1/admin/accounts/{sub}/data` | bearer JWT with the admin role and the account deletion token | what chino keeps of an account an admin deletes on the portal's People page, for portal-api |
 | `DELETE /api/v1/admin/accounts/{sub}/deleted?deletion=…` | bearer JWT with the admin role and the account deletion token | that deletion, forgotten, where portal-api then cannot delete the account: the person writes again at once ([below](#deleting-an-account)) |
 | `GET /api/v1/admin/accounts/{sub}/lock` · `DELETE /api/v1/admin/accounts/{sub}/lock` | bearer JWT with the admin role | whether an account has a code and since when, never the code; the code cleared ([below](#the-account-lock)) |
@@ -287,10 +288,47 @@ portal-api's address ends none, and says at its start how many are kept.
 **After a restore of the database.** A backup from before a person asked for
 their deletion brings their data back without the deletion: their account is
 gone, their rows are here again, and nothing tells chino-api so: they stay.
-The same holds for a person an admin deleted. Where the account's id is known,
-`DELETE /api/v1/admin/accounts/{sub}/data` deletes the rows once more, and
-`…/lock` the account's code. A deletion that was begun and not ended when the
-backup was made comes back with it, and is ended as above.
+The same holds for a person an admin deleted. A deletion that was begun and not
+ended when the backup was made comes back with it, and is ended as above.
+
+An admin finds the others with `GET /api/v1/admin/accounts/gone`, their bearer
+in the header. It counts the accounts chino-api keeps a row of, and lists those
+that are gone and those it could not be told of, each with its id, its last
+activity and the number of its rows, no name and no title. It changes nothing,
+and it runs only when asked, not at a start and not on a timer.
+
+```json
+{"complete": true, "accounts": 12, "there": 10, "gone": 1, "unknown": 1, "notAsked": 0,
+ "goneAccounts": [{"sub": "…", "lastActivity": "2026-10-04T19:12:00Z", "rows": 214}],
+ "unknownAccounts": [{"sub": "…", "lastActivity": "2026-09-30T07:45:00Z", "rows": 9}]}
+```
+
+Each account is asked for by its own id, `GET /api/portal/accounts/{sub}` with
+the account deletion token: no list of accounts is compared. Only a `200` that
+names the account and says `gone` counts as gone. A `200` that does not say it,
+a `500` or a `502` is one account's failure: it is `unknown`, and the count
+goes on. After any other answer, or none, the next account would get the same:
+the count stops, `complete` is `false`, `notAsked` says how many were left, and
+`stopped` says why, `portal_cannot_tell` with portal-api's `status` (`503`: the
+identity provider does not answer, or the accounts are not the platform's, as
+with an outside provider) or `time_up`. It asks for 8 accounts at a time, those
+last active first, ends with the request and after 100 seconds, and each list
+names 500 accounts at most; the numbers count all. One count runs at a time, of
+all replicas: a second is `409` `count_running`. Without the token or
+portal-api it is `501` `account_deletion_unavailable`, without a database
+`503`. A thousand accounts that are each answered in 50 ms take under 7
+seconds.
+
+**Read the last activity before deleting.** Where the identity provider was
+restored too, from a backup older than chino-api's, the accounts made since
+are gone there and their people are not. A gone account with activity after
+the provider's backup is the sign: delete none then.
+
+Nothing is deleted in bulk. One account at a time,
+`DELETE /api/v1/admin/accounts/{sub}/data`, with an admin's bearer and the
+account deletion token (`X-Account-Deletion-Token`), deletes its rows, and
+`DELETE /api/v1/admin/accounts/{sub}/lock` the account's code, which the first
+keeps: the account is listed until both are done.
 
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the

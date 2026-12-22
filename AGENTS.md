@@ -42,7 +42,8 @@ lists, those of a viewer limited to some libraries, the account's settings, a
 database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
-connections' time zone: 215 of the 466) need a PostgreSQL in which they may
+count of accounts that are gone, the connections' time zone: 215 of the 466)
+need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 The two of the time zone make a database of their own, in Europe/Zurich, and
@@ -105,6 +106,10 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   identity provider behind it; the commit fails by a trigger in the database;
   no test waits the minute between two looks, the 10 minutes or the hour: the
   tests move the times the database keeps.
+- The count of accounts that are gone (`GET /api/v1/admin/accounts/gone`):
+  the same fake portal-api; it was never run on a restored database or against
+  a real identity provider. No test waits its 100 seconds, and two replicas
+  are two requests to one router on one database.
 - Named watchlists: one test runs the routes that create and rename one
   (`POST /api/v1/me/watchlists`, `PATCH /api/v1/me/watchlists/{listId}`) for
   their refusals alone; what a rename keeps, and deleting one (`DELETE` of the
