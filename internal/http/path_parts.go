@@ -31,16 +31,46 @@ var pathForms = map[string]*regexp.Regexp{
 }
 
 // heldToForm is the middleware of the media group that answers 404 to a path
-// with a part that has not its form, before anything is asked of the catalog,
-// of chino-stream or of katalog-manager.
+// with a part that is empty or has not its form, before anything is asked of
+// the catalog, of chino-stream or of katalog-manager.
 func heldToForm(next http.Handler) http.Handler {
+	return partsHeld(next, func(name, value string) bool {
+		form := pathForms[name]
+		return value != "" && (form == nil || form.MatchString(value))
+	})
+}
+
+// noEmptyPart is the middleware of a cast session's play routes that answers
+// 404 to a path with an empty part. Their other forms are their patterns and
+// the session's own title, subtitles and fonts, another of which is 403.
+func noEmptyPart(next http.Handler) http.Handler {
+	return partsHeld(next, func(_, value string) bool { return value != "" })
+}
+
+// partsHeld serves a request with next where ok takes each part of its path,
+// and answers 404 otherwise. A route's pattern does not do for an empty part:
+// chi matches one whatever the pattern says.
+func partsHeld(next http.Handler, ok func(name, value string) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		params := chi.RouteContext(r.Context()).URLParams
 		for i, name := range params.Keys {
-			if form := pathForms[name]; form != nil && !form.MatchString(params.Values[i]) {
+			// "*" is chi's own, of a mounted router
+			if name != "*" && !ok(name, params.Values[i]) {
 				http.Error(w, "not found", http.StatusNotFound)
 				return
 			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noDotID is the middleware of the signed-in routes that answers 404 to "."
+// and ".." as {id}: a path made with one names something else.
+func noDotID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id := chi.URLParam(r, "id"); id == "." || id == ".." {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

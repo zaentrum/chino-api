@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/zaentrum/chino-api/internal/config"
 	"github.com/zaentrum/chino-api/internal/eventsse"
 )
@@ -47,6 +49,8 @@ var hostileParts = []string{
 	"%00", "1%00", "high%00",
 	"%252F", "..%252FOTHER", "%252E%252E", "%253F", "%2500",
 	"%5C", "..%5COTHER", "1%20", "1%0A", "1%3B", "1%26x",
+	// nothing at all, and one character more than an id may have
+	"", strings.Repeat("a", 65),
 }
 
 // partsOf are the names of pattern's parameters, in their order.
@@ -174,6 +178,60 @@ func TestNoPathPartOfAPlayRouteLeadsElsewhere(t *testing.T) {
 	// The walk found what it is to walk.
 	if len(routes) < 40 || subtitles != 3 || fonts != len(fontExtensions) || parts < 80 {
 		t.Errorf("%d routes, %d of subtitles, %d of fonts, %d parts", len(routes), subtitles, fonts, parts)
+	}
+}
+
+// On a signed-in route "." and ".." are no id: a path made with one would
+// name something else upstream. 404, after the sign-in check, and nothing is
+// asked.
+func TestADotIsNoIDOnASignedInRoute(t *testing.T) {
+	up := newFake(t, nil)
+	is := newIssuer(t)
+	h, err := NewRouter(config.Config{
+		OIDCIssuer:        is.URL,
+		OIDCAudience:      "chino",
+		OIDCEnabled:       true,
+		KatalogBaseURL:    up.URL,
+		ArtworkBaseURL:    up.URL,
+		StreamBaseURL:     up.URL,
+		KatalogManagerURL: up.URL,
+		PortalBaseURL:     up.URL,
+		StreamSigningKey:  signingKey,
+	}, nil, eventsse.NewBroker())
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := map[string]bool{}
+	for _, route := range mediaRoutes(t, h) {
+		media[route[1]] = true
+	}
+	person := bearerWith(t, is, "person-1", nil)
+	var routes int
+	err = chi.Walk(h.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.Contains(route, "{id}") || strings.HasPrefix(route, "/api/v1/cast/") || media[route] || method == http.MethodOptions {
+			return nil
+		}
+		routes++
+		for _, id := range []string{".", ".."} {
+			path := strings.Replace(route, "{id}", id, 1)
+			before := len(up.requests())
+			if w := do(h, method, path, person); w.Code != http.StatusNotFound {
+				t.Errorf("%s %s: %d %q, want 404", method, path, w.Code, w.Body)
+			}
+			if w := do(h, method, path, nil); w.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s without a sign-in: %d, want 401", method, path, w.Code)
+			}
+			for _, r := range up.requests()[before:] {
+				t.Errorf("%s %s: went upstream as %s", method, path, r.URL.EscapedPath())
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routes < 15 {
+		t.Errorf("%d signed-in routes with an id", routes)
 	}
 }
 

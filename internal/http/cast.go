@@ -1021,6 +1021,7 @@ func castRoutes(r chi.Router, st *store.Store, kc, streamKC *katalog.Client, sig
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(castAuth(st))
+		r.Use(noEmptyPart)
 		// What of an answer goes to the TV as it comes is the route's to
 		// say (castKind), not upstream's: textUp, always cleaned; bytesUp,
 		// media bytes by castPassedOn, unread; bitmapUp and fontUp, files

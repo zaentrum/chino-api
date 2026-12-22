@@ -123,6 +123,8 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Timeout(2 * time.Minute))
 			r.Use(verifier.Middleware)
+			// "." and ".." are no id (path_parts.go).
+			r.Use(noDotID)
 			// Who the person is, their rights and whether they have a
 			// code (me.go).
 			r.Get("/me", getMe(st))

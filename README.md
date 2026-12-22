@@ -638,8 +638,10 @@ in it - `left`, `top`, `width` and `height`, fractions of the frame served -
 for a player that fits the picture to the screen; it is left out where
 there is none to say.
 
-Each free part of a media route's path has a form, and a part without it is
-`404`, with nothing asked of the catalog, chino-stream or katalog-manager:
+Each free part of a media route's path has a form, and a part that is empty
+or without it is `404`, with nothing asked of the catalog, chino-stream or
+katalog-manager (a cast session's play routes: an empty part is `404`, another
+title than the session's `403`):
 `{id}` is letters, digits, `-` and `_` (64 at most), `{extraId}` a UUID,
 `{rendId}` `vN`, `aN` or `sN`, and segment, track and sheet numbers are
 digits. `{quality}` of a title is `high`, `medium`, `low`, or what a stream
