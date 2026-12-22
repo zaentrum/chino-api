@@ -90,10 +90,10 @@ paths:
       summary: What a client needs to know of this server before it signs in
       description: >-
         Holding nothing secret: it asks for no bearer, any origin may read it
-        (Access-Control-Allow-Origin: *), and it may be cached for 5 minutes:
+        (Access-Control-Allow-Origin: *), and it may be cached for a minute:
         by any cache where PUBLIC_BASE_URL is set (Cache-Control: public,
-        max-age=300), else, apiBase being the request's own, by the caller's
-        alone (private, max-age=300).
+        max-age=60), else, apiBase being the request's own, by the caller's
+        alone (private, max-age=60).
         A client that knows only the server's address reads here the
         identity provider to sign in with, the public client id of its
         platform, and what the server offers (features).

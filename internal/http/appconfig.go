@@ -22,15 +22,16 @@ import (
 // not wait; nil is that they do not.
 func appConfig(cfg config.Config, keepsSettings bool, browseFilters func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Non-secret, so open CORS, and a short cache: it changes only when
-		// the deployment is reconfigured. Identical for every caller where
+		// Non-secret, so open CORS, and a cache of a minute: it changes when
+		// the deployment is reconfigured, and browse_filters also when
+		// katalog-api is upgraded or taken back. Identical for every caller where
 		// PUBLIC_BASE_URL names the origin, and shared caches may keep it;
 		// else apiBase is the request's own, and only the caller's may.
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if cfg.PublicBaseURL != "" {
-			w.Header().Set("Cache-Control", "public, max-age=300")
+			w.Header().Set("Cache-Control", "public, max-age=60")
 		} else {
-			w.Header().Set("Cache-Control", "private, max-age=300")
+			w.Header().Set("Cache-Control", "private, max-age=60")
 		}
 		doc := map[string]any{
 			"product":      "chino",
