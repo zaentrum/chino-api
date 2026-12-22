@@ -268,6 +268,10 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			admin := newAdminAccess(cfg.AdminRole, cfg.AdminSubjects)
 			r.With(title).Post("/admin/items/{id}/package", postPackageRequest(admin, cfg.KatalogManagerURL))
 			r.With(title).Get("/admin/items/{id}/package", getPackageStatus(admin, cfg.KatalogManagerURL))
+			// Admin: the accounts chino keeps data of that are gone at the
+			// identity provider, counted and listed; nothing is changed
+			// (account_count.go). With the bearer in the header alone.
+			r.With(bearerInHeader).Get("/admin/accounts/gone", getGoneAccounts(st, pc, admin, cfg.AccountDeletionToken))
 			// Admin: what chino keeps of an account an admin deletes on the
 			// portal's People page, for portal-api with the account deletion
 			// token (account.go). With the bearer in the header alone.

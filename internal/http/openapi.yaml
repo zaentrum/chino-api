@@ -2563,6 +2563,85 @@ paths:
           description: katalog-manager did not answer
         "503":
           description: No katalog-manager configured (KATALOG_MANAGER_URL)
+  /v1/admin/accounts/gone:
+    get:
+      summary: The accounts chino keeps data of that are gone (admin)
+      description: >-
+        For an admin, after the database was restored from a backup made
+        before an account was deleted: counts the accounts chino keeps a row
+        of, and lists those the identity provider says are gone and those it
+        could not be told of. It changes nothing, and runs only when asked.
+
+        Each account is asked for by its own id (portal-api's GET
+        /api/portal/accounts/{sub}, with the account deletion token); no list
+        of accounts is compared. Only an answer that names the account and
+        says gone counts as gone. An account portal-api can't tell of on its
+        own (200 without saying it, 500, 502) is unknown, and the count goes
+        on. After any other answer, or none, the next account would get the
+        same: the count stops, complete is false and stopped says why.
+
+        Where the identity provider was restored too, from a backup older
+        than chino-api's, the accounts made since are gone there and their
+        people are not. A gone account with a lastActivity after the
+        provider's backup is the sign: delete none then.
+
+        Nothing is deleted in bulk. An account's data is deleted one account
+        at a time, DELETE /v1/admin/accounts/{sub}/data with an admin's bearer
+        and the account deletion token, and its code, which that route keeps,
+        with DELETE /v1/admin/accounts/{sub}/lock: the account is listed
+        until both are done.
+
+        One count runs at a time. The request's end ends it, and it ends
+        itself after 100 seconds. It asks for 8 accounts at a time, those
+        last active first.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The count, complete or not
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GoneCount" }
+              examples:
+                complete:
+                  value:
+                    complete: true
+                    accounts: 12
+                    there: 10
+                    gone: 1
+                    unknown: 1
+                    notAsked: 0
+                    goneAccounts: [{ sub: "6f1c2d3e-0000-4000-8000-000000000001", lastActivity: "2026-10-04T19:12:00Z", rows: 214 }]
+                    unknownAccounts: [{ sub: "6f1c2d3e-0000-4000-8000-000000000002", lastActivity: "2026-09-30T07:45:00Z", rows: 9 }]
+                stopped:
+                  value:
+                    complete: false
+                    stopped: { error: portal_cannot_tell, values: { status: 503 }, detail: "portal-api can't say whether accounts are gone" }
+                    accounts: 12
+                    there: 0
+                    gone: 0
+                    unknown: 8
+                    notAsked: 4
+                    goneAccounts: []
+                    unknownAccounts: []
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403":
+          description: The bearer does not carry the admin role
+        "409":
+          description: count_running, another count is under way
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CountRunning" }
+              example: { error: count_running, detail: "a count of the accounts is under way: ask again when it has ended" }
+        "500":
+          description: '"database error", as plain text'
+        "501":
+          description: >-
+            account_deletion_unavailable, {error, detail}: accounts are not
+            deleted here (no ACCOUNT_DELETION_TOKEN, or no portal-api)
+        "503":
+          description: A server without a database, which keeps no account data, as plain text
   /v1/admin/accounts/{sub}/data:
     delete:
       summary: Delete what chino keeps of an account an admin deletes (for portal-api)
@@ -3699,6 +3778,62 @@ components:
       properties:
         set: { type: boolean, description: Whether the account has a code }
         setAt: { type: string, format: date-time, description: "When the code was set, in UTC; left out without one" }
+    GoneCount:
+      type: object
+      required: [complete, accounts, there, gone, unknown, notAsked, goneAccounts, unknownAccounts]
+      properties:
+        complete: { type: boolean, description: "False where the count stopped before its end" }
+        stopped:
+          type: object
+          description: Why the count stopped; only where complete is false
+          required: [error, detail]
+          properties:
+            error:
+              type: string
+              enum: [portal_cannot_tell, time_up]
+              description: >-
+                portal_cannot_tell: portal-api gave no answer, or one the next
+                account would get too. time_up: the count's time ran out, or
+                the request ended.
+            values:
+              type: object
+              properties:
+                status:
+                  type: integer
+                  description: >-
+                    With portal_cannot_tell, portal-api's status; left out
+                    where it gave no answer. 503: the identity provider does
+                    not answer, or accounts are not managed by the platform.
+                    403: the deletion token differs. 404: a portal-api
+                    without the route.
+                seconds: { type: integer, description: "With time_up, the count's time" }
+            detail: { type: string }
+        accounts: { type: integer, description: "Accounts chino keeps a row of: there, gone, unknown and notAsked together" }
+        there: { type: integer }
+        gone: { type: integer }
+        unknown: { type: integer, description: Asked for, and not said to be there or gone }
+        notAsked: { type: integer, description: Not asked for, or cut off with the count before an answer }
+        goneAccounts:
+          type: array
+          description: The gone accounts, last active first; 500 at most, gone counts them all
+          items: { $ref: "#/components/schemas/CountedAccount" }
+        unknownAccounts:
+          type: array
+          description: The unknown accounts, last active first; 500 at most, unknown counts them all
+          items: { $ref: "#/components/schemas/CountedAccount" }
+    CountedAccount:
+      type: object
+      required: [sub, lastActivity, rows]
+      properties:
+        sub: { type: string, description: "The account's subject, its id" }
+        lastActivity: { type: string, format: date-time, description: "When a row was last written for the account, in UTC" }
+        rows: { type: integer, description: How many rows chino keeps of it }
+    CountRunning:
+      type: object
+      required: [error, detail]
+      properties:
+        error: { type: string, enum: [count_running] }
+        detail: { type: string }
     DeletionNotKept:
       type: object
       required: [error, detail]

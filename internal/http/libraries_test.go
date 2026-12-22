@@ -119,6 +119,7 @@ var libraryRoutes = map[string]libraryRoute{
 	"DELETE /api/v1/cast/session":                    {open: noTitle},
 	"POST /api/v1/cast/play/events":                  {open: "takes what the player says, and " + noTitle},
 	"GET /api/v1/admin/play/sessions":                {open: adminsAlone},
+	"GET /api/v1/admin/accounts/gone":                {open: adminsAlone},
 	"GET /api/v1/admin/accounts/{sub}/lock":          {open: adminsAlone},
 	"DELETE /api/v1/admin/accounts/{sub}/lock":       {open: adminsAlone},
 	"DELETE /api/v1/admin/accounts/{sub}/data":       {open: adminsAlone},
