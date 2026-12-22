@@ -42,8 +42,8 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/me/watchlists` | bearer JWT | named watchlists; with `include=counts` each list's titles by kind ([below](#lists-by-kind)) |
 | `GET /api/v1/me/watchlists/{listId}` | bearer JWT | a list's titles; with `kind=movie` or `kind=series` those of that kind |
 | `GET/POST /api/v1/items/{id}/progress` | bearer JWT | playback progress, a file's ([below](#one-file-several-episodes)); the resume point, none for a finished title ([below](#finished-titles)); a late position never over a newer one ([below](#downloads)) |
-| `GET /api/v1/items/{id}/subtitles` | bearer JWT | an item's sidecar subtitles at their URLs, a styled one's script beside it, and the fonts of its package ([below](#styled-subtitles)) |
-| `GET /api/v1/play/subs/{id}.vtt` · `.ass` | bearer JWT or stream token | a subtitle's file; its styled original (ASS or SSA) |
+| `GET /api/v1/items/{id}/subtitles` | bearer JWT | an item's sidecar subtitles at their URLs, a VobSub one's pictures and a styled one's script beside it, and the fonts of its package ([below](#styled-subtitles)) |
+| `GET /api/v1/play/subs/{id}.vtt` · `.ass` · `.sub` | bearer JWT or stream token | a subtitle's file; its styled original (ASS or SSA); a VobSub subtitle's pictures ([below](#vobsub-subtitles)) |
 | `GET /api/v1/play/fonts/{id}.{ext}` | bearer JWT or stream token | a font of the package, for a player that draws styled subtitles |
 | `GET /api/v1/subtitles/languages` | bearer JWT | the instance's subtitle languages, from katalog-manager, kept 5 minutes ([below](#subtitle-languages)) |
 | `POST /api/v1/play/events` | bearer JWT or stream token | playback telemetry (the stream token for `sendBeacon`) |
@@ -637,6 +637,24 @@ before.
   {"id": "9b0e…", "format": "ttf", "names": ["Example Sans", "Example Sans Regular", "ExampleSans-Regular"],
    "url": "/api/v1/play/fonts/9b0e….ttf"}]}
 ```
+
+### VobSub subtitles
+
+A VobSub subtitle is two files: the index, with the times, and the pictures.
+A player that draws them loads both. `GET /api/v1/items/{id}/subtitles` names
+the index at the entry's `url`, as before, and the pictures in `pictures_url`,
+which no other subtitle has:
+
+```json
+{"id": "6f1c…", "lang": "fr", "format": "vobsub",
+ "url": "/api/v1/play/subs/6f1c….vtt",
+ "pictures_url": "/api/v1/play/subs/6f1c….sub"}
+```
+
+The pictures are bytes (`application/octet-stream`), served whole or by range,
+with a bearer or a stream token as the `.vtt` is, and a limited viewer is held
+to the title the subtitle belongs to. Any other subtitle is one file, which
+chino-stream serves at this address too; the list names it at `url` alone.
 
 ### Subtitle languages
 
