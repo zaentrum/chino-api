@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,6 +115,7 @@ func (s *Store) GetResume(ctx context.Context, userID, itemID string) (Resume, e
 // (finished episode) / drop it (finished movie).
 type ProgressRow struct {
 	ItemID      string
+	UpdatedAt   time.Time
 	PositionSec int
 	DurationSec int
 	Finished    bool
@@ -152,8 +154,14 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 	// card; the mark stays for the Watched pill. The positions the play
 	// that marked the title saves after the mark move the mark along
 	// (markGoesOn), so a title left in its credits stays finished.
+	return s.progressRows(ctx, ` ORDER BY updated_at DESC LIMIT $2`, userID, limit)
+}
+
+// progressRows is the rows of ListContinueWatching, of the user args begins
+// with, as the end of the query orders and cuts them.
+func (s *Store) progressRows(ctx context.Context, end string, args ...any) ([]ProgressRow, error) {
 	rows, err := s.p.Query(ctx,
-		`SELECT p.item_id, p.position_sec, p.duration_sec,
+		`SELECT p.item_id, p.updated_at, p.position_sec, p.duration_sec,
 		        (
 		          `+finishedSQL+`
 		          OR EXISTS (
@@ -164,10 +172,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 		        ) AS finished
 		 FROM playback_progress p
 		 WHERE p.user_id = $1
-		   AND p.position_sec > $3
-		 ORDER BY p.updated_at DESC
-		 LIMIT $2`,
-		userID, limit, MinResumeSec)
+		   AND p.position_sec > `+strconv.Itoa(MinResumeSec)+end, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +180,7 @@ func (s *Store) ListContinueWatching(ctx context.Context, userID string, limit i
 	var out []ProgressRow
 	for rows.Next() {
 		var p ProgressRow
-		if err := rows.Scan(&p.ItemID, &p.PositionSec, &p.DurationSec, &p.Finished); err != nil {
+		if err := rows.Scan(&p.ItemID, &p.UpdatedAt, &p.PositionSec, &p.DurationSec, &p.Finished); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

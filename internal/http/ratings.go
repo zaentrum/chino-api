@@ -13,6 +13,7 @@ import (
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/eventsse"
 	"github.com/zaentrum/chino-api/internal/katalog"
+	"github.com/zaentrum/chino-api/internal/store"
 )
 
 // A limited viewer (auth.LimitsFromContext: the rating cap and the libraries
@@ -111,6 +112,54 @@ func (g gate) visibleIDs(ctx context.Context, ids []string) ([]string, error) {
 		return ids, nil
 	}
 	return g.kc.Visible(ctx, limits, ids)
+}
+
+// pageOf is limit rows from offset of a list chino-api keeps of the viewer's
+// (read, of store's lists read in steps), counted in the rows a limited viewer
+// may be served: the page is full while there are such rows, however many
+// others lie between them, and nothing in it says that those are there. It
+// asks katalog-api once for each step at most, reads on until the page is full
+// or the rows end, and is false once it has answered: a failure of the
+// database's, or 502 where katalog-api cannot say what the viewer may be
+// served.
+func pageOf[T any](w http.ResponseWriter, r *http.Request, g gate, offset, limit int,
+	read func(after store.Place) ([]T, error), place func(T) store.Place) ([]T, bool) {
+	var page []T
+	var after store.Place
+	for {
+		rows, err := read(after)
+		if err != nil {
+			storeFailed(w, r, err)
+			return nil, false
+		}
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = place(row).ItemID
+		}
+		if ids, err = g.visibleIDs(r.Context(), ids); err != nil {
+			catalogUnavailable(w, r, err)
+			return nil, false
+		}
+		theirs := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			theirs[id] = true
+		}
+		for _, row := range rows {
+			switch {
+			case !theirs[place(row).ItemID]:
+			case offset > 0:
+				offset--
+			default:
+				if page = append(page, row); len(page) == limit {
+					return page, true
+				}
+			}
+		}
+		if len(rows) < store.StepRows {
+			return page, true
+		}
+		after = place(rows[len(rows)-1])
+	}
 }
 
 // notes is which titles the catalog's live notes (/events) may name to the

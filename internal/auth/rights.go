@@ -246,8 +246,9 @@ func wrongClaim(name, sub string, raw json.RawMessage, held string) {
 // value holds a ";", so each is read from the end of the user part as the
 // part after its last ";", the cap's first; what is left is the account's
 // id. chino-stream reads the height's mark and a cast session's item mark
-// (cast.go), and not the rest; katalog-manager reads the cap after the last
-// cap's mark and takes the rest for the account's id.
+// (cast.go), and not the rest; katalog-manager reads the cap's mark and the
+// libraries' (one from before the libraries the cap's alone, and takes the
+// rest for the account's id).
 const (
 	librariesMark = ";" + LibrariesClaim + "="
 	maxHeightMark = ";" + MaxHeightClaim + "="

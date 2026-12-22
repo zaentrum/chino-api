@@ -660,7 +660,7 @@ func TestBehindAnOlderKatalogALimitedPersonSeesNothing(t *testing.T) {
 			if strings.Contains(w.Body.String(), "zz-") || strings.Contains(w.Body.String(), "k-") {
 				t.Errorf("%s %s names titles: %d %s", route, ask, w.Code, w.Body)
 			}
-			if w.Code != http.StatusBadGateway && route != "GET /api/v1/me/continue-watching" && route != "GET /api/v1/me/watched" {
+			if w.Code != http.StatusBadGateway {
 				t.Errorf("%s %s: %d %s, want 502", route, ask, w.Code, w.Body)
 			}
 		}

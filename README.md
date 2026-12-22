@@ -109,7 +109,10 @@ title its cap does not allow, and for an id that names none, before anything
 goes upstream: it asks katalog-api's `GET /api/v1/visible`, kept for 30
 seconds. The lists chino-api keeps (watchlists and their counts, likes,
 memberships) and chino-stream's Zap feed and packaged ids leave such titles
-out. When katalog-api cannot say what a cap allows, a capped viewer is served
+out. Continue Watching, `GET /api/v1/me/watched` and the likes fill a page with
+titles the cap allows, however many others were watched or liked since, and
+`offset` counts these alone: chino-api reads on in steps of 200 rows, asking
+once for each. When katalog-api cannot say what a cap allows, a capped viewer is served
 nothing (502). A viewer without a cap is served as before. Items carry
 `min_age`, `certification` and `certification_country` as katalog-api sends
 them, for a badge.

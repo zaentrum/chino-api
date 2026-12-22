@@ -47,15 +47,32 @@ type continueWatchingItem struct {
 // listed as two) have a row each, the same position, and are one card: an
 // unfinished one the holder's, a finished one the episode after the file's
 // last.
+//
+// A limited viewer's cards come of the newest rows whose titles its limits
+// allow (pageOf), not of those among the newest rows.
 func continueWatching(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
 		bearer := bearerFrom(r)
 
-		rows, err := st.ListContinueWatching(r.Context(), userID, 40)
-		if err != nil {
-			storeFailed(w, r, err)
-			return
+		const newest = 40
+		var rows []store.ProgressRow
+		if auth.LimitsFromContext(r.Context()).Limited() {
+			var good bool
+			rows, good = pageOf(w, r, gate{kc: kc}, 0, newest,
+				func(after store.Place) ([]store.ProgressRow, error) {
+					return st.ContinueWatchingStep(r.Context(), userID, after)
+				},
+				func(p store.ProgressRow) store.Place { return store.Place{At: p.UpdatedAt, ItemID: p.ItemID} })
+			if !good {
+				return
+			}
+		} else {
+			var err error
+			if rows, err = st.ListContinueWatching(r.Context(), userID, newest); err != nil {
+				storeFailed(w, r, err)
+				return
+			}
 		}
 
 		// Resolve each row in parallel. For finished episodes we also

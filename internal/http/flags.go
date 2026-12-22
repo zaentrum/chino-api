@@ -31,14 +31,26 @@ func flagList(st *store.Store, spec flagSpec, g gate) http.HandlerFunc {
 			http.Error(w, "no subject", http.StatusUnauthorized)
 			return
 		}
-		ids, err := st.ListFlag(r.Context(), spec.table, userID, 200)
-		if err != nil {
-			storeFailed(w, r, err)
-			return
-		}
-		if ids, err = g.visibleIDs(r.Context(), ids); err != nil {
-			catalogUnavailable(w, r, err)
-			return
+		const most = 200
+		var ids []string
+		if auth.LimitsFromContext(r.Context()).Limited() {
+			rows, good := pageOf(w, r, g, 0, most,
+				func(after store.Place) ([]store.Place, error) {
+					return st.FlagStep(r.Context(), spec.table, userID, after)
+				},
+				func(p store.Place) store.Place { return p })
+			if !good {
+				return
+			}
+			for _, row := range rows {
+				ids = append(ids, row.ItemID)
+			}
+		} else {
+			var err error
+			if ids, err = st.ListFlag(r.Context(), spec.table, userID, most); err != nil {
+				storeFailed(w, r, err)
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": idsOrEmpty(ids)})

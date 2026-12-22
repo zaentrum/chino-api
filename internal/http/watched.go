@@ -128,7 +128,8 @@ func postWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 // each entry resolved against katalog so the client can render a
 // MediaCard without a follow-up fetch. Mirrors the parallel-resolve
 // pattern continueWatching uses (worker pool with cap=6, in-place
-// compaction). Paginated via ?limit + ?offset for heavy watchers.
+// compaction). Paginated via ?limit + ?offset for heavy watchers, a limited
+// viewer's in the titles its limits allow (pageOf).
 type watchedItem struct {
 	katalog.Item
 	WatchedAt string `json:"watched_at"`
@@ -154,10 +155,23 @@ func listWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 				offset = n
 			}
 		}
-		rows, err := st.ListWatched(r.Context(), userID, limit, offset)
-		if err != nil {
-			storeFailed(w, r, err)
-			return
+		var rows []store.WatchedRow
+		if auth.LimitsFromContext(r.Context()).Limited() {
+			var good bool
+			rows, good = pageOf(w, r, gate{kc: kc}, offset, limit,
+				func(after store.Place) ([]store.WatchedRow, error) {
+					return st.WatchedStep(r.Context(), userID, after)
+				},
+				func(row store.WatchedRow) store.Place { return store.Place{At: row.WatchedAt, ItemID: row.ItemID} })
+			if !good {
+				return
+			}
+		} else {
+			var err error
+			if rows, err = st.ListWatched(r.Context(), userID, limit, offset); err != nil {
+				storeFailed(w, r, err)
+				return
+			}
 		}
 
 		out := make([]watchedItem, len(rows))
