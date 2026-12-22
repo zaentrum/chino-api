@@ -521,9 +521,7 @@ func (c *Client) listPage(ctx context.Context, bearer, path, q string, limit, of
 		v.Set("q", q)
 	}
 	for k, vals := range extra {
-		for _, val := range vals {
-			v.Set(k, val)
-		}
+		v[k] = vals
 	}
 	req, err := c.newRequest(ctx, path, v, bearer)
 	if err != nil {

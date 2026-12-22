@@ -588,24 +588,27 @@ func listItems(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 		extra := buildBrowseFilter(r)
 		userID, _ := auth.SubjectFromContext(r.Context())
 
-		// fetchPage runs one katalog query for the active type. Albums
-		// ignore offset/extra (no filtered endpoint) — fine, they don't
-		// use the unwatched path.
+		// fetchPage runs one katalog query for the active type, and keeps
+		// the total katalog-api gives with it. Albums ignore offset/extra
+		// (no filtered endpoint) — fine, they don't use the unwatched path.
+		total := 0
 		fetchPage := func(lim, off int) ([]katalog.Item, error) {
+			kind, o, filters := "movies", off, extra
 			switch typ {
 			case "series":
-				return kc.ListSeriesFiltered(r.Context(), bearer, q, lim, off, extra)
+				kind = "series"
 			case "episode":
 				// Flat episode listing (katalog's /episodes set). Without
 				// this, type=episode fell through to the movies default —
 				// so Zap's "episode" pull silently returned movies and the
 				// 12k+ packaged episodes never reached the feed.
-				return kc.ListEpisodesFiltered(r.Context(), bearer, q, lim, off, extra)
+				kind = "episodes"
 			case "album":
-				return kc.ListAlbums(r.Context(), bearer, q, lim)
-			default:
-				return kc.ListMoviesFiltered(r.Context(), bearer, q, lim, off, extra)
+				kind, o, filters = "albums", 0, nil
 			}
+			page, err := kc.ListPage(r.Context(), bearer, kind, q, lim, o, filters)
+			total = page.Total
+			return page.Items, err
 		}
 
 		// Home rails pass ?unwatched=true: drop items the user already
@@ -635,11 +638,17 @@ func listItems(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 			catalogFailedCode(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		answer := map[string]any{
 			"product": "chino",
 			"items":   items,
 			"source":  "katalog",
-		})
+		}
+		// How many titles the whole list holds with these filters. Not
+		// beside unwatched: katalog-api counts the watched ones too.
+		if !unwatched {
+			answer["total"] = total
+		}
+		writeJSON(w, http.StatusOK, answer)
 	}
 }
 

@@ -3,13 +3,23 @@ package http
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/zaentrum/chino-api/internal/katalog"
 )
 
+// How much of a list's filters is passed on, as much as katalog-api reads: so
+// many genres, and so many characters of title_contains.
+const (
+	maxListGenres    = 64
+	maxTitleContains = 200
+)
+
 // buildBrowseFilter forwards chino-web's browse query parameters
-// (year_min, year_max, rating_min, genre, sort) to the katalog-api
+// (year_min, year_max, rating_min, genre - repeated for several -,
+// title_contains, sort) to the katalog-api
 // `/api/v1/{movies,series}` endpoint. katalog-api expects native
 // params (parseListOpts in katalog-api/internal/http/items.go), NOT
 // OData $filter / $orderby — we tried OData once and katalog-api
@@ -35,8 +45,17 @@ func buildBrowseFilter(r *http.Request) url.Values {
 			out.Set("rating_min", strconv.FormatFloat(f, 'f', 1, 64))
 		}
 	}
-	if v := q.Get("genre"); v != "" {
-		out.Set("genre", v)
+	for _, v := range q["genre"] {
+		if v != "" && len(out["genre"]) < maxListGenres && !slices.Contains(out["genre"], v) {
+			out.Add("genre", v)
+		}
+	}
+	// The filter bar's search (change 5.C1): the titles whose title holds it.
+	if v := strings.TrimSpace(q.Get("title_contains")); v != "" {
+		if r := []rune(v); len(r) > maxTitleContains {
+			v = string(r[:maxTitleContains])
+		}
+		out.Set("title_contains", v)
 	}
 	switch q.Get("sort") {
 	case "rating", "year", "title", "newest":
