@@ -17,7 +17,7 @@ import (
 // what katalog-api's /visible takes at a time.
 const maxAvailableIDs = 500
 
-// availableLookups is how many of an uncapped viewer's titles are looked up
+// availableLookups is how many titles of a viewer without limits are looked up
 // in the catalog at once.
 const availableLookups = 8
 
@@ -27,14 +27,15 @@ const availableLookups = 8
 // the answer leaves out: the library decides, for every account. The body is
 // {"ids": [...]}, at most maxAvailableIDs; the answer {"ids": [...]}, the
 // ids asked about that the caller may watch, in their order, each once. A
-// capped viewer is held to its cap as on every route of one title
-// (gate.visibleIDs: a title above it, an unrated one the catalog's setting
-// hides and an id of no title are left out); for a viewer without a cap the
+// limited viewer is held to its limits as on every route of one title
+// (gate.visibleIDs: a title above the cap, an unrated one the catalog's
+// setting hides, one of a library that is not theirs and an id of no title
+// are left out); for a viewer without limits the
 // catalog's item route decides, a title it holds. An answer that leaves
 // out every id asked also says how many titles of the library the caller may
 // watch ({"ids": [], "titles": n}, the catalog's list for the caller, a
-// capped one held to its cap): with n above 0 the empty answer is the
-// library's word - the titles left it, or the cap no longer allows them - and
+// limited one held to its limits): with n above 0 the empty answer is the
+// library's word - the titles left it, or the limits no longer allow them - and
 // not a catalog being imported anew or reset, which shows nobody anything for
 // a while (n is 0); a phone takes a title off only on such a word. When the
 // catalog cannot say, the answer is 502 with no ids - and a client then
@@ -60,7 +61,7 @@ func postAvailable(g gate, kc *katalog.Client) http.HandlerFunc {
 		}
 		var allowed []string
 		var err error
-		if _, capped := auth.MaxRatingFromContext(r.Context()); capped {
+		if auth.LimitsFromContext(r.Context()).Limited() {
 			allowed, err = g.visibleIDs(r.Context(), ids)
 		} else {
 			allowed, err = held(r.Context(), kc, bearerFrom(r), ids)
@@ -100,7 +101,7 @@ func distinctIDs(ids []string) []string {
 }
 
 // held is which of ids name a title the catalog holds, for a viewer without
-// a cap, as the catalog's item route answers them - availableLookups at a
+// limits, as the catalog's item route answers them - availableLookups at a
 // time, in their order. One the catalog does not answer for fails the whole
 // answer: a title is never left out for want of an answer.
 func held(ctx context.Context, kc *katalog.Client, bearer string, ids []string) ([]string, error) {

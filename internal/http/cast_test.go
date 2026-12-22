@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -32,13 +33,15 @@ import (
 // (rated 12), castOther (6) and castAdult (16), and the episodes castE1 and
 // castE2 of one file (castE1 holds it, 12), each with a subtitle sub-<id> that has a styled original, a
 // bitmap subtitle pgs-<id> and a VobSub one vob-<id>, a font font-<id> and an extra; it holds a capped viewer to the cap chino-api
-// passes and answers a title's routes only with a bearer, as katalog-api
-// does, and counts what it is asked.
+// passes, and a viewer of some libraries to those (every title is of the
+// library kids until it is shelved in another), and answers a title's routes
+// only with a bearer, as katalog-api does, and counts what it is asked.
 type castCatalog struct {
 	*httptest.Server
-	mu    sync.Mutex
-	ages  map[string]int
-	asked int
+	mu      sync.Mutex
+	ages    map[string]int
+	library map[string]string // of a title that is in another library than kids
+	asked   int
 }
 
 const castExtra = "0b6b2d0e-0000-4000-8000-000000000001"
@@ -55,7 +58,8 @@ const (
 
 func newCastCatalog(t *testing.T) *castCatalog {
 	t.Helper()
-	c := &castCatalog{ages: map[string]int{castFilm: 12, castOther: 6, castAdult: 16, castE1: 12, castE2: 12}}
+	c := &castCatalog{ages: map[string]int{castFilm: 12, castOther: 6, castAdult: 16, castE1: 12, castE2: 12},
+		library: map[string]string{}}
 	c.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.asked++
@@ -63,10 +67,15 @@ func newCastCatalog(t *testing.T) *castCatalog {
 		for k, v := range c.ages {
 			ages[k] = v
 		}
+		library := make(map[string]string, len(c.library))
+		for k, v := range c.library {
+			library[k] = v
+		}
 		c.mu.Unlock()
+		inTheirs := heldToLibraries(w, r)
 		allowed := func(id string) bool {
 			age, ok := ages[id]
-			if !ok {
+			if !ok || !inTheirs(cmp.Or(library[id], "kids")) {
 				return false
 			}
 			v, capped := r.URL.Query()["max_rating"]
@@ -130,6 +139,13 @@ func (c *castCatalog) rate(id string, age int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ages[id] = age
+}
+
+// shelve puts the title id in library.
+func (c *castCatalog) shelve(id, library string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.library[id] = library
 }
 
 // questions is how many requests the catalog got so far.

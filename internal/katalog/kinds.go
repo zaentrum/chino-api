@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/zaentrum/chino-api/internal/auth"
 )
 
 // A list chino-api keeps holds ids. What kind of title each one is (a movie,
@@ -63,7 +65,7 @@ const (
 // failed kindRequests times in the call.
 var errKindsFailing = errors.New("katalog kinds: not asked, katalog-api failed for too many titles")
 
-// kindCall is one call of Kinds: the viewer's bearer and its cap (key, as
+// kindCall is one call of Kinds: the viewer's bearer and its limits (key, as
 // answers are kept), until when it waits, how many titles it has asked
 // katalog-api itself, and how often katalog-api has failed it.
 type kindCall struct {
@@ -99,9 +101,9 @@ func (a *kindAsk) wait(ctx context.Context) bool {
 
 // Kinds is the kind katalog-api gives each of ids, by id: the item's type
 // ("movie", "series", "episode", …), and "" for an id katalog-api serves the
-// viewer no title of. The viewer's bearer and cap go with each request, as
-// with every catalog request; each answer is kept as it arrives, per cap and
-// id, for kindTTL ("" for kindNoneTTL), and at most kindRequests are asked at
+// viewer no title of. The viewer's bearer and limits go with each request, as
+// with every catalog request; each answer is kept as it arrives, per limits
+// and id, for kindTTL ("" for kindNoneTTL), and at most kindRequests are asked at
 // a time. An id whose kind is being asked for another call is not asked
 // again: this call waits for that answer. Where that request ended in an
 // error (the other call's deadline, a refusal of its bearer, a title it no
@@ -127,7 +129,7 @@ func (c *Client) Kinds(ctx context.Context, bearer string, ids []string) (map[st
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	call := &kindCall{bearer: bearer, key: capOf(ctx) + "|",
+	call := &kindCall{bearer: bearer, key: auth.LimitsFromContext(ctx).Key() + "|",
 		deadline: time.Now().Add(orDefault(c.kindWait, kindWait))}
 	wait, cancel := context.WithDeadline(ctx, call.deadline)
 	defer cancel()

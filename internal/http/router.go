@@ -106,8 +106,10 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 		slog.Warn("chino-api: bug reports are off: " + why)
 	}
 
-	// Every route of one title holds a capped viewer to its cap: a title the
-	// cap does not allow is 404 there, as one there is not (ratings.go).
+	// Every route of one title holds a viewer to its limits, the rating cap
+	// and the libraries: a title they do not allow is 404 there, as one there
+	// is not (ratings.go). A route added here needs a line in libraryRoutes
+	// (libraries_test.go), which says how it is held to them.
 	g := gate{kc: kc}
 	title, item := g.title("id"), g.title("itemId")
 
@@ -295,10 +297,12 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 		// Bearer or stream token: an EventSource cannot set a header,
 		// and a ?stream= URL survives silent renews where a ?token= one
 		// changes (and reconnects) with every renewal. The events are
-		// thin catalog notifications, nothing of the user's.
+		// thin catalog notifications, nothing of the user's; a viewer
+		// limited to some libraries is told of the titles of those alone
+		// (gate.notes).
 		r.Group(func(r chi.Router) {
 			r.Use(verifier.StreamMiddleware)
-			r.Get("/events", events.Handler)
+			r.Get("/events", events.Handler(g.notes))
 		})
 
 		// Telemetry sink. The player batches events (play / pause / seek

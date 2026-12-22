@@ -184,8 +184,8 @@ func namedListError(w http.ResponseWriter, r *http.Request, err error, name stri
 }
 
 // listWatchlists -> GET /me/watchlists. Default list first, then others
-// by createdAt asc (ordering enforced in the store query). A capped viewer's
-// itemCount counts the titles of the list its cap allows. With
+// by createdAt asc (ordering enforced in the store query). A limited viewer's
+// itemCount counts the titles of the list its limits allow. With
 // include=counts, each list has counts, its titles by kind:
 // {"movie": 4, "series": 3}. include given twice is 400.
 func listWatchlists(st *store.Store, g gate, kc *katalog.Client) http.HandlerFunc {
@@ -203,10 +203,10 @@ func listWatchlists(st *store.Store, g gate, kc *katalog.Client) http.HandlerFun
 			storeFailed(w, r, err)
 			return
 		}
-		_, capped := auth.MaxRatingFromContext(r.Context())
+		limited := auth.LimitsFromContext(r.Context()).Limited()
 		withCounts := includes(r, "counts")
 		var counts map[string]*kindCounts
-		if capped || withCounts {
+		if limited || withCounts {
 			// Every list's titles, from one read, so that a list's count
 			// and its counts by kind are of the same titles.
 			held, err := st.WatchlistItemsByList(r.Context(), userID)

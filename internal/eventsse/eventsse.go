@@ -92,6 +92,9 @@ const (
 	heartbeatEvery = 20 * time.Second
 	clientBuffer   = 16
 	groupPrefix    = "chino-events"
+	// removedPhase is the phase of a title deleted from the catalog
+	// (phaseOf the topic catalog.item.removed).
+	removedPhase = "removed"
 	// topicPollEvery is how often Run asks whether the extras' topic
 	// exists, until it does.
 	topicPollEvery = time.Minute
@@ -111,13 +114,23 @@ type itemEvent struct {
 	Type   string `json:"type,omitempty"`
 }
 
+// sent is a note as it goes to a client: payload, the note as JSON.
+type sent struct {
+	note    Note
+	payload []byte
+}
+
+// bare is the note that names no title: the catalog changed, a client
+// refetches what it shows.
+var bare = []byte(`{"type":"catalog.updated"}`)
+
 // Broker fans events out to subscribed SSE clients.
 type Broker struct {
 	mu   sync.Mutex
-	subs map[chan []byte]struct{}
+	subs map[chan sent]struct{}
 }
 
-func NewBroker() *Broker { return &Broker{subs: map[chan []byte]struct{}{}} }
+func NewBroker() *Broker { return &Broker{subs: map[chan sent]struct{}{}} }
 
 // Publish sends a note to every subscriber; slow clients are dropped (they
 // reconnect and refetch — which is the contract anyway).
@@ -131,7 +144,7 @@ func (b *Broker) Publish(n Note) {
 	defer b.mu.Unlock()
 	for ch := range b.subs {
 		select {
-		case ch <- payload:
+		case ch <- sent{note: n, payload: payload}:
 		default:
 			delete(b.subs, ch)
 			close(ch)
@@ -139,15 +152,15 @@ func (b *Broker) Publish(n Note) {
 	}
 }
 
-func (b *Broker) subscribe() chan []byte {
-	ch := make(chan []byte, clientBuffer)
+func (b *Broker) subscribe() chan sent {
+	ch := make(chan sent, clientBuffer)
 	b.mu.Lock()
 	b.subs[ch] = struct{}{}
 	b.mu.Unlock()
 	return ch
 }
 
-func (b *Broker) unsubscribe(ch chan []byte) {
+func (b *Broker) unsubscribe(ch chan sent) {
 	b.mu.Lock()
 	if _, ok := b.subs[ch]; ok {
 		delete(b.subs, ch)
@@ -156,10 +169,39 @@ func (b *Broker) unsubscribe(ch chan []byte) {
 	b.mu.Unlock()
 }
 
+// Visible reports whether a client may know of the title itemID.
+type Visible func(ctx context.Context, itemID string) (bool, error)
+
 // Handler serves the SSE stream. Mount inside an AUTHENTICATED group WITHOUT a
 // request timeout (the server's WriteTimeout is already 0 for long-lived
-// streams).
-func (b *Broker) Handler(w http.ResponseWriter, r *http.Request) {
+// streams). The notes of a client that may not know of every title are held to
+// what may answers for it, asked once per request; a nil Visible is a client
+// of every note.
+func (b *Broker) Handler(may func(r *http.Request) Visible) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { b.serve(w, r, may(r)) }
+}
+
+// heldTo is the payload of s for a client that may know of the titles visible
+// says: the note as it is for one of them, and none (false) for any other, so
+// that the client is not told there is such a title. A note without a title
+// says nothing of one. Two notes go without the title and what happened to
+// it: one of a title removed, which nobody may be served any more, whose card
+// the client may still show, and one that could not be decided.
+func heldTo(ctx context.Context, s sent, visible Visible) ([]byte, bool) {
+	if visible == nil || s.note.ItemID == "" {
+		return s.payload, true
+	}
+	ok, err := visible(ctx, s.note.ItemID)
+	switch {
+	case err != nil:
+		return bare, true
+	case ok:
+		return s.payload, true
+	}
+	return bare, s.note.Phase == removedPhase
+}
+
+func (b *Broker) serve(w http.ResponseWriter, r *http.Request, visible Visible) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -186,9 +228,13 @@ func (b *Broker) Handler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			fl.Flush()
-		case payload, ok := <-ch:
+		case s, ok := <-ch:
 			if !ok {
 				return
+			}
+			payload, ok := heldTo(r.Context(), s, visible)
+			if !ok {
+				continue
 			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
 				return

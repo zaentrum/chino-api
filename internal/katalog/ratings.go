@@ -8,23 +8,26 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zaentrum/chino-api/internal/auth"
 )
 
-// A capped viewer (auth.MaxRatingFromContext) is served only what its cap
-// allows. katalog-api decides it on every catalog request chino-api makes
-// (newRequest passes the cap). What chino-api serves itself, or proxies to a
-// service that knows nothing of ratings (chino-stream's playback, the
+// A limited viewer (auth.LimitsFromContext: a rating cap, some libraries, or
+// both) is served only what its limits allow. katalog-api decides it on every
+// catalog request chino-api makes (newRequest passes the limits). What
+// chino-api serves itself, or proxies to a service that knows nothing of them
+// (chino-stream's playback, the
 // artwork, a sidecar subtitle file, the lists chino-api keeps), it asks
 // katalog-api about: GET /api/v1/visible, which a request a stream token
 // authorizes can ask too, as it takes no bearer.
 
-// visibleTTL is how long an answer of what a cap allows is kept: a playback
-// fetches a segment every few seconds, and asks once in this time. A title an
-// admin rates anew is served or refused by its new rating within it.
+// visibleTTL is how long an answer of what a viewer's limits allow is kept: a
+// playback fetches a segment every few seconds, and asks once in this time. A
+// title an admin rates anew, or moves to another library, is served or
+// refused by its new rating or library within it.
 const visibleTTL = 30 * time.Second
 
 // subtitleTTL is how long the title a sidecar subtitle belongs to is kept: a
@@ -40,19 +43,21 @@ const visibleBatch = 200
 // kept for the same time, the oldest.
 const maxAnswers = 20000
 
-// answers are katalog-api's answers, kept for a while.
+// answers are katalog-api's answers, kept for a while: one that depends on the
+// viewer's limits under their key (auth.Limits.Key), so that it is given to
+// nobody with others.
 type answers struct {
 	mu       sync.Mutex
-	visible  map[string]answer // "<cap>|<id>"
+	visible  map[string]answer // "<limits>|<id>"
 	subtitle map[string]answer // subtitle id -> its title's id (answer.item)
 	font     map[string]answer // font id -> its title's id (answer.item)
-	file     map[string]answer // "<cap>|<id>" -> the episodes of its file (answer.items, files.go)
-	kind     map[string]answer // "<cap>|<id>" -> the title's kind (answer.item, kinds.go)
-	// kindFailed is "<cap>|<id>" of a title katalog-api failed to say the
+	file     map[string]answer // "<limits>|<id>" -> the episodes of its file (answer.items, files.go)
+	kind     map[string]answer // "<limits>|<id>" -> the title's kind (answer.item, kinds.go)
+	// kindFailed is "<limits>|<id>" of a title katalog-api failed to say the
 	// kind of, for the order in which Kinds asks alone (kinds.go).
 	kindFailed map[string]answer
 	// kindAsks are the requests for a title's kind out at katalog-api,
-	// "<cap>|<id>" -> the one request for it (kinds.go).
+	// "<limits>|<id>" -> the one request for it (kinds.go).
 	kindAsks map[string]*kindAsk
 }
 
@@ -91,12 +96,12 @@ func keep(m map[string]answer, k string, a answer, now time.Time) {
 	m[k] = a
 }
 
-// Visible is which of ids name a title a viewer capped at maxRating may be
-// served, as katalog-api answers it: in the order given, each once; an id of
-// no title is left out as one the cap leaves out. Answers are kept for
-// visibleTTL, per cap and id.
-func (c *Client) Visible(ctx context.Context, maxRating int, ids []string) ([]string, error) {
-	now := time.Now()
+// Visible is which of ids name a title a viewer with limits may be served, as
+// katalog-api answers it: in the order given, each once; an id of no title is
+// left out as one the limits leave out. Answers are kept for visibleTTL, per
+// limits and id. The limits are some (auth.Limits.Limited).
+func (c *Client) Visible(ctx context.Context, limits auth.Limits, ids []string) ([]string, error) {
+	now, key := time.Now(), limits.Key()+"|"
 	known := make(map[string]bool, len(ids))
 	var ask []string
 	c.visible.mu.Lock()
@@ -107,7 +112,7 @@ func (c *Client) Visible(ctx context.Context, maxRating int, ids []string) ([]st
 		if _, seen := known[id]; seen {
 			continue
 		}
-		if a, ok := c.visible.visible[strconv.Itoa(maxRating)+"|"+id]; ok && now.Before(a.until) {
+		if a, ok := c.visible.visible[key+id]; ok && now.Before(a.until) {
 			known[id] = a.visible
 			continue
 		}
@@ -118,14 +123,14 @@ func (c *Client) Visible(ctx context.Context, maxRating int, ids []string) ([]st
 
 	for start := 0; start < len(ask); start += visibleBatch {
 		batch := ask[start:min(start+visibleBatch, len(ask))]
-		allowed, err := c.askVisible(ctx, maxRating, batch)
+		allowed, err := c.askVisible(ctx, limits, batch)
 		if err != nil {
 			return nil, err
 		}
 		c.visible.mu.Lock()
 		for _, id := range batch {
 			known[id] = allowed[id]
-			keep(c.visible.visible, strconv.Itoa(maxRating)+"|"+id, answer{visible: allowed[id], until: now.Add(visibleTTL)}, now)
+			keep(c.visible.visible, key+id, answer{visible: allowed[id], until: now.Add(visibleTTL)}, now)
 		}
 		c.visible.mu.Unlock()
 	}
@@ -141,20 +146,19 @@ func (c *Client) Visible(ctx context.Context, maxRating int, ids []string) ([]st
 	return out, nil
 }
 
-// VisibleOne reports whether a viewer capped at maxRating may be served the
-// title id (Visible).
-func (c *Client) VisibleOne(ctx context.Context, maxRating int, id string) (bool, error) {
-	ids, err := c.Visible(ctx, maxRating, []string{id})
+// VisibleOne reports whether a viewer with limits may be served the title id
+// (Visible).
+func (c *Client) VisibleOne(ctx context.Context, limits auth.Limits, id string) (bool, error) {
+	ids, err := c.Visible(ctx, limits, []string{id})
 	return len(ids) == 1, err
 }
 
-// askVisible asks katalog-api which of ids a viewer capped at maxRating may
-// be served.
-func (c *Client) askVisible(ctx context.Context, maxRating int, ids []string) (map[string]bool, error) {
-	u := c.BaseURL + "/api/v1/visible?" + url.Values{
-		"ids": {strings.Join(ids, ",")}, "max_rating": {strconv.Itoa(maxRating)},
-	}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+// askVisible asks katalog-api which of ids a viewer with limits may be
+// served.
+func (c *Client) askVisible(ctx context.Context, limits auth.Limits, ids []string) (map[string]bool, error) {
+	q := url.Values{"ids": {strings.Join(ids, ",")}}
+	limits.SetQuery(q)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/v1/visible?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}

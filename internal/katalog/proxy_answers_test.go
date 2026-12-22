@@ -80,7 +80,8 @@ var leaking = map[string]string{"Server": "upstream/1.0", "X-Internal-Host": "no
 
 // An answer below 400 goes on with its body and, of its headers, what a
 // player needs alone; with nosniff, and a type a browser opens as a document
-// as application/octet-stream.
+// as application/octet-stream, and for the caller alone where the upstream lets
+// a shared cache keep it.
 func TestProxyStreamPassesOnlyWhatAPlayerNeeds(t *testing.T) {
 	header := map[string]string{"Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60",
 		"Etag": `"v1"`, "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT", "Accept-Ranges": "bytes", "Vary": "Accept-Encoding"}
@@ -98,7 +99,7 @@ func TestProxyStreamPassesOnlyWhatAPlayerNeeds(t *testing.T) {
 		}
 	}
 	for k, want := range map[string]string{"Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff",
-		"Cache-Control": "public, max-age=60", "Etag": `"v1"`, "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+		"Cache-Control": "private, max-age=60", "Etag": `"v1"`, "Last-Modified": "Wed, 21 Oct 2026 07:28:00 GMT",
 		"Accept-Ranges": "bytes", "Vary": "Accept-Encoding", "Content-Length": strconv.Itoa(len(page))} {
 		if got := w.Header().Get(k); got != want {
 			t.Errorf("%s %q, want %q", k, got, want)

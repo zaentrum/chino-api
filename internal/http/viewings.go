@@ -87,7 +87,10 @@ func historyHas(kind, typ string) bool {
 
 // visibleViewings is the viewings of all that katalog-api serves the viewer a
 // title of and that are of kind, newest first. It is false once it has
-// answered: 502 where katalog-api did not say the kind of every title.
+// answered: 502 where katalog-api did not say the kind of every title, or what
+// a limited viewer may be served. That is asked first, as it is kept for
+// seconds and a kind for an hour: a title moved to a library that is not the
+// viewer's goes from the counts as soon as from the routes of one title.
 func visibleViewings(w http.ResponseWriter, r *http.Request, kc *katalog.Client, all []store.Viewing, kind string) ([]store.Viewing, bool) {
 	var ids []string
 	seen := map[string]bool{}
@@ -96,6 +99,11 @@ func visibleViewings(w http.ResponseWriter, r *http.Request, kc *katalog.Client,
 			seen[v.ItemID] = true
 			ids = append(ids, v.ItemID)
 		}
+	}
+	ids, err := gate{kc: kc}.visibleIDs(r.Context(), ids)
+	if err != nil {
+		catalogUnavailable(w, r, err)
+		return nil, false
 	}
 	kinds := make(map[string]string, len(ids))
 	for len(ids) > 0 {

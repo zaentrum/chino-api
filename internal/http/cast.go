@@ -40,8 +40,8 @@ import (
 // and the playback events. Another title, the sender's lists, /me, the other
 // episodes of a series and the title's extras are not under /api/v1/cast.
 // The sender's rights hold as a stream pass carries them: the age-rating cap
-// (the title gate on every route of the session, as for the sender), the
-// libraries and the height.
+// and the libraries (the title gate on every route of the session, as for the
+// sender), and the height.
 //
 // chino-stream and katalog-manager know no session: a media request of the
 // session goes to them with an upstream pass of chino-api's (castUpstream,
@@ -131,7 +131,7 @@ func castItemShape(next http.Handler) http.Handler {
 // catalog with the sender's bearer; what the TV is served of it is asked
 // now and kept with the pass. 201 {cast_pass, item_id, expires_at}; 400
 // cast_item_invalid for an id that is not of the catalog's shape
-// (castItemShape); 404 for a title there is not or the sender's cap does not
+// (castItemShape); 404 for a title there is not or the sender's limits do not
 // allow, one answer for both, as on every route of one title (the title
 // gate, router.go); 429 cast_pass_limit past store.CastPassesPerMinute a
 // minute; 403 cast_pass_account for an account whose rights a pass can't
@@ -317,7 +317,7 @@ type castPassBody struct {
 // it: of two that bring one pass, one gets the session. 201 {cast_session,
 // item_id, expires_at}; 400 cast_pass_missing; 401 cast_pass_unknown; 409
 // cast_pass_used; 410 cast_pass_expired; 403 title_not_allowed where the
-// sender's cap does not allow the title (any more); 401 account_deleted; 502
+// sender's limits do not allow the title (any more); 401 account_deleted; 502
 // catalog_unavailable where the catalog can't say. A pass refused for its
 // title, or for the catalog, is not used.
 func postCastSession(st *store.Store, kc *katalog.Client) http.HandlerFunc {
@@ -340,8 +340,8 @@ func postCastSession(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 		if castPassRefused(w, r, err) {
 			return
 		}
-		if rights := auth.RightsOfMarks(pass.Marks); rights.MaxRating != nil {
-			ok, err := kc.VisibleOne(r.Context(), *rights.MaxRating, pass.ItemID)
+		if limits := auth.RightsOfMarks(pass.Marks).Limits(); limits.Limited() {
+			ok, err := kc.VisibleOne(r.Context(), limits, pass.ItemID)
 			if err != nil {
 				logFailure(r, "katalog-api", "what the sender may be served", err)
 				writeJSON(w, http.StatusBadGateway, castCatalogGone)

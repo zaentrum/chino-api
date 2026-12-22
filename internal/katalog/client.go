@@ -56,7 +56,7 @@ type Client struct {
 	// disconnect cancels the upstream call cleanly.
 	HTTPStream *http.Client
 
-	// visible keeps katalog-api's answers of what a capped viewer may be
+	// visible keeps katalog-api's answers of what a limited viewer may be
 	// served, of the titles sidecar subtitles belong to (ratings.go), of the
 	// episodes one file holds (files.go), and of the kind of each title a
 	// list holds (kinds.go).
@@ -82,11 +82,13 @@ type Client struct {
 
 // New wires the read client. Callers that also need streaming +
 // artwork must populate the other base URLs afterwards (see main.go).
-// Neither of its clients follows a redirect (answerRedirect).
+// Neither of its clients follows a redirect (answerRedirect), and HTTP takes
+// no answer that was not held to the libraries its request names
+// (heldTransport).
 func New(baseURL string) *Client {
 	return &Client{
 		BaseURL:    baseURL,
-		HTTP:       &http.Client{Timeout: 20 * time.Second, CheckRedirect: answerRedirect},
+		HTTP:       &http.Client{Timeout: 20 * time.Second, CheckRedirect: answerRedirect, Transport: heldTransport{}},
 		HTTPStream: &http.Client{Timeout: 0, CheckRedirect: answerRedirect},
 	}
 }
@@ -458,16 +460,15 @@ func (c *Client) listByType(ctx context.Context, bearer, kind, q string, limit, 
 }
 
 // newRequest is a GET of katalog-api's path with the query q (may be nil)
-// for the viewer of ctx: with its bearer, and with its rating cap as
-// max_rating (auth.MaxRatingFromContext), so that katalog-api serves a capped
-// viewer only what the cap allows. Every catalog request goes through it.
+// for the viewer of ctx: with its bearer, and with its limits
+// (auth.LimitsFromContext), the rating cap as max_rating and the libraries as
+// libraries, in place of any q holds, so that katalog-api serves a limited
+// viewer only what they allow. Every catalog request goes through it.
 func (c *Client) newRequest(ctx context.Context, path string, q url.Values, bearer string) (*http.Request, error) {
-	if age, capped := auth.MaxRatingFromContext(ctx); capped {
-		if q == nil {
-			q = url.Values{}
-		}
-		q.Set("max_rating", strconv.Itoa(age))
+	if q == nil {
+		q = url.Values{}
 	}
+	auth.LimitsFromContext(ctx).SetQuery(q)
 	u := c.BaseURL + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -906,15 +907,22 @@ func WithStreamPass(ctx context.Context, pass string) context.Context {
 	return context.WithValue(ctx, streamPassKey{}, pass)
 }
 
+// portraitPath starts the path of a person's portrait at katalog-manager.
+const portraitPath = "/api/artwork/person/"
+
 // streamScheme is the scheme of the Authorization header a stream pass
 // travels in.
 const streamScheme = "Stream "
 
 // ProxyStream forwards the named upstream path to the appropriate
-// service, copying Range + If-None-Match + query string, with the bearer
+// service, copying Range + If-None-Match + query string (but a libraries
+// parameter, withoutLibraries), with the bearer
 // as "Authorization: Bearer" or, for a request of WithStreamPass, its pass
 // as "Authorization: Stream" (and no bearer), and streaming a response
-// below 400: its status and body, and of its headers proxyHeaders.
+// below 400: its status and body, and of its headers proxyHeaders. One about
+// a title is for the caller alone (privateCaching, and Vary: Authorization),
+// as another caller's cap or libraries may leave the title out; a person's
+// portrait (portraitPath) is the same for everyone.
 // Routing is by path prefix because chino-api stitches three upstreams
 // behind one client today:
 //
@@ -951,6 +959,8 @@ func (c *Client) ProxyStream(w http.ResponseWriter, r *http.Request, upstreamPat
 		// the person's highest quality, never one the client names (height.go)
 		query = playQuery(r)
 	}
+	// nor any libraries, at whichever upstream (libraries.go)
+	query = withoutLibraries(query)
 	u := base + upstreamPath
 	if query != "" {
 		u += "?" + query
@@ -1009,6 +1019,12 @@ func (c *Client) ProxyStream(w http.ResponseWriter, r *http.Request, upstreamPat
 	// a body taken for nothing but its type: which origins may read an answer
 	// is chino-api's to say, on its own routes.
 	passHeaders(w, resp.Header, proxyHeaders)
+	if !strings.HasPrefix(upstreamPath, portraitPath) {
+		for i, v := range w.Header().Values("Cache-Control") {
+			w.Header()["Cache-Control"][i] = privateCaching(v)
+		}
+		w.Header().Add("Vary", "Authorization")
+	}
 	if w.Header().Get("Content-Type") == "" && bodied(resp.StatusCode) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}

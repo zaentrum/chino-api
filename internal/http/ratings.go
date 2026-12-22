@@ -11,60 +11,64 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/zaentrum/chino-api/internal/auth"
+	"github.com/zaentrum/chino-api/internal/eventsse"
 	"github.com/zaentrum/chino-api/internal/katalog"
 )
 
-// A capped viewer (auth.MaxRatingFromContext: its bearer's max_rating, or the
-// cap of its stream token) is served only the titles its cap allows.
-// katalog-api decides what that is: on every catalog request chino-api makes
-// for the viewer (the katalog client passes the cap), and through
-// /api/v1/visible for what chino-api serves or proxies without asking the
-// catalog. A title the cap does not allow is as one there is not: every route
-// of one title answers it 404, before anything goes upstream, so the answer
-// does not say the title exists. An uncapped viewer is served as before.
+// A limited viewer (auth.LimitsFromContext: the rating cap and the libraries
+// of its bearer, or of its stream token) is served only the titles its limits
+// allow, both of them where it has both. katalog-api decides what that is: on
+// every catalog request chino-api makes for the viewer (the katalog client
+// passes the limits), and through /api/v1/visible for what chino-api serves or
+// proxies without asking the catalog. A title the limits do not allow is as
+// one there is not: every route of one title answers it 404, before anything
+// goes upstream, so the answer does not say the title exists. A viewer without
+// limits is served as before. The libraries came after the cap: where a
+// comment speaks of a capped viewer and what its cap allows, a viewer limited
+// to some libraries is held the same.
 
-// gate holds a capped viewer's requests for one title to what its cap
-// allows.
+// gate holds a limited viewer's requests for one title to what its limits
+// allow.
 type gate struct{ kc *katalog.Client }
 
 // title is middleware for a route of one title, which the URL parameter
-// param names: a capped viewer is answered 404 for a title its cap does not
+// param names: a limited viewer is answered 404 for a title its limits do not
 // allow, and for an id that names none, as katalog-api answers both. When
 // katalog-api cannot say, the answer is 502 and nothing is served.
 func (g gate) title(param string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			age, capped := auth.MaxRatingFromContext(r.Context())
-			if !capped {
+			limits := auth.LimitsFromContext(r.Context())
+			if !limits.Limited() {
 				next.ServeHTTP(w, r)
 				return
 			}
-			g.serve(w, r, next, age, chi.URLParam(r, param))
+			g.serve(w, r, next, limits, chi.URLParam(r, param))
 		})
 	}
 }
 
 // subtitle is middleware for a route of one sidecar subtitle (the URL
-// parameter id): a capped viewer is answered 404 for a subtitle of a title
-// its cap does not allow, and for one there is not.
+// parameter id): a limited viewer is answered 404 for a subtitle of a title
+// its limits do not allow, and for one there is not.
 func (g gate) subtitle(next http.Handler) http.Handler {
 	return g.owned(next, "subtitle", g.kc.SubtitleItem)
 }
 
 // font is middleware for a route of one font of a package (the URL parameter
-// id), as subtitle is for a subtitle's: a capped viewer is answered 404 for a
-// font of a title its cap does not allow, and for one there is not.
+// id), as subtitle is for a subtitle's: a limited viewer is answered 404 for a
+// font of a title its limits do not allow, and for one there is not.
 func (g gate) font(next http.Handler) http.Handler {
 	return g.owned(next, "font", g.kc.FontItem)
 }
 
-// owned holds a capped viewer's request for one asset of a title (the URL
-// parameter id) to what its cap allows, the asset's title as titleOf says
+// owned holds a limited viewer's request for one asset of a title (the URL
+// parameter id) to what its limits allow, the asset's title as titleOf says
 // it.
 func (g gate) owned(next http.Handler, what string, titleOf func(context.Context, string) (string, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		age, capped := auth.MaxRatingFromContext(r.Context())
-		if !capped {
+		limits := auth.LimitsFromContext(r.Context())
+		if !limits.Limited() {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -74,17 +78,17 @@ func (g gate) owned(next http.Handler, what string, titleOf func(context.Context
 			http.Error(w, errCatalog, http.StatusBadGateway)
 			return
 		}
-		g.serve(w, r, next, age, item)
+		g.serve(w, r, next, limits, item)
 	})
 }
 
-// serve serves r with next when a viewer capped at age may be served the
-// title id, and answers 404 otherwise.
-func (g gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler, age int, id string) {
+// serve serves r with next when a viewer with limits may be served the title
+// id, and answers 404 otherwise.
+func (g gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler, limits auth.Limits, id string) {
 	ok := false
 	if id != "" {
 		var err error
-		if ok, err = g.kc.VisibleOne(r.Context(), age, id); err != nil {
+		if ok, err = g.kc.VisibleOne(r.Context(), limits, id); err != nil {
 			catalogUnavailable(w, r, err)
 			return
 		}
@@ -96,17 +100,34 @@ func (g gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler, a
 	next.ServeHTTP(w, r)
 }
 
-// visibleIDs is ids without the titles the viewer's cap does not allow, and
+// visibleIDs is ids without the titles the viewer's limits do not allow, and
 // without the ids of no title, in their order: ids as they are for a viewer
-// without a cap. The lists chino-api keeps itself (watchlists, likes) hold a
-// title as the viewer saved it, whatever it is rated since, so a capped
-// viewer's are filtered on the way out.
+// without limits. The lists chino-api keeps itself (watchlists, likes) hold a
+// title as the viewer saved it, whatever it is rated since and whichever
+// library it is in, so a limited viewer's are filtered on the way out.
 func (g gate) visibleIDs(ctx context.Context, ids []string) ([]string, error) {
-	age, capped := auth.MaxRatingFromContext(ctx)
-	if !capped || len(ids) == 0 {
+	limits := auth.LimitsFromContext(ctx)
+	if !limits.Limited() || len(ids) == 0 {
 		return ids, nil
 	}
-	return g.kc.Visible(ctx, age, ids)
+	return g.kc.Visible(ctx, limits, ids)
+}
+
+// notes is which titles the catalog's live notes (/events) may name to the
+// viewer of r: those its limits allow, where it is limited to some libraries;
+// nil, every one, for any other viewer.
+func (g gate) notes(r *http.Request) eventsse.Visible {
+	limits := auth.LimitsFromContext(r.Context())
+	if limits.Libraries == nil {
+		return nil
+	}
+	return func(ctx context.Context, id string) (bool, error) {
+		ok, err := g.kc.VisibleOne(ctx, limits, id)
+		if err != nil {
+			logFailure(r, "katalog-api", "what the viewer may be served", err)
+		}
+		return ok, err
+	}
 }
 
 // catalogUnavailable answers r, which could not be held to what the viewer
@@ -152,9 +173,9 @@ func (c *captured) Write(b []byte) (int, error) {
 }
 
 // filteredStream serves a chino-stream list of titles (the Zap feed, the
-// packaged ids) held to a capped viewer's cap: the answer is read whole, and
-// filter takes out of its JSON what the cap does not allow. An uncapped
-// viewer's answer is proxied as before; an answer that is no 200 goes out as
+// packaged ids) held to a limited viewer's limits: the answer is read whole,
+// and filter takes out of its JSON what they do not allow. The answer of a
+// viewer without limits is proxied as before; an answer that is no 200 goes out as
 // ProxyStream wrote it, an upstream's error answer as a line of chino-api's
 // own; a 200 that is not the list is 502 errPlayback (errNotAList), and so
 // are one chino-stream broke off, of which nothing has gone out, and one
@@ -162,7 +183,7 @@ func (c *captured) Write(b []byte) (int, error) {
 func (g gate) filteredStream(kc *katalog.Client, path string,
 	filter func(ctx context.Context, body []byte) ([]byte, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, capped := auth.MaxRatingFromContext(r.Context()); !capped {
+		if !auth.LimitsFromContext(r.Context()).Limited() {
 			kc.ProxyStream(w, r, path, bearerFrom(r))
 			return
 		}
@@ -227,7 +248,7 @@ var errNotAList = errors.New("chino-stream's answer is not its list")
 const errPlayback = "playback unavailable"
 
 // zapFeed takes out of chino-stream's Zap feed ({"items": [{"id": ...}, ...],
-// ...}) the cards whose titles the viewer's cap does not allow, keeping
+// ...}) the cards whose titles the viewer's limits do not allow, keeping
 // everything else of it as it is.
 func (g gate) zapFeed(ctx context.Context, body []byte) ([]byte, error) {
 	var feed map[string]json.RawMessage
@@ -267,7 +288,7 @@ func (g gate) zapFeed(ctx context.Context, body []byte) ([]byte, error) {
 }
 
 // packagedIDs takes out of chino-stream's packaged ids ({"ids": [...]}) the
-// titles the viewer's cap does not allow.
+// titles the viewer's limits do not allow.
 func (g gate) packagedIDs(ctx context.Context, body []byte) ([]byte, error) {
 	var list map[string]json.RawMessage
 	if err := json.Unmarshal(body, &list); err != nil {

@@ -557,12 +557,15 @@ func Test8C18AViewerGoneBeforeKindsAsksNothing(t *testing.T) {
 	}
 }
 
+// unlimited starts the key of an answer kept for a viewer without limits.
+var unlimited = auth.Limits{}.Key() + "|"
+
 // marked reports whether c keeps the mark of a title katalog-api failed for,
-// for a viewer without a cap.
+// for a viewer without limits.
 func marked(c *Client, id string) bool {
 	c.visible.mu.Lock()
 	defer c.visible.mu.Unlock()
-	_, there := c.visible.kindFailed["-|"+id]
+	_, there := c.visible.kindFailed[unlimited+id]
 	return there
 }
 
@@ -788,7 +791,7 @@ func Test8C18AnIDOfNoTitleIsKeptAMinute(t *testing.T) {
 		t.Fatalf("kinds: %v, %v", got, err)
 	}
 	c.visible.mu.Lock()
-	gone, movie := c.visible.kind["-|gone"], c.visible.kind["-|m1"]
+	gone, movie := c.visible.kind[unlimited+"gone"], c.visible.kind[unlimited+"m1"]
 	c.visible.mu.Unlock()
 	if gone.until.Before(start) || gone.until.After(time.Now().Add(kindNoneTTL)) {
 		t.Errorf("an id of no title kept until %v, want at most %v from now", gone.until, kindNoneTTL)
@@ -798,7 +801,7 @@ func Test8C18AnIDOfNoTitleIsKeptAMinute(t *testing.T) {
 	}
 
 	c.visible.mu.Lock()
-	c.visible.kind["-|gone"] = answer{until: start}
+	c.visible.kind[unlimited+"gone"] = answer{until: start}
 	c.visible.mu.Unlock()
 	k.take()
 	if got, err := c.Kinds(ctx, "a-bearer", []string{"gone", "m1"}); err != nil || len(got) != 2 {

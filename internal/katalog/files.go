@@ -2,7 +2,6 @@ package katalog
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"github.com/zaentrum/chino-api/internal/auth"
@@ -26,11 +25,11 @@ const fileTTL = time.Minute
 // of its own, for one katalog-api does not know, and for every item of a
 // katalog-api that names no covers. A covered episode's holder is asked for
 // the others; a holder katalog-api does not serve the viewer is the file's
-// all the same. Answers are kept for fileTTL, per cap and id; a failure is
+// all the same. Answers are kept for fileTTL, per limits and id; a failure is
 // an error, kept for nothing.
 func (c *Client) FileEpisodes(ctx context.Context, bearer, id string) ([]string, error) {
 	now := time.Now()
-	key := capOf(ctx) + "|" + id
+	key := auth.LimitsFromContext(ctx).Key() + "|" + id
 	c.visible.mu.Lock()
 	if c.visible.file == nil {
 		c.visible.file = map[string]answer{}
@@ -86,13 +85,4 @@ func onceEach(ids []string) []string {
 		}
 	}
 	return out
-}
-
-// capOf is the cap of ctx's viewer, as answers are kept by it: the age, or
-// "-" for a viewer without a cap.
-func capOf(ctx context.Context) string {
-	if age, capped := auth.MaxRatingFromContext(ctx); capped {
-		return strconv.Itoa(age)
-	}
-	return "-"
 }

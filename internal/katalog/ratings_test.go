@@ -181,16 +181,17 @@ func TestVisibleAsksOnceInAWhile(t *testing.T) {
 	v := newVisibleCatalog(t, ages)
 	c := New(v.URL)
 	ctx := context.Background()
+	at := func(age int) auth.Limits { return auth.Limits{MaxRating: &age} }
 
-	got, err := c.Visible(ctx, 12, []string{"m16", "m6", "nothing", "mu", "m12", "m6"})
+	got, err := c.Visible(ctx, at(12), []string{"m16", "m6", "nothing", "mu", "m12", "m6"})
 	if err != nil || strings.Join(got, " ") != "m6 m12" {
 		t.Fatalf("capped at 12: %q %v", got, err)
 	}
-	got, _ = c.Visible(ctx, 12, []string{"m12", "m16", "m6"})
+	got, _ = c.Visible(ctx, at(12), []string{"m12", "m16", "m6"})
 	if strings.Join(got, " ") != "m12 m6" || v.asked["m12"] != 1 || v.asked["m16"] != 1 {
 		t.Errorf("asked again: %q, asked %v", got, v.asked)
 	}
-	if ok, _ := c.VisibleOne(ctx, 16, "m16"); !ok || v.asked["m16"] != 2 {
+	if ok, _ := c.VisibleOne(ctx, at(16), "m16"); !ok || v.asked["m16"] != 2 {
 		t.Errorf("another cap: %v, asked %d times", ok, v.asked["m16"])
 	}
 
@@ -201,7 +202,7 @@ func TestVisibleAsksOnceInAWhile(t *testing.T) {
 			allowed = append(allowed, fmt.Sprintf("x%d", i))
 		}
 	}
-	got, err = c.Visible(ctx, 5, many)
+	got, err = c.Visible(ctx, at(5), many)
 	if err != nil || strings.Join(got, " ") != strings.Join(allowed, " ") {
 		t.Errorf("450 ids, in three batches: %d of them, %v; want %d", len(got), err, len(allowed))
 	}
@@ -209,10 +210,10 @@ func TestVisibleAsksOnceInAWhile(t *testing.T) {
 	v.mu.Lock()
 	v.fail = true
 	v.mu.Unlock()
-	if _, err := c.Visible(ctx, 12, []string{"m6", "another"}); err == nil {
+	if _, err := c.Visible(ctx, at(12), []string{"m6", "another"}); err == nil {
 		t.Error("katalog-api failing: no error")
 	}
-	if ok, err := c.VisibleOne(ctx, 12, "m6"); err != nil || !ok {
+	if ok, err := c.VisibleOne(ctx, at(12), "m6"); err != nil || !ok {
 		t.Errorf("a title known within its time, katalog-api failing: %v %v", ok, err)
 	}
 
@@ -223,7 +224,7 @@ func TestVisibleAsksOnceInAWhile(t *testing.T) {
 		c.visible.visible[k] = a
 	}
 	c.visible.mu.Unlock()
-	if _, err := c.VisibleOne(ctx, 12, "m6"); err == nil {
+	if _, err := c.VisibleOne(ctx, at(12), "m6"); err == nil {
 		t.Error("an answer past its time was used")
 	}
 }
