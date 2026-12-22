@@ -298,7 +298,8 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*
 // audience than OIDC_AUDIENCE is a case of its own, with the code
 // token_audience (ADR-0023, part 4; change 16.C24), so that an app can ask
 // the server for its sign-in again. Its detail is the line it was answered
-// with before the code, which an app of before reads for a word.
+// with before the code. No app reads detail: one that looks for a word of
+// the refusal reads error, and the code has the word audience.
 const (
 	invalidToken  = "invalid token"
 	otherAudience = `{"error":"token_audience","detail":"invalid token: wrong audience"}`

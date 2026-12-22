@@ -513,8 +513,8 @@ func TestABugReportOpenProjectDoesNotTakeAnswersAFixedLine(t *testing.T) {
 }
 
 // wrongAudience is the answer to a bearer made for another audience (change
-// 16.C24): a code, and as its detail the line an app of before reads for a
-// word.
+// 16.C24): a code, and as its detail the line it was answered with before
+// the code.
 const wrongAudience = `{"error":"token_audience","detail":"invalid token: wrong audience"}` + "\n"
 
 // A bearer the verifier refuses is 401 "invalid token", whatever the reason,

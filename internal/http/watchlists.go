@@ -159,8 +159,9 @@ func listError(w http.ResponseWriter, r *http.Request, err error) bool {
 	case errors.Is(err, store.ErrListNotFound):
 		http.Error(w, "list not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrListLimit):
-		// The detail is the line this was answered with before the code: an
-		// app of before reads it for a word.
+		// The detail is the line this was answered with before the code. No
+		// app reads detail: each takes error or the status, so a chino-web
+		// that knows the codes is deployed with or before this server.
 		writeJSON(w, http.StatusConflict, codeAnswer{Error: "list_limit",
 			Values: map[string]any{"limit": store.MaxListsPerUser}, Detail: "too many lists"})
 	case errors.Is(err, store.ErrCannotDeleteDefault):
