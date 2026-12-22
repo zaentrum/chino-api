@@ -347,13 +347,16 @@ func Test64TwoReplicasTakeEachDeletionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(other.Close)
-	const accounts = 12
+	const accounts = 3 // odd: one replica looks for another while the last is the other's
 	for i := range accounts {
 		sub := fmt.Sprintf("own-two-%d", i)
 		person64(t, st, sub)
 		begun64(t, st, dsn, sub, 5*time.Minute)
 	}
-	pa := newAccountsPortal(t, gone64)
+	pa := newAccountsPortal(t, func(sub string) (int, string) {
+		time.Sleep(100 * time.Millisecond)
+		return gone64(sub)
+	})
 	var both sync.WaitGroup
 	for _, replica := range []*store.Store{st, other} {
 		both.Add(1)
