@@ -414,7 +414,11 @@ paths:
         file), /poster, /backdrop and every route of /v1/items/{id}/play/ but
         prewarm; /v1/cast/play/subs/{id}.vtt and .ass and
         /v1/cast/play/fonts/{id}.{ext} serve the title's subtitles and fonts,
-        and POST /v1/cast/play/events takes the playback events. Another
+        and POST /v1/cast/play/events takes the playback events. A VobSub
+        subtitle is two files: its .vtt address serves its index and
+        /v1/cast/play/subs/{id}.sub its pictures (application/octet-stream),
+        which the session's subtitles list names as pictures_url; .sub of any
+        other subtitle of the title is 404. Another
         title, subtitle or font is 403 cast_other_title; a title the sender's
         cap does not allow (any more) is 404. A path parameter that goes
         upstream takes only the shapes chino-stream serves (a rung high,
@@ -450,7 +454,9 @@ paths:
         header goes on every request of the player. A ?stream= or ?token= the
         TV sends is not passed on, and the Range of a playlist, info or a
         subtitle neither: the TV gets the whole answer, cleaned of the
-        upstream pass. An answer that would have to be cleaned and comes as
+        upstream pass. No route under /v1/cast which takes no Range, a
+        subtitle's file, a font and a picture among them, says
+        Accept-Ranges. An answer that would have to be cleaned and comes as
         a part, compressed or longer than 8 MiB is 502.
       security: [{ castSession: [] }]
       parameters:
@@ -3119,6 +3125,13 @@ components:
         url:
           type: string
           description: Where every client plays it from.
+        pictures_url:
+          type: string
+          description: >-
+            On a cast session's list, for a VobSub subtitle: where its second
+            file, the pictures (.sub), is served; url serves its index. Omitted
+            everywhere else.
+          example: /api/v1/cast/play/subs/6f1c.sub
         styled:
           type: object
           required: [url, format]

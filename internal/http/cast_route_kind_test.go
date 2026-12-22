@@ -247,8 +247,8 @@ func TestABitmapSubtitleAndAFontPassAsBytes(t *testing.T) {
 	h := cw.routerOn(t, cw.st, origin.URL, origin.URL)
 	session := castOf(t, h, bearerWith(t, cw.is, "sender-1", nil), castFilm)
 	origin.take()
-	if n := cw.count(t, `SELECT count(*) FROM cast_sessions WHERE bitmap_subtitle_ids = ARRAY['pgs-`+castFilm+`']`); n != 1 {
-		t.Fatalf("the session recorded %d bitmap subtitles of the title's, want pgs-"+castFilm, n)
+	if n := cw.count(t, `SELECT count(*) FROM cast_sessions WHERE bitmap_subtitle_ids = ARRAY['pgs-`+castFilm+`', 'vob-`+castFilm+`']`); n != 1 {
+		t.Fatalf("the session recorded the title's bitmap subtitles %d times, want pgs- and vob-"+castFilm, n)
 	}
 
 	big := bitmapBytes(3*maxHeld + 17)

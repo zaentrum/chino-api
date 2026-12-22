@@ -792,7 +792,7 @@ func TestEveryCastRouteIsNamed(t *testing.T) {
 		"GET /api/v1/cast/items/{id}/play/trickplay/thumbnails.vtt",
 		"GET /api/v1/cast/items/{id}/play/trickplay/sprite-{n:[0-9]+}.jpg",
 		"GET /api/v1/cast/items/{id}/play/subtitles/{streamIndex:[0-9]+}.vtt",
-		"GET /api/v1/cast/play/subs/{id}.vtt", "GET /api/v1/cast/play/subs/{id}.ass",
+		"GET /api/v1/cast/play/subs/{id}.vtt", "GET /api/v1/cast/play/subs/{id}.ass", "GET /api/v1/cast/play/subs/{id}.sub",
 	}
 	for _, ext := range []string{"ttf", "otf", "ttc", "woff", "woff2", "bin"} {
 		ofATitle = append(ofATitle, "GET /api/v1/cast/play/fonts/{id}."+ext)

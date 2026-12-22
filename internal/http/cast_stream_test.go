@@ -135,7 +135,7 @@ func streamKey() []byte {
 
 // streamTitleOf is the title a request of chino-stream's names, as its
 // routes do: {itemId} of /api/play/{itemId}/…, the title of a subtitle or a
-// font (the fakes' ids are sub-, pgs- or font- and the title's), "" for
+// font (the fakes' ids are sub-, pgs-, vob- or font- and the title's), "" for
 // none.
 func streamTitleOf(path string) string {
 	rest, ok := strings.CutPrefix(path, "/api/play/")
@@ -145,7 +145,7 @@ func streamTitleOf(path string) string {
 	first, after, _ := strings.Cut(rest, "/")
 	if first == "subs" || first == "fonts" {
 		id, _, _ := strings.Cut(after, ".")
-		for _, p := range []string{"sub-", "pgs-", "font-"} {
+		for _, p := range []string{"sub-", "pgs-", "vob-", "font-"} {
 			id = strings.TrimPrefix(id, p)
 		}
 		return id

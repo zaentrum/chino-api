@@ -873,13 +873,14 @@ else:
 | `GET /api/v1/cast/session` | the session's title and end |
 | `DELETE /api/v1/cast/session` | casting stopped: the session ends |
 | `GET /api/v1/cast/items/{id}` | the title's detail, as the sender was answered it when the pass was made, without its extras |
-| `GET /api/v1/cast/items/{id}/subtitles` | its subtitles, styled originals and fonts, at their addresses under `/api/v1/cast/play/` |
+| `GET /api/v1/cast/items/{id}/subtitles` | its subtitles, styled originals and fonts, at their addresses under `/api/v1/cast/play/`; a VobSub subtitle names two, `url` for its index and `pictures_url` for its pictures |
 | `GET /api/v1/cast/items/{id}/segments` | its intro, recap and credits |
 | `GET` · `POST /api/v1/cast/items/{id}/progress` | the sender's resume point; the sender's position written back, with the body and rules of `/api/v1/items/{id}/progress` |
 | `POST /api/v1/cast/play/events` | the playback events, as `/api/v1/play/events` |
 | `GET /api/v1/cast/items/{id}/poster` · `/backdrop` | its artwork |
 | `GET /api/v1/cast/items/{id}/play/…` | its streams: `info`, `master.m3u8`, and every rendition, segment, trickplay and embedded subtitle the master names, as under `/api/v1/items/{id}/play/` |
 | `GET /api/v1/cast/play/subs/{id}.vtt` · `.ass`, `GET /api/v1/cast/play/fonts/{id}.{ext}` | the title's subtitles and fonts |
+| `GET /api/v1/cast/play/subs/{id}.sub` | the pictures of a VobSub subtitle of the title, whose `.vtt` address is its index; `404` for any other subtitle of the title |
 
 The session sends `Authorization: Cast <session>` on every one of these
 requests, the player's segment requests among them. The addresses in the
@@ -1034,6 +1035,7 @@ to an answer is decided by its route, never by the type upstream gives it:
 | `play/info`, `play/master.m3u8`, every `index.m3u8`, `playlist.m3u8` and `iframes.m3u8`, `sN/seg-N.vtt`, `trickplay/thumbnails.vtt`, `subtitles/{n}.vtt`, `subs/{id}.ass`, and `subs/{id}.vtt` of a text subtitle | text | always held (8 MiB at most) and cleaned of the pass, whatever its type; asked for whole |
 | the segments (`….m4s`), the init segments (`init.mp4`), `trickplay/sprite-N.jpg` | media bytes | a video's, an audio track's (not a playlist's) or a picture's bytes as they come, unread, of any size, the TV's `Range` passed on; any other type held and cleaned as text |
 | `subs/{id}.vtt` of a bitmap subtitle (PGS, VobSub, DVB), `fonts/{id}.{ext}` | file bytes | the file as it comes, unread, of any size, when it is of its own types (`application/pgs`, `application/x-vobsub`, `application/dvb-subtitles`; a font type or `application/octet-stream`); any other type held and cleaned as text; asked for whole |
+| `subs/{id}.sub`, a VobSub subtitle's pictures | file bytes | the file as it comes, unread, of any size, when it is `application/octet-stream`, as chino-stream serves it; any other type held and cleaned as text; asked for whole |
 | `poster`, `backdrop` (katalog-manager's) | picture | a picture's bytes as they come, watched for the pass, which went there in `?stream=`; any other type held and cleaned as text; asked for whole |
 
 - Which of a title's subtitles is a bitmap's is what the catalog recorded
@@ -1064,7 +1066,8 @@ to an answer is decided by its route, never by the type upstream gives it:
   where (`body`, `header`). With chino-stream as it is, each is a fault
   upstream.
 - The TV's `Range` goes upstream only on the routes of media bytes;
-  `If-Range` goes upstream on none.
+  `If-Range` goes upstream on none. Every other route answers with the whole
+  file, without `Accept-Ranges`.
 - The path parameters that go upstream take only the shapes chino-stream
   serves: a rung is `high`, `medium`, `low`, `copy`, `video`, `audiocopyN` or
   `surroundN`, a stream index digits; anything else is `404`, and nothing
