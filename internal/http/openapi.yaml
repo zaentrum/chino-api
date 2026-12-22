@@ -1644,6 +1644,7 @@ paths:
         "404":
           description: No playback asset for the item
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/master.m3u8:
     get:
       summary: The HLS master the client plays
@@ -1676,6 +1677,7 @@ paths:
         "404":
           description: No playback asset for the item
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/prewarm:
     post:
       summary: Warm the start of a title before it plays
@@ -1694,6 +1696,7 @@ paths:
         "202":
           description: Warming ("packaged-warming" or "warming")
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/playlist.m3u8:
     get:
       summary: A packaged rendition's media playlist
@@ -1714,6 +1717,7 @@ paths:
         "404":
           description: No such rendition
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/init.mp4:
     get:
       summary: A packaged video or audio rendition's init segment
@@ -1731,6 +1735,7 @@ paths:
             video/mp4:
               schema: { type: string, format: binary }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/seg-{n}.m4s:
     get:
       summary: A packaged video or audio media segment (ranges accepted)
@@ -1752,6 +1757,7 @@ paths:
             video/iso.segment:
               schema: { type: string, format: binary }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/seg-{n}.vtt:
     get:
       summary: A packaged WebVTT subtitle segment (ranges accepted)
@@ -1776,6 +1782,7 @@ paths:
             text/vtt:
               schema: { type: string }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/play/{rendition}/iframes.m3u8:
     get:
       summary: A packaged video rung's I-frame playlist (trick play)
@@ -1793,6 +1800,7 @@ paths:
             application/vnd.apple.mpegurl:
               schema: { type: string }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/master.m3u8:
     get:
       summary: The HLS master of one of a title's extras (its play_path)
@@ -1829,6 +1837,7 @@ paths:
         "404":
           description: No such extra of the title, or a title the viewer's rating cap does not allow
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/info:
     get:
       summary: How one of a title's extras plays for this client, and where its picture is
@@ -1859,6 +1868,7 @@ paths:
         "404":
           description: No such extra of the title, or a title the viewer's rating cap does not allow
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
         "502":
           description: chino-stream could not learn from the catalog where the extra is
   /v1/items/{id}/extras/{extraId}/play/{rendition}/playlist.m3u8:
@@ -1882,6 +1892,7 @@ paths:
         "404":
           description: No such rendition or extra of the title
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/init.mp4:
     get:
       summary: The init segment of an extra's video or audio rendition
@@ -1900,6 +1911,7 @@ paths:
             video/mp4:
               schema: { type: string, format: binary }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/seg-{n}.m4s:
     get:
       summary: A media segment of an extra's video or audio rendition (ranges accepted)
@@ -1922,6 +1934,7 @@ paths:
             video/iso.segment:
               schema: { type: string, format: binary }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/seg-{n}.vtt:
     get:
       summary: A WebVTT segment of an extra's subtitle rendition (ranges accepted)
@@ -1944,6 +1957,7 @@ paths:
             text/vtt:
               schema: { type: string }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/items/{id}/extras/{extraId}/play/{rendition}/iframes.m3u8:
     get:
       summary: The I-frame playlist of an extra's video rung
@@ -1962,6 +1976,7 @@ paths:
             application/vnd.apple.mpegurl:
               schema: { type: string }
         "410": { $ref: "#/components/responses/SessionEnded" }
+        "503": { $ref: "#/components/responses/SessionUnchecked" }
   /v1/play/sessions:
     post:
       summary: Opens a play session, one player on one device, and answers its pass
@@ -2537,6 +2552,19 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/PlaySessionEnded" }
           example: { error: session_ended, by: timeout, detail: "the play session was closed or stopped, or ran out: a player that goes on opens a new one" }
+    SessionUnchecked:
+      description: >-
+        session_unchecked, the request brought a play session's pass and the
+        session could not be checked within 3 seconds: nothing was played and
+        the session has not ended. Send the request again after Retry-After,
+        with the same pass.
+      headers:
+        Retry-After: { schema: { type: integer, example: 1 } }
+        Cache-Control: { schema: { type: string, example: no-store } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PlaySessionUnchecked" }
+          example: { error: session_unchecked, detail: "the play session could not be checked in time: send the request again" }
     AccountBusy:
       description: >-
         "account busy", as plain text: the request waited more than 3 seconds
@@ -3349,6 +3377,13 @@ components:
         error: { type: string, enum: [session_ended] }
         by: { type: string, enum: [admin, self, timeout] }
         name: { type: string, description: "The admin's name, with by admin, where it is known" }
+        detail: { type: string }
+    PlaySessionUnchecked:
+      type: object
+      required: [error, detail]
+      description: "ADR-0023, part 4: a code that needs no values"
+      properties:
+        error: { type: string, enum: [session_unchecked] }
         detail: { type: string }
     PlayRefusal:
       type: object

@@ -1,7 +1,9 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -36,6 +38,16 @@ import (
 // one replica plays nothing on any other from its next request on. A request
 // that brings no session's pass is served as before there were sessions, and
 // asks the database nothing.
+
+// playCheckLimit is how long a play request waits to hear whether its
+// session is alive: without a limit, a database that does not answer holds
+// every connection of the pool, and with them every other read.
+const playCheckLimit = 3 * time.Second
+
+// playUnchecked is the answer, with 503, to a play request whose session
+// could not be asked about within playCheckLimit: the session has not ended.
+var playUnchecked = codeAnswer{Error: "session_unchecked",
+	Detail: "the play session could not be checked in time: send the request again"}
 
 // maxPlayBody bounds what the session's routes read of a body.
 const maxPlayBody = 4096
@@ -316,24 +328,42 @@ var notPlayed = func() map[string]bool {
 	return routes
 }()
 
+// isPlayRoute reports whether r, a request of the media group, is of a play
+// route.
+func isPlayRoute(r *http.Request) bool {
+	return !notPlayed[chi.RouteContext(r.Context()).RoutePattern()]
+}
+
 // playGate is the middleware of the media group that holds a play route's
 // request to its play session: with the pass of a session that ended it is
 // 410 session_ended, before anything is asked of the catalog or of
-// chino-stream. Where the database does not say, it is 500 and nothing is
-// played: a session that was stopped must not play on for that. A request
-// without a session's pass goes on untouched.
+// chino-stream. Where the database does not say, nothing is played, so that
+// a session that was stopped does not play on for that: 503
+// session_unchecked where it did not answer within playCheckLimit, else 500.
+// A request without a session's pass goes on untouched.
 func playGate(st *store.Store) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			session := auth.PlaySessionFromContext(r.Context())
-			if session == "" || notPlayed[chi.RouteContext(r.Context()).RoutePattern()] {
+			if session == "" || !isPlayRoute(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			userID, _ := auth.SubjectFromContext(r.Context())
-			end, err := st.PlaySessionEnd(r.Context(), userID, session)
+			// The limit is the question's alone: the request goes on with its
+			// own context.
+			ctx, cancel := context.WithTimeout(r.Context(), playCheckLimit)
+			end, err := st.PlaySessionEnd(ctx, userID, session)
+			late := errors.Is(ctx.Err(), context.DeadlineExceeded)
+			cancel()
 			if err != nil {
 				logFailure(r, "the database", "whether a play session is alive", err)
+				if late {
+					w.Header().Set("Retry-After", "1")
+					w.Header().Set("Cache-Control", "no-store")
+					writeJSON(w, http.StatusServiceUnavailable, playUnchecked)
+					return
+				}
 				http.Error(w, errDatabase, http.StatusInternalServerError)
 				return
 			}
