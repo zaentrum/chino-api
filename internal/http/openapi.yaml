@@ -1685,8 +1685,9 @@ paths:
       description: >-
         The second of a VobSub subtitle's two files; its index, which says
         when each picture is shown and where it lies in this file, is at the
-        entry's url. Any other subtitle is one file, which this address
-        serves too, in its own format; its entry names no pictures_url.
+        entry's url. Only a VobSub subtitle's pictures are promised here: any
+        other subtitle is one file, at its entry's url, and its entry names
+        no pictures_url.
       security: [{ bearerAuth: [] }, { streamToken: [] }]
       parameters:
         - in: path
@@ -1701,6 +1702,7 @@ paths:
               schema: { type: string, format: binary }
         "401":
           description: No credential, or one that is not valid
+        "403": { $ref: "#/components/responses/DownloadOtherTitle" }
         "404":
           description: >-
             No such subtitle, one whose pictures are missing, or one of a

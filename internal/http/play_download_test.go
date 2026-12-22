@@ -189,7 +189,7 @@ func TestADownloadOfAFileOfSeveralEpisodesIsOpenedForItsHolder(t *testing.T) {
 	kid := bearerWith(t, cw.is, "kid-1", 12)
 	id, pass := opensPlay(t, h, kid, "download", castE1, playPhone)
 	for _, path := range []string{"/api/v1/items/" + castE1 + "/play/master.m3u8", "/api/v1/items/" + castE1 + "/play/v0/seg-00001.m4s",
-		"/api/v1/play/subs/sub-" + castE1 + ".vtt", "/api/v1/play/subs/sub-" + castE1 + ".ass", "/api/v1/play/fonts/font-" + castE1 + ".ttf"} {
+		"/api/v1/play/subs/sub-" + castE1 + ".vtt", "/api/v1/play/subs/sub-" + castE1 + ".ass", "/api/v1/play/subs/vob-" + castE1 + ".sub", "/api/v1/play/fonts/font-" + castE1 + ".ttf"} {
 		if w := do(h, "GET", path+"?stream="+pass, nil); w.Code != http.StatusOK {
 			t.Errorf("%s with the holder's pass: %d %q", path, w.Code, w.Body)
 		}
@@ -219,7 +219,8 @@ func TestADownloadsOwnTitleIsHeldToTheCap(t *testing.T) {
 	cw := newCastWorld(t)
 	_, pass := opensPlay(t, cw.router(t), bearerWith(t, cw.is, "kid-1", 12), "download", castFilm, playPhone)
 	paths := []string{"/api/v1/items/" + castFilm + "/play/master.m3u8", "/api/v1/play/subs/sub-" + castFilm + ".vtt",
-		"/api/v1/play/subs/sub-" + castFilm + ".ass", "/api/v1/play/fonts/font-" + castFilm + ".ttf"}
+		"/api/v1/play/subs/sub-" + castFilm + ".ass", "/api/v1/play/subs/vob-" + castFilm + ".sub",
+		"/api/v1/play/fonts/font-" + castFilm + ".ttf"}
 	for age, code := range map[int]int{12: http.StatusOK, 18: http.StatusNotFound} {
 		cw.kat.rate(castFilm, age)
 		// A chino-api that has kept no answer of the catalog's.

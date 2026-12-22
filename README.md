@@ -653,8 +653,8 @@ which no other subtitle has:
 
 The pictures are bytes (`application/octet-stream`), served whole or by range,
 with a bearer or a stream token as the `.vtt` is, and a limited viewer is held
-to the title the subtitle belongs to. Any other subtitle is one file, which
-chino-stream serves at this address too; the list names it at `url` alone.
+to the title the subtitle belongs to. Only a VobSub subtitle's pictures are
+promised at this address: any other subtitle is one file, at its `url`.
 
 ### Subtitle languages
 
