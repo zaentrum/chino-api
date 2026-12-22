@@ -12,10 +12,12 @@ import (
 // The tables that keep rows of an account. One list, for the deletion of an
 // account's rows (people.go) and for the count of the accounts chino-api keeps
 // rows of (BeginAccountCount). A migration that adds a table adds it here, or
-// names it in the test of this list as one that keeps nothing of an account
-// (TestEveryTableIsCountedOrNamed).deleted_accounts is none of them: it is
-// the mark a deletion itself writes (deleted.go), not something of the
-// account's that is kept.
+// names it in the test of this list as one that keeps nothing of an account;
+// that test names every table's columns, so that a new one is looked at too
+// (TestEveryTableIsCountedOrNamed).
+//
+// deleted_accounts is none of them: it is the mark a deletion itself writes
+// (deleted.go), not something of the account's that is kept.
 
 // accountTable is one of those tables.
 type accountTable struct {

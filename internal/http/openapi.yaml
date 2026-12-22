@@ -2580,20 +2580,29 @@ paths:
         on. After any other answer, or none, the next account would get the
         same: the count stops, complete is false and stopped says why.
 
-        Where the identity provider was restored too, from a backup older
-        than chino-api's, the accounts made since are gone there and their
-        people are not. A gone account with a lastActivity after the
-        provider's backup is the sign: delete none then.
+        Before deleting: gone is what the identity provider in use says.
+        Where no account, or only few, are there, delete nothing: the provider
+        may have been set up anew or filled with new ids, also after a change
+        of provider. Where the identity provider was restored too, from a
+        backup older than chino-api's, the accounts made since are gone there
+        and their people are not. A gone account with a lastActivity after the
+        provider's backup is the sign: delete none then. An old lastActivity
+        proves nothing: a watched mark carries the day it was set for.
 
         Nothing is deleted in bulk. An account's data is deleted one account
         at a time, DELETE /v1/admin/accounts/{sub}/data with an admin's bearer
         and the account deletion token, and its code, which that route keeps,
         with DELETE /v1/admin/accounts/{sub}/lock: the account is listed
-        until both are done.
+        until both are done. Only chino-api and portal-api hold that token: no
+        page and no command deletes a listed account yet.
+
+        With an outside identity provider chino-api is given no token: there
+        is no count (501).
 
         One count runs at a time. The request's end ends it, and it ends
         itself after 100 seconds. It asks for 8 accounts at a time, those
-        last active first.
+        longest without activity first, so that a count that ends early has
+        asked for the likeliest ones.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -2639,7 +2648,8 @@ paths:
         "501":
           description: >-
             account_deletion_unavailable, {error, detail}: accounts are not
-            deleted here (no ACCOUNT_DELETION_TOKEN, or no portal-api)
+            deleted here (no ACCOUNT_DELETION_TOKEN, or no portal-api), as
+            with an outside identity provider
         "503":
           description: A server without a database, which keeps no account data, as plain text
   /v1/admin/accounts/{sub}/data:
@@ -3802,10 +3812,9 @@ components:
                   type: integer
                   description: >-
                     With portal_cannot_tell, portal-api's status; left out
-                    where it gave no answer. 503: the identity provider does
-                    not answer, or accounts are not managed by the platform.
-                    403: the deletion token differs. 404: a portal-api
-                    without the route.
+                    where it gave no answer. 503: portal-api can't reach or
+                    manage the identity provider. 403: the deletion token
+                    differs. 404: a portal-api without the route.
                 seconds: { type: integer, description: "With time_up, the count's time" }
             detail: { type: string }
         accounts: { type: integer, description: "Accounts chino keeps a row of: there, gone, unknown and notAsked together" }
@@ -3815,18 +3824,28 @@ components:
         notAsked: { type: integer, description: Not asked for, or cut off with the count before an answer }
         goneAccounts:
           type: array
-          description: The gone accounts, last active first; 500 at most, gone counts them all
+          description: >-
+            The gone accounts, longest without activity first; 500 at most,
+            the latest left out; gone counts them all
           items: { $ref: "#/components/schemas/CountedAccount" }
         unknownAccounts:
           type: array
-          description: The unknown accounts, last active first; 500 at most, unknown counts them all
+          description: >-
+            The unknown accounts, longest without activity first; 500 at most,
+            the latest left out; unknown counts them all
           items: { $ref: "#/components/schemas/CountedAccount" }
     CountedAccount:
       type: object
       required: [sub, lastActivity, rows]
       properties:
         sub: { type: string, description: "The account's subject, its id" }
-        lastActivity: { type: string, format: date-time, description: "When a row was last written for the account, in UTC" }
+        lastActivity:
+          type: string
+          format: date-time
+          description: >-
+            The latest time a row of the account carries, in UTC. A watched
+            mark carries the day it was set for, not the day it was made, so
+            an old date proves nothing.
         rows: { type: integer, description: How many rows chino keeps of it }
     CountRunning:
       type: object

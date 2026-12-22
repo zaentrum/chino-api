@@ -309,26 +309,34 @@ names the account and says `gone` counts as gone. A `200` that does not say it,
 a `500` or a `502` is one account's failure: it is `unknown`, and the count
 goes on. After any other answer, or none, the next account would get the same:
 the count stops, `complete` is `false`, `notAsked` says how many were left, and
-`stopped` says why, `portal_cannot_tell` with portal-api's `status` (`503`: the
-identity provider does not answer, or the accounts are not the platform's, as
-with an outside provider) or `time_up`. It asks for 8 accounts at a time, those
-last active first, ends with the request and after 100 seconds, and each list
-names 500 accounts at most; the numbers count all. One count runs at a time, of
-all replicas: a second is `409` `count_running`. Without the token or
-portal-api it is `501` `account_deletion_unavailable`, without a database
-`503`. A thousand accounts that are each answered in 50 ms take under 7
+`stopped` says why, `portal_cannot_tell` with portal-api's `status` (`503`:
+portal-api can't reach or manage the identity provider) or `time_up`. It asks
+for 8 accounts at a time, those longest without activity first, so that a count
+that ends early has asked for the likeliest ones; it ends with the request and
+after 100 seconds. Each list names 500 accounts at most, those longest without
+activity, and leaves out the latest; the numbers count all. One count runs at a
+time, of all replicas: a second is `409` `count_running`. Without the token or
+portal-api it is `501` `account_deletion_unavailable`: with an outside identity
+provider chino-api is given no token, and there is no count. Without a database
+it is `503`. A thousand accounts that are each answered in 50 ms take under 7
 seconds.
 
-**Read the last activity before deleting.** Where the identity provider was
-restored too, from a backup older than chino-api's, the accounts made since
-are gone there and their people are not. A gone account with activity after
-the provider's backup is the sign: delete none then.
+**Before deleting.** Gone is what the identity provider in use says. Where no
+account, or only few, are there, delete nothing: the provider may have been set
+up anew or filled with new ids, also after a change of provider. Where the
+identity provider was restored too, from a backup older than chino-api's, the
+accounts made since are gone there and their people are not. A gone account
+with activity after the provider's backup is the sign: delete none then. A
+`lastActivity` is the latest time a row of the account carries, and a watched
+mark carries the day it was set for, not the day it was made: an old date
+proves nothing.
 
 Nothing is deleted in bulk. One account at a time,
 `DELETE /api/v1/admin/accounts/{sub}/data`, with an admin's bearer and the
 account deletion token (`X-Account-Deletion-Token`), deletes its rows, and
 `DELETE /api/v1/admin/accounts/{sub}/lock` the account's code, which the first
-keeps: the account is listed until both are done.
+keeps: the account is listed until both are done. Only chino-api and portal-api
+hold that token: no page and no command deletes a listed account yet.
 
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the
