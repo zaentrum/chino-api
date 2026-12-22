@@ -251,7 +251,9 @@ func TestACountsCauseCarriesNoAddress(t *testing.T) {
 			t.Errorf("%v: %q, want %q", cause, got, want)
 		}
 	}
-	if got, want := unheard(&portal.Answered{Status: http.StatusForbidden}).Error(), "portal-api unavailable: it answered 403"; got != want {
+	// An answer is said by its status.
+	answered := fmt.Errorf("asked about %s: %w", sub, &portal.Answered{Status: http.StatusForbidden})
+	if got, want := unheard(answered).Error(), (&portal.Answered{Status: http.StatusForbidden}).Error(); got != want || !strings.HasSuffix(got, "it answered 403") {
 		t.Errorf("an answer: %q, want %q", got, want)
 	}
 }
