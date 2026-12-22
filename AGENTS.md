@@ -38,10 +38,11 @@ The workflow `.github/workflows/build.yml` runs `go build ./...`,
 throwaway PostgreSQL 16 for the tests that need one. The tests
 of what chino-api keeps (progress, watched, finished titles, Continue
 Watching, account deletion, its later end and the writes refused after it, a capped viewer's
-lists, the account's settings, a database error's answer, lists by kind, a
+lists, those of a viewer limited to some libraries, the account's settings, a
+database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
-connections' time zone: 209 of the 445) need a PostgreSQL in which they may
+connections' time zone: 214 of the 464) need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 The two of the time zone make a database of their own, in Europe/Zurich, and

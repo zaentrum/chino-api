@@ -18,6 +18,15 @@ info:
     likes, the Zap feeds) leave it out. chino-api passes the cap on to the
     catalog with every request.
 
+    A viewer whose access token carries `libraries`, a list of library ids,
+    is served only the titles of those libraries, in the same way and in the
+    same places as a capped viewer, and one with both claims only what both
+    allow: a title of another library is as one there is not. An empty list,
+    or a claim that is no list of library ids, is no library, and a token
+    without the claim is not limited. Where a route below speaks of a capped
+    viewer or of the rating cap, it holds a viewer to their libraries too. A
+    parameter `libraries` of a request changes nothing.
+
     What failed is logged on the server; the caller gets a fixed line that
     says what it cannot have, never the error's text. katalog-api failing a
     route is 502 "catalog unavailable", as plain text, or as the code of the

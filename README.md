@@ -114,6 +114,40 @@ nothing (502). A viewer without a cap is served as before. Items carry
 `min_age`, `certification` and `certification_country` as katalog-api sends
 them, for a badge.
 
+### A person's libraries
+
+A viewer whose access token carries `libraries`, a list of library ids, sees
+the titles of those libraries alone; a token without the claim sees every
+library, and an empty list, or a claim that is no list of library ids, sees
+none. Where this document says that a capped viewer is held to its cap, a
+viewer limited to some libraries is held to them in the same place, and one
+with both to both: every route of one title answers a title of another
+library as one there is not, byte for byte, the lists and their counts and
+totals leave it out, and a genre or a person of such titles alone is not
+named. chino-api passes the ids to katalog-api as `libraries`, joined by
+commas, on every catalog request and on `GET /api/v1/visible`; which titles
+they hold is katalog-api's to say. A `libraries` parameter of the client's
+own is never passed on. A title moved to another library follows at once in
+the catalog's lists, and within 30 seconds on the routes of one title.
+
+A katalog-api from before the libraries would take no notice of the parameter
+and answer with every title. One that holds an answer to the libraries of its
+request says so in the header `X-Katalog-Held-To: libraries`, and chino-api
+takes an answer to a request that names libraries only with it: in front of an
+older katalog-api a limited viewer is served nothing (502), and everyone else
+is served as before. So the order of an update is katalog-api first, for the
+sake of the limited viewers alone.
+
+`GET /api/v1/events` sends a viewer limited to some libraries the notes of
+their titles alone; a note of a title removed comes without its id, type and
+phase, as the catalog no longer says which library it was in. A person's
+portrait is served to everyone, as under a cap. What the media routes pass on
+of a title (a picture, a segment) is `Cache-Control: private` with `Vary:
+Authorization`, so that no shared cache hands one viewer's to another.
+`libraryRoutes` in `internal/http/libraries_test.go` names every route with how
+it is held to the libraries or why it is not; a route without a line fails the
+tests.
+
 ### A person's rights
 
 An access token says what its person may do in five claims
@@ -129,9 +163,10 @@ there (`downloads` is `true`); one gone wrong counts as the strictest value
 number is read from its text, exactly: one with a fraction, however far down
 (`1080.0000000000001`, `12.0000000000000001`), is no whole number and has gone
 wrong; `12.0` and `1.2e1` are 12. Of
-the five, the cap holds a person to what they see, and `downloads` refuses a
-[play session](#play-sessions) of kind `download`, and `max_height` goes with
-every play request to chino-stream; the others hold them to nothing yet.
+the five, the cap and the libraries hold a person to what they see,
+`downloads` refuses a [play session](#play-sessions) of kind `download`,
+`max_streams` one too many, and `max_height` goes with every play request to
+chino-stream.
 
 chino-api puts `max_height=<height>` on every request it proxies to
 chino-stream for a person with the right, as their bearer or their stream pass
