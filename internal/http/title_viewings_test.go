@@ -235,3 +235,67 @@ func Test6C27AnEpisodeAnotherAccountAndAShowWithoutAList(t *testing.T) {
 		}
 	}
 }
+
+// 6.C27: an episode added after a run was completed does not undo it, unless
+// it was watched by then; added is a matter of the instant, and an episode
+// the catalog gives no date is held to its year alone.
+func Test6C27AnEpisodeAddedLaterDoesNotUndoARun(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	added := new(atomic.Value)
+	added.Store("")
+	cat := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/items/s1":
+			_, _ = io.WriteString(w, `{"id":"s1","type":"series","title":"Harbour Nights"}`)
+		case "/api/v1/series/s1/episodes":
+			third := ""
+			if at := added.Load().(string); at != "none" {
+				third = `,"added_at":"` + at + `"`
+			}
+			_, _ = io.WriteString(w, `{"items":[
+				{"id":"e1","type":"episode","title":"One","season_number":1,"episode_number":1,"year":2024,"added_at":"2025-01-01T00:00:00Z"},
+				{"id":"e2","type":"episode","title":"Two","season_number":1,"episode_number":2,"year":2024},
+				{"id":"e3","type":"episode","title":"Three","season_number":1,"episode_number":3,"year":2024`+third+`}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	h := filesRouter(t, is, cat.URL, st)
+	viewAt(t, dsn, "v1", [][2]string{
+		{"e1", "2025-03-01T10:00:00Z"},
+		{"e2", "2025-03-02T10:00:00Z"},
+	})
+	// v2 watched the third one before the date the catalog now gives it.
+	viewAt(t, dsn, "v2", [][2]string{
+		{"e1", "2025-03-01T10:00:00Z"},
+		{"e3", "2025-03-01T11:00:00Z"},
+		{"e2", "2025-03-02T10:00:00Z"},
+		{"e1", "2025-04-01T10:00:00Z"},
+		{"e2", "2025-04-02T10:00:00Z"},
+	})
+	runs := func(user, at, want string) {
+		t.Helper()
+		added.Store(at)
+		w := do(h, http.MethodGet, "/api/v1/me/items/s1/viewings?tz=UTC", bearerWith(t, is, user, nil))
+		if w.Code != http.StatusOK || !strings.HasPrefix(w.Body.String(), want+`,"episodes"`) {
+			t.Errorf("%s, added %s: %d %s, want %s…", user, at, w.Code, w.Body, want)
+		}
+	}
+	one := `{"count":1,"days":["2025-03-02"]`
+	none := `{"count":0,"days":[]`
+	runs("v1", "2025-03-02T10:00:01Z", one) // a second after the run
+	runs("v1", "2025-03-02T10:00:00Z", none)
+	runs("v1", "2025-03-02T09:00:00Z", none) // the same day, before it
+	runs("v1", "none", none)                 // as an older katalog-api
+	// Watched by then: it counts, once for the first run and twice for the
+	// second, which it is short of.
+	runs("v2", "2026-01-01T00:00:00Z", one)
+
+	// Apps are sent no date: it is read to count with.
+	w := do(h, http.MethodGet, "/api/v1/series/s1/episodes", bearerWith(t, is, "v1", nil))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "added_at") {
+		t.Errorf("the episode list: %d %s", w.Code, w.Body)
+	}
+}

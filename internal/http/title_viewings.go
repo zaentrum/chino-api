@@ -46,11 +46,14 @@ func daysOf(times []time.Time, loc *time.Location) titleViewings {
 // times holds each episode's viewings, oldest first. Specials are left out.
 //
 // Run k is complete once every episode that existed by then has k viewings,
-// and its time is the latest of those k-th viewings. An episode released
-// after a run was completed does not undo it. katalog-api says no release
-// date of an episode, only its year: an episode existed at a time unless its
-// year is later than that time's in loc, and it was not watched by then. One
-// without a year counts for every run.
+// and its time is the latest of those k-th viewings. An episode added to the
+// catalog or released after a run was completed does not undo it, unless it
+// was watched by then: then the run asks k viewings of it as of any other.
+// Added after is the instant katalog-api says the episode was added at
+// (AddedAt) being later than the run's, no day and no zone in it. Released
+// after is by the year alone, all katalog-api says of a release: a year later
+// than the run's time has in loc. An episode without the date, or without the
+// year, is not held to be later by it.
 func runThroughs(eps []katalog.Item, times map[string][]time.Time, loc *time.Location) []time.Time {
 	regular := make([]katalog.Item, 0, len(eps))
 	for _, e := range eps {
@@ -73,8 +76,9 @@ func runThroughs(eps []katalog.Item, times map[string][]time.Time, loc *time.Loc
 			year, counted := end.In(loc).Year(), 0
 			for _, e := range regular {
 				t := times[e.ID]
-				if e.Year != nil && *e.Year > year && (len(t) == 0 || t[0].After(end)) {
-					continue // not out yet
+				later := e.AddedAt.After(end) || (e.Year != nil && *e.Year > year)
+				if later && (len(t) == 0 || t[0].After(end)) {
+					continue // not there or not out yet
 				}
 				if len(t) < k || t[k-1].After(end) {
 					return false
