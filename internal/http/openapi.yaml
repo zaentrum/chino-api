@@ -1278,6 +1278,63 @@ paths:
               schema: { $ref: "#/components/schemas/WatchedOnRefusal" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/AccountBusy" }
+  /v1/me/items/{id}/viewings:
+    get:
+      summary: How many times a title was watched, and when
+      description: >-
+        This account's viewings of one title (6.C27), with the days in the
+        viewer's time zone tz. For a movie or an episode count is its number
+        of viewings and days has the day of each, newest first (a day once
+        for each viewing of it). For a series count and days are those of its
+        full run-throughs, and episodes has the viewings of each episode that
+        has any, so no request per episode is needed. Run k is complete when
+        every episode outside the specials (season 0) has at least k
+        viewings, and its day is that of the latest of the episodes' k-th
+        viewings, counted from each one's oldest. An episode released after a
+        run was completed does not undo it; the catalog knows an episode's
+        year only, so that holds for an episode of a later year than the
+        run's day that was not watched by then, and an episode of the same
+        year or without a year counts. Episodes are those the catalog lists
+        for this viewer. A mark on the series itself counts for nothing.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - { name: tz, in: query, required: true, description: "The viewer's IANA time zone, such as Europe/Zurich", schema: { type: string } }
+      responses:
+        "200":
+          description: The viewings; count 0 and empty days where there is none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, days]
+                properties:
+                  count: { type: integer, minimum: 0, description: "Viewings of a movie or episode; full run-throughs of a series. Always the length of days" }
+                  days:
+                    type: array
+                    items: { type: string, format: date }
+                  episodes:
+                    type: object
+                    description: "A series alone, always there for one: by episode id, only episodes with a viewing, specials among them"
+                    additionalProperties:
+                      type: object
+                      required: [count, days]
+                      properties:
+                        count: { type: integer, minimum: 1 }
+                        days:
+                          type: array
+                          items: { type: string, format: date }
+              example: { count: 1, days: ["2026-11-05"], episodes: { "episode-1": { count: 2, days: ["2026-12-01", "2026-11-04"] }, "episode-2": { count: 1, days: ["2026-11-05"] } } }
+        "400":
+          description: A tz that is missing, no zone or given twice (plain text)
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: A title the catalog does not serve the viewer
+        "502":
+          description: The catalog could not be asked
   /v1/me/watchlists:
     get:
       summary: List the caller's named watchlists

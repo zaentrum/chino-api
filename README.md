@@ -36,6 +36,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/people/{id}` | bearer JWT | a person, their details and filmography |
 | `GET /api/v1/people/{id}/profile` | bearer JWT or stream token | a person's portrait (`profile_url`) |
 | `GET /api/v1/me/continue-watching` | bearer JWT | resume list |
+| `GET /api/v1/me/items/{id}/viewings?tz=` | bearer JWT | how many times a title was watched, and on which days; a series' full run-throughs and its episodes' viewings ([below](#watch-counts)) |
 | `POST /api/v1/me/available` | bearer JWT | which of the titles a client keeps the viewer may watch now, in one request ([below](#downloads)) |
 | `GET /api/v1/me/settings` · `PATCH /api/v1/me/settings` | bearer JWT | the settings the account keeps ([below](#the-accounts-settings)) |
 | `PUT /api/v1/me/lock` · `POST /api/v1/me/lock/check` | bearer JWT | the code that guards the account on a device several accounts share: set, changed or removed, and checked ([below](#the-account-lock)) |
@@ -1008,6 +1009,38 @@ says whether it may offer them. Two routes serve it.
   title taken off by `DELETE /api/v1/me/items/{id}/watched` that has
   viewings does not get a mark back from a change. Only that title's viewing
   changes, not the other titles of a file that plays several.
+
+### Watch counts
+
+`GET /api/v1/me/items/{id}/viewings?tz=ZONE` (6.C27) answers this account's
+viewings of one title, worked out here so that no app counts. `tz` is the
+viewer's IANA time zone and is required. A movie or an episode:
+
+```json
+{"count":2,"days":["2026-12-01","2026-11-04"]}
+```
+
+`days` (`YYYY-MM-DD` in the zone) has one entry for each viewing, newest
+first, and `count` is its length. For a series `count` and `days` are its
+full run-throughs, and `episodes` holds the same pair for each episode that
+has a viewing, by the episode's id (specials among them, an episode never
+watched left out), so one request serves a show's page:
+
+```json
+{"count":1,"days":["2026-11-05"],
+ "episodes":{"e1":{"count":2,"days":["2026-12-01","2026-11-04"]},
+             "e2":{"count":1,"days":["2026-11-05"]}}}
+```
+
+Run k is complete when every episode outside the specials (season 0) has at
+least k viewings; its day is that of the latest of the episodes' k-th
+viewings, counted from each one's oldest. An episode released after a run was
+completed does not undo it. katalog-api says no release date of an episode,
+only its year, so this holds for an episode of a later year than the run's
+day that was not watched by then: one of the same year, or without a year,
+counts for every run. The episodes are those katalog-api lists for the
+viewer. A mark set on a series itself adds nothing. A title the viewer is not
+served is 404.
 
 ### Stream tokens
 
