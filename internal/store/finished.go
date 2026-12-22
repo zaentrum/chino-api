@@ -19,7 +19,8 @@ import "fmt"
 // credits begin and go on saving after it; those saves move the mark along
 // while the play goes on (markGoesOn in store.go), so a title left in its
 // credits stays finished. A position saved lower than the one before starts
-// it again: it comes back as one being watched. The resume point (GET
+// it again, unless it is a seek back within the finished end (markGoesOn): it
+// comes back as one being watched. The resume point (GET
 // progress) is decided by the position alone.
 //
 // finishedSQL is the same rule on a playback_progress row named p, for the
