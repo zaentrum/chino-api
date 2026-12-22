@@ -32,6 +32,9 @@ const (
 	// ownDeletionTriesMin to ownDeletionTriesMax.
 	ownDeletionTriesMin = time.Minute
 	ownDeletionTriesMax = time.Hour
+	// ownDeletionAhead is further ahead than any wait here: a deletion that
+	// waits for longer was written while the database's clock was ahead.
+	ownDeletionAhead = 2 * time.Hour
 )
 
 // OwnDeletion is a person's own deletion of the account UserID; ID is its own
@@ -61,7 +64,17 @@ func (s *Store) BeginOwnDeletion(ctx context.Context, userID string) (o OwnDelet
 	return o, first, err
 }
 
-// ClaimOwnDeletion takes the deletion longest free, false where none is.
+// CountOwnDeletions is how many deletions are kept.
+func (s *Store) CountOwnDeletions(ctx context.Context) (n int, err error) {
+	if s == nil || s.p == nil {
+		return 0, nil
+	}
+	err = s.p.QueryRow(ctx, `SELECT count(*) FROM own_deletions`).Scan(&n)
+	return n, err
+}
+
+// ClaimOwnDeletion takes the deletion longest free, false where none is. One
+// from a clock that was ahead is free too, and counts as begun now.
 func (s *Store) ClaimOwnDeletion(ctx context.Context) (OwnDeletion, bool, error) {
 	var o OwnDeletion
 	if s == nil || s.p == nil {
@@ -69,11 +82,13 @@ func (s *Store) ClaimOwnDeletion(ctx context.Context) (OwnDeletion, bool, error)
 	}
 	err := s.p.QueryRow(ctx,
 		`WITH due AS MATERIALIZED (
-		   SELECT user_id FROM own_deletions WHERE try_after <= now()
+		   SELECT user_id FROM own_deletions
+		   WHERE try_after <= now() OR try_after > now() + make_interval(secs => $2)
 		   ORDER BY try_after, user_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		 UPDATE own_deletions o SET try_after = now() + make_interval(secs => $1)
+		 UPDATE own_deletions o
+		 SET try_after = now() + make_interval(secs => $1), begun_at = LEAST(o.begun_at, now())
 		 FROM due WHERE o.user_id = due.user_id
-		 RETURNING o.user_id, o.deletion`, ownDeletionClaim.Seconds()).Scan(&o.UserID, &o.ID)
+		 RETURNING o.user_id, o.deletion`, ownDeletionClaim.Seconds(), ownDeletionAhead.Seconds()).Scan(&o.UserID, &o.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OwnDeletion{}, false, nil
 	}

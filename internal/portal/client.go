@@ -135,7 +135,9 @@ func (c *Client) DeleteAccount(ctx context.Context, bearer, token string) error 
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	switch resp.StatusCode {
-	case http.StatusNoContent, http.StatusOK:
+	case http.StatusNoContent:
+		// portal-api's only answer for an account it deleted: any other 2xx
+		// is of something in front of it.
 		return nil
 	case http.StatusNotFound:
 		// Only in portal-api's own words: a 404 without them may come of a

@@ -201,8 +201,18 @@ account again after as long as it has waited, between a minute and an hour.
 One account portal-api cannot tell about holds up no other, and of several
 replicas one asks about an account at a time. A portal-api from before that
 route answers `404`: the deletion then stays open, with a line in the log each
-time, until portal-api is newer. A `404` of `DELETE /api/portal/me` counts as gone only with the body
-`{"account":"gone"}`.
+time, until portal-api is newer. Of the answers to `DELETE /api/portal/me` only
+`204` says that the account is deleted, and only a `404` with the body
+`{"account":"gone"}` that it was gone. A chino-api that has lost the token or
+portal-api's address ends none, and says at its start how many are kept.
+
+**After a restore of the database.** A backup from before a person asked for
+their deletion brings their data back without the deletion: their account is
+gone, their rows are here again, and nothing tells chino-api so: they stay.
+The same holds for a person an admin deleted. Where the account's id is known,
+`DELETE /api/v1/admin/accounts/{sub}/data` deletes the rows once more, and
+`…/lock` the account's code. A deletion that was begun and not ended when the
+backup was made comes back with it, and is ended as above.
 
 The other direction: an admin deleting someone on the portal's People page has
 portal-api ask for that person's data first, with the admin's bearer and the

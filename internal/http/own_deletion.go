@@ -29,11 +29,22 @@ import (
 const ownDeletionsEvery = time.Minute
 
 // EndOwnDeletions ends the own deletions still kept, at the start and every
-// ownDeletionsEvery until ctx ends; never where accounts are not deleted here
-// or without a database.
+// ownDeletionsEvery until ctx ends; never without a database, or where
+// accounts are not deleted here: a chino-api that has lost the token or
+// portal-api's address then says how many nobody ends.
 func EndOwnDeletions(ctx context.Context, cfg config.Config, st *store.Store) {
 	pc := portal.New(cfg.PortalBaseURL)
-	if st == nil || cfg.AccountDeletionToken == "" || !pc.Enabled() {
+	if st == nil {
+		return
+	}
+	if cfg.AccountDeletionToken == "" || !pc.Enabled() {
+		n, err := st.CountOwnDeletions(ctx)
+		switch {
+		case err != nil:
+			slog.Warn("account deletion: the deletions still to end could not be counted, and none is ended without the deletion token and portal-api's address", "err", err)
+		case n > 0:
+			slog.Warn("account deletion: deletions are still to end, and none is without the deletion token (ACCOUNT_DELETION_TOKEN) and portal-api's address (PORTAL_BASE_URL)", "deletions", n)
+		}
 		return
 	}
 	for {
