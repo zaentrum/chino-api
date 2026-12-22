@@ -739,10 +739,10 @@ Nothing else is in the answer.
 and keeps none of them: each is a JSON line in the log (`client_ts`, `kind`,
 `itemId`, `user` (the caller's subject), `sessionId`, each payload field as
 `p_<field>`, credentials `REDACTED`) and is
-counted on `GET /metrics`, the cluster-internal scrape. Every kind counts in
-`chino_player_events_total{kind}`, a kind the server does not know too. A
-payload value is a JSON number or its string, as the TV and mobile apps send
-every value.
+counted on `GET /metrics`, the cluster-internal scrape. Every event counts in
+`chino_player_events_total{kind}`, one of a kind the server does not know as
+`unknown`. A payload value is a JSON number or its string, as the TV and
+mobile apps send every value.
 
 Five kinds measure how playback goes, the baseline the live rungs of
 [ADR-0013](https://github.com/zaentrum/zaentrum/blob/main/docs/adr/0013-live-rungs-safety-net.md)
@@ -767,6 +767,15 @@ are judged against:
 - Values are checked: a negative one, or one that is no number, is not
   observed (the rebuffer is still counted); one beyond reason is observed at
   a cap: 600 s for a start or a first byte, 3600 s for a stall, 10 Gbit/s.
+- The words of an event are the client's, so a label takes only these
+  ([labels.go](internal/metrics/labels.go)), and counts anything else as
+  `unknown`; the log line keeps the event as sent. `kind`: the kinds the apps
+  send, `resume_accept` and `resume_decline`; a new kind is added to the list.
+  `code` (the event's `name`): the browser's `MediaError`, hls.js's error
+  details, Media3's error code names, Shaka Player's error numbers, and an
+  AVFoundation error number from `-11800` to `-11899`. `from` and `to`:
+  `auto`, `high`, `medium`, `low`, `v0` to `v9`, a height from `240p` to
+  `4320p`, or a `mode`.
 - Besides: `chino_player_media_errors_total{code}` (`media_error`),
   `chino_player_quality_switches_total{from,to}` (`quality_switch`),
   `chino_player_resume_outcomes_total{outcome}` (`resume_accept`,

@@ -72,3 +72,52 @@ func TestTelemetryFeedsThePlaybackQualityMetrics(t *testing.T) {
 		}
 	}
 }
+
+// Words no app sends, long ones and bytes that are no text among them: the
+// batch is taken and logged as sent, and no label takes them.
+func TestTelemetryTakesMadeUpWordsAndCountsThemAsUnknown(t *testing.T) {
+	metrics.PlayerEvents.Reset()
+	metrics.MediaErrors.Reset()
+	metrics.QualitySwitches.Reset()
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	long := strings.Repeat("y", 10_000)
+	body := `{"sessionId":"s1","events":[` +
+		`{"ts":1,"kind":"zz_made_up","payload":{}},` +
+		`{"ts":2,"kind":"` + long + `"},` +
+		`{"ts":3,"kind":"` + "\xff\xfe" + `"},` +
+		`{"ts":4,"kind":"media_error","payload":{"name":"zz_made_up_name"}},` +
+		`{"ts":5,"kind":"media_error","payload":{"name":"` + "\xc3\x28" + `"}},` +
+		`{"ts":6,"kind":"quality_switch","payload":{"from":"zz_made_up_from","to":"` + long + `"}}]}`
+	w := httptest.NewRecorder()
+	postTelemetry(w, httptest.NewRequest(http.MethodPost, "/api/v1/play/events", strings.NewReader(body)))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("telemetry: %d %s", w.Code, w.Body)
+	}
+
+	scrape := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	exposition := scrape.Body.String()
+	for _, line := range []string{
+		`chino_player_events_total{kind="unknown"} 3`,
+		`chino_player_events_total{kind="media_error"} 2`,
+		`chino_player_media_errors_total{code="unknown"} 2`,
+		`chino_player_quality_switches_total{from="unknown",to="unknown"} 1`,
+	} {
+		if !strings.Contains(exposition, line+"\n") {
+			t.Errorf("GET /metrics lacks %s", line)
+		}
+	}
+	for _, word := range []string{"zz_made_up", "yyyy"} {
+		if strings.Contains(exposition, word) {
+			t.Errorf("a label carries %q", word)
+		}
+	}
+	for _, want := range []string{`"kind":"zz_made_up"`, `"p_name":"zz_made_up_name"`, `"p_from":"zz_made_up_from"`, long} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("telemetry log lacks %.40s", want)
+		}
+	}
+}

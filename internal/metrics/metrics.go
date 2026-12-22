@@ -17,24 +17,22 @@ import (
 
 var (
 	// Coarse-grained counter for every player event we receive. The `kind`
-	// label is bounded by the events the client emits today
-	// (mount/play/pause/waiting/media_error/stall_recover/resume_accept/
-	// resume_decline/quality_switch); cardinality stays low.
+	// label is one of the kinds the apps send (labels.go), or unknown.
 	PlayerEvents = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "chino_player_events_total",
 		Help: "Player events received by chino-api, grouped by event kind.",
 	}, []string{"kind"})
 
 	// Media-decode errors broken down by code name (ABORTED / NETWORK /
-	// DECODE / SRC_NOT_SUPPORTED). Useful to spot codec/transcode
-	// regressions.
+	// DECODE / SRC_NOT_SUPPORTED, or a player library's own, labels.go).
+	// Useful to spot codec/transcode regressions.
 	MediaErrors = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "chino_player_media_errors_total",
 		Help: "MediaError events surfaced by the browser player.",
 	}, []string{"code"})
 
 	// `quality_switch` events: tracks how often the player drops a rung
-	// (manual + auto-downgrade). `from`/`to` are high/medium/low.
+	// (manual + auto-downgrade). `from`/`to` are a quality (labels.go).
 	QualitySwitches = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "chino_player_quality_switches_total",
 		Help: "Quality-rung changes initiated by the player.",
@@ -175,7 +173,7 @@ func Handler() http.Handler {
 // startup_timeout, rebuffer, bandwidth) also feed qoe.go's metrics, their
 // values checked and capped there.
 func OnPlayerEvent(kind string, payload map[string]any, userAgent string) {
-	PlayerEvents.WithLabelValues(kind).Inc()
+	PlayerEvents.WithLabelValues(kindLabel(kind)).Inc()
 	switch kind {
 	case "first_frame":
 		observeStartup(payload)
@@ -186,21 +184,9 @@ func OnPlayerEvent(kind string, payload map[string]any, userAgent string) {
 	case "bandwidth":
 		observeBandwidth(payload, userAgent)
 	case "media_error":
-		code, _ := payload["name"].(string)
-		if code == "" {
-			code = "unknown"
-		}
-		MediaErrors.WithLabelValues(code).Inc()
+		MediaErrors.WithLabelValues(mediaErrorLabel(payload)).Inc()
 	case "quality_switch":
-		from, _ := payload["from"].(string)
-		to, _ := payload["to"].(string)
-		if from == "" {
-			from = "unknown"
-		}
-		if to == "" {
-			to = "unknown"
-		}
-		QualitySwitches.WithLabelValues(from, to).Inc()
+		QualitySwitches.WithLabelValues(qualityLabel(payload, "from"), qualityLabel(payload, "to")).Inc()
 	case "resume_accept":
 		ResumeOutcomes.WithLabelValues("accept").Inc()
 	case "resume_decline":
