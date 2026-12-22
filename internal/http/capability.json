@@ -65,7 +65,7 @@
       "confirm": { "type": { "input": "account" } },
       "output": {
         "fields": [
-          { "label": "account", "path": "account" },
+          { "label": "state", "path": "account" },
           { "label": "rows deleted", "path": "rows", "format": "count" }
         ]
       }
