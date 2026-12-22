@@ -71,11 +71,14 @@ func toSettingsJSON(s store.Settings) settingsJSON {
 // codeAnswer is a refusal in the form of ADR-0023, part 4: the case's code,
 // which an app has its own sentence for; the values that sentence needs,
 // numbers and names; and a line of English for the log and an app's
-// details, never shown as the message.
+// details, never shown as the message. Message is a sentence for an admin, on
+// the routes an admin asks from a terminal alone: zae has no sentences of its
+// own and prints it. No answer to an app carries one.
 type codeAnswer struct {
-	Error  string         `json:"error"`
-	Values map[string]any `json:"values,omitempty"`
-	Detail string         `json:"detail"`
+	Error   string         `json:"error"`
+	Message string         `json:"message,omitempty"`
+	Values  map[string]any `json:"values,omitempty"`
+	Detail  string         `json:"detail"`
 }
 
 // getSettings -> GET /me/settings.

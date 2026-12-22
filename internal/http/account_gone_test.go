@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -317,6 +319,154 @@ func Test66ADeletionThatFailsTakesNothing(t *testing.T) {
 	}
 }
 
+// A refusal carries the sentence zae prints, beside its code and its line for
+// the log; the count's 501 too.
+func Test66ARefusalHasASentence(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	person64(t, st, "acc-1")
+	is := newIssuer(t)
+	admin := http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "boss", "chino", realm("zaentrum-admin"))}}
+	there := newAccountsPortal(t, there64)
+	silent := newAccountsPortal(t, func(string) (int, string) { return http.StatusServiceUnavailable, "" })
+	unavailable := `{"error":"account_deletion_unavailable","message":"Accounts are not deleted on this server.","detail":"accounts are not deleted from the apps on this server"}`
+	for _, c := range []struct {
+		portal, token, method, path string
+		code                        int
+		want                        string
+	}{
+		{there.URL, deletionToken, http.MethodDelete, goneAccountRoute("acc-1"), http.StatusConflict,
+			`{"error":"account_there","message":"The account is there. Its data stays.","detail":"the account is there: its data stays"}`},
+		{silent.URL, deletionToken, http.MethodDelete, goneAccountRoute("acc-1"), http.StatusBadGateway,
+			`{"error":"portal_cannot_tell","message":"portal-api can't say whether accounts are gone. Nothing was deleted.","values":{"status":503},"detail":"portal-api can't say whether accounts are gone"}`},
+		{there.URL, "", http.MethodDelete, goneAccountRoute("acc-1"), http.StatusNotImplemented, unavailable},
+		{there.URL, "", http.MethodGet, goneRoute, http.StatusNotImplemented, unavailable},
+	} {
+		w := do(accountRouter(t, is, c.portal, c.token, st), c.method, c.path, admin)
+		if w.Code != c.code || strings.TrimSpace(w.Body.String()) != c.want {
+			t.Errorf("%s %s: %d %s\nwant %d %s", c.method, c.path, w.Code, w.Body, c.code, c.want)
+		}
+	}
+	if n := rowsKept(t, dsn, "acc-1"); n != 2 {
+		t.Errorf("%d rows, want 2", n)
+	}
+}
+
+// slowPortal says an account is gone only once it was given up, or after two
+// seconds to whoever still waits; asked is told of each question.
+func slowPortal(t *testing.T) (pa *accountsPortal, asked chan struct{}) {
+	t.Helper()
+	asked = make(chan struct{}, 10)
+	pa = &accountsPortal{}
+	pa.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		code, body := gone64(strings.TrimPrefix(r.URL.Path, "/api/portal/accounts/"))
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(pa.Close)
+	return pa, asked
+}
+
+// A caller who leaves while portal-api is asked has nothing deleted.
+func Test66ACallerWhoLeavesBeforeTheAnswerDeletesNothing(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	fullAccount(t, st, dsn, "gone-1")
+	before := everyRowBut(t, dsn, "nobody")
+	pa, asked := slowPortal(t)
+	h, admin := counting(t, pa, st)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	r := httptest.NewRequest(http.MethodDelete, goneAccountRoute("gone-1"), nil).WithContext(ctx)
+	r.Header = admin
+	w := httptest.NewRecorder()
+	over := make(chan struct{})
+	go func() { defer close(over); h.ServeHTTP(w, r) }()
+	<-asked
+	leave()
+	<-over
+	if w.Code == http.StatusOK {
+		t.Errorf("%d %s, want no deletion", w.Code, w.Body)
+	}
+	if now := everyRowBut(t, dsn, "nobody"); !reflect.DeepEqual(now, before) {
+		t.Errorf("the rows changed:\n%v\nwere\n%v", now, before)
+	}
+}
+
+// An answer that takes longer than deletionAsk is none: nothing is deleted.
+func Test66AnAnswerThatTakesTooLongDeletesNothing(t *testing.T) {
+	prev := deletionAsk
+	deletionAsk = 200 * time.Millisecond
+	t.Cleanup(func() { deletionAsk = prev })
+	st, dsn := testStoreAt(t)
+	fullAccount(t, st, dsn, "gone-1")
+	before := everyRowBut(t, dsn, "nobody")
+	pa, _ := slowPortal(t)
+	h, admin := counting(t, pa, st)
+	w := do(h, http.MethodDelete, goneAccountRoute("gone-1"), admin)
+	if w.Code != http.StatusBadGateway || answer(t, w)["error"] != "portal_cannot_tell" {
+		t.Errorf("%d %s, want 502 portal_cannot_tell", w.Code, w.Body)
+	}
+	if now := everyRowBut(t, dsn, "nobody"); !reflect.DeepEqual(now, before) {
+		t.Errorf("the rows changed:\n%v\nwere\n%v", now, before)
+	}
+}
+
+// A caller who leaves once the deletion has begun does not end it: held up by
+// another transaction's lock when they go, it is made all the same.
+func Test66ADeletionBegunEndsWithoutItsCaller(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	fullAccount(t, st, dsn, "gone-1")
+	h, admin := counting(t, newAccountsPortal(t, gone64), st)
+	bg := context.Background()
+	c, err := pgx.Connect(bg, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(bg)
+	tx, err := c.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(bg, `SELECT 1 FROM likes WHERE user_id = 'gone-1' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, leave := context.WithCancel(bg)
+	defer leave()
+	r := httptest.NewRequest(http.MethodDelete, goneAccountRoute("gone-1"), nil).WithContext(ctx)
+	r.Header = admin
+	w := httptest.NewRecorder()
+	over := make(chan struct{})
+	go func() { defer close(over); h.ServeHTTP(w, r) }()
+	for waiting, end := 0, time.Now().Add(10*time.Second); waiting == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the deletion never waited for the row")
+		}
+		if err := tx.QueryRow(bg, `SELECT count(*) FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave()
+	select {
+	case <-over:
+		t.Error("the deletion ended with its caller")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Rollback(bg); err != nil {
+		t.Fatal(err)
+	}
+	<-over
+	if w.Code != http.StatusOK || answer(t, w)["rows"] != 8.0 {
+		t.Errorf("%d %s, want 200 with 8 rows", w.Code, w.Body)
+	}
+	if n := rowsKept(t, dsn, "gone-1"); n != 0 {
+		t.Errorf("%d rows left", n)
+	}
+}
+
 // chino-api's start asks for no account but those whose own deletion is kept,
 // and deletes nothing of one that is gone: the count and the deletion run only
 // when an admin asks.
@@ -417,6 +567,12 @@ func Test66TheDeclaredCommandsAreServed(t *testing.T) {
 				}
 			}
 		}
+	}
+	// Both say what an identity provider from an older backup does: the count
+	// in what it shows, the deletion in the line above its question.
+	if n := strings.Count(string(capability), "newer accounts read as gone"); n != 3 ||
+		!strings.Contains(string(capability), "one account that is gone; identity provider from an older backup: newer accounts read as gone") {
+		t.Errorf("the identity provider's older backup is said %d times", n)
 	}
 	// The count and the deletion are declared, and the README names both.
 	readme, err := os.ReadFile("../../README.md")

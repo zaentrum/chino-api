@@ -87,7 +87,7 @@ func getGoneAccounts(st *store.Store, pc *portal.Client, admin adminAccess, toke
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		if token == "" || !pc.Enabled() {
-			writeJSON(w, http.StatusNotImplemented, deletionUnavailable)
+			writeJSON(w, http.StatusNotImplemented, deletionUnavailableToAdmin)
 			return
 		}
 		if st == nil {
@@ -214,7 +214,8 @@ func countOf(accounts []store.AccountData, states []accountState) goneCount {
 // the deletion token differs, 404 from a portal-api without the route.
 func cannotTell(err error) *codeAnswer {
 	a := &codeAnswer{Error: "portal_cannot_tell",
-		Detail: "portal-api can't say whether accounts are gone"}
+		Message: "portal-api can't say whether accounts are gone. Nothing was deleted.",
+		Detail:  "portal-api can't say whether accounts are gone"}
 	var answered *portal.Answered
 	if errors.As(err, &answered) {
 		a.Values = map[string]any{"status": answered.Status}

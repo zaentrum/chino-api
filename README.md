@@ -344,8 +344,11 @@ deletes every row it keeps of it, its code among them, in one transaction:
 | `200 {"account":"gone","rows":214,"deleted":{…}}` | the account is gone | its data; `rows` counts every row, as the count does |
 | `409 {"error":"account_there",…}` | the account is there, also where it was gone at the count | nothing |
 | `502 {"error":"portal_cannot_tell",…}` | portal-api gave no answer, or one that does not name the account and say `gone` or `there`; `values.status` is its status | nothing |
-| `500` | the database failed | nothing |
+| `500` | the database failed | not known: the deletion may have been kept and its answer lost. Ask again, which is harmless: `rows` is 0 where it was |
 | `501 {"error":"account_deletion_unavailable",…}` | no token or no portal-api, as with an outside identity provider | nothing |
+
+The `409`, the `502` and the `501` have a `message` too, a sentence for the
+admin, which `zae` prints; so has the count's `501`.
 
 So after a restore of chino-api's database alone:
 
@@ -360,7 +363,9 @@ and needs none of this.
 chino-api declares both steps to the `zae` command line, as the service
 `chino`, in its capability descriptor (`internal/http/capability.json`):
 `zae chino accounts gone` counts, and `zae chino accounts gone delete <account>`
-deletes the data of one account, once its id is typed again. `zae` offers them
+deletes the data of one account, once its id is typed again. Both say that
+after a restore of the identity provider from an older backup the newer
+accounts read as gone. `zae` offers them
 where the platform's portal-api reads chino-api's descriptor; no portal-api
 does yet, and until one does the two requests are sent by hand.
 

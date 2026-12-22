@@ -26,7 +26,8 @@ import (
 
 // accountIsThere is the answer, with 409, for an account that is not gone.
 var accountIsThere = codeAnswer{Error: "account_there",
-	Detail: "the account is there: its data stays"}
+	Message: "The account is there. Its data stays.",
+	Detail:  "the account is there: its data stays"}
 
 // deleteGoneAccount handles DELETE /api/v1/admin/accounts/{sub}/gone.
 func deleteGoneAccount(st *store.Store, pc *portal.Client, admin adminAccess, token string) http.HandlerFunc {
@@ -35,7 +36,7 @@ func deleteGoneAccount(st *store.Store, pc *portal.Client, admin adminAccess, to
 			return
 		}
 		if token == "" || !pc.Enabled() {
-			writeJSON(w, http.StatusNotImplemented, deletionUnavailable)
+			writeJSON(w, http.StatusNotImplemented, deletionUnavailableToAdmin)
 			return
 		}
 		if st == nil {

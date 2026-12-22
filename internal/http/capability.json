@@ -20,7 +20,13 @@
           { "label": "there", "path": "there", "format": "count" },
           { "label": "gone", "path": "gone", "format": "count" },
           { "label": "unknown", "path": "unknown", "format": "count" },
-          { "label": "not asked", "path": "notAsked", "format": "count" }
+          { "label": "not asked", "path": "notAsked", "format": "count" },
+          {
+            "label": "identity provider from an older backup",
+            "path": "complete",
+            "values": { "true": "newer accounts read as gone", "false": "newer accounts read as gone" },
+            "when": { "path": "gone", "set": true }
+          }
         ],
         "sections": [
           {
@@ -48,7 +54,7 @@
     },
     {
       "name": "accounts gone delete",
-      "summary": "deletes the data of one account that is gone",
+      "summary": "deletes the data of one account that is gone; identity provider from an older backup: newer accounts read as gone",
       "method": "DELETE",
       "path": "/v1/admin/accounts/{account}/gone",
       "role": "admin",

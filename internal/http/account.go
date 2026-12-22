@@ -168,6 +168,11 @@ func deleteMe(st *store.Store, pc *portal.Client, token string) http.HandlerFunc
 var (
 	deletionUnavailable = codeAnswer{Error: "account_deletion_unavailable",
 		Detail: "accounts are not deleted from the apps on this server"}
+	// The same to an admin who counts the gone accounts or deletes the data
+	// of one: with a sentence, which the apps are not sent (16.C24).
+	deletionUnavailableToAdmin = codeAnswer{Error: deletionUnavailable.Error,
+		Message: "Accounts are not deleted on this server.",
+		Detail:  deletionUnavailable.Detail}
 	refusedByCase = map[string]codeAnswer{
 		portal.LastAdmin: {Error: "account_last_admin",
 			Detail: "portal-api refused: the last admin"},
