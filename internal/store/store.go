@@ -369,7 +369,7 @@ func (s *Store) ListWatched(ctx context.Context, userID string, limit, offset in
 		`SELECT item_id, watched_at
 		 FROM watched_history
 		 WHERE user_id = $1
-		 ORDER BY watched_at DESC
+		 ORDER BY watched_at DESC, item_id DESC
 		 LIMIT $2 OFFSET $3`,
 		userID, limit, offset)
 	if err != nil {

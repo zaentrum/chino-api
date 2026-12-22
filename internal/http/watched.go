@@ -69,6 +69,9 @@ func watchedOnTime(on string, loc *time.Location, now time.Time) (time.Time, *co
 // (watched_on, 16.C30) is a viewing at noon of that day, never moving the
 // mark back (store.MarkWatchedOn).
 //
+// A show (6.C28) marks its episodes the viewer may see with it
+// (store.MarkShowWatched, markingOf).
+//
 // Idempotent: re-watching just bumps watched_at.
 func postWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -106,15 +109,30 @@ func postWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 				return
 			}
 		}
-		ids := fileOf(r, st, kc, userID, itemID)
+		m, ok := markingOf(w, r, st, kc, userID, itemID)
+		if !ok {
+			return
+		}
+		// An age below zero (a clock set back since) is now's.
+		var ago *time.Duration
+		if body.PlayedMsAgo != nil {
+			d := time.Duration(max(*body.PlayedMsAgo, 0)) * time.Millisecond
+			ago = &d
+		}
 		var err error
-		if body.WatchedOn != nil {
-			err = st.MarkWatchedOn(r.Context(), userID, on, ids...)
-		} else if body.PlayedMsAgo == nil {
-			err = st.MarkWatched(r.Context(), userID, ids...)
-		} else {
-			// An age below zero (a clock set back since) is now's.
-			err = st.MarkWatchedPlayed(r.Context(), userID, time.Duration(max(*body.PlayedMsAgo, 0))*time.Millisecond, ids...)
+		switch {
+		case m.show != "":
+			at := store.MarkTime{Ago: ago}
+			if body.WatchedOn != nil {
+				at.On = &on
+			}
+			err = st.MarkShowWatched(r.Context(), userID, m.show, m.ids, at)
+		case body.WatchedOn != nil:
+			err = st.MarkWatchedOn(r.Context(), userID, on, m.ids...)
+		case ago != nil:
+			err = st.MarkWatchedPlayed(r.Context(), userID, *ago, m.ids...)
+		default:
+			err = st.MarkWatched(r.Context(), userID, m.ids...)
 		}
 		if err != nil {
 			storeFailed(w, r, err)
@@ -208,7 +226,8 @@ func listWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 // deleteWatched clears the watched_history row for an item. Counterpart
 // to postWatched — used by the chino-web toggle so the user can unmark
 // something they accidentally finished or want to re-watch fresh. As
-// postWatched, for every episode of the file the item plays.
+// postWatched, for every episode of the file the item plays, and for a show
+// (6.C28) for every episode of it.
 func deleteWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		itemID := chi.URLParam(r, "id")
@@ -221,7 +240,17 @@ func deleteWatched(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 			http.Error(w, "no subject", http.StatusUnauthorized)
 			return
 		}
-		if err := st.UnmarkWatched(r.Context(), userID, fileOf(r, st, kc, userID, itemID)...); err != nil {
+		m, ok := markingOf(w, r, st, kc, userID, itemID)
+		if !ok {
+			return
+		}
+		var err error
+		if m.show != "" {
+			err = st.UnmarkShowWatched(r.Context(), userID, m.show, m.ids)
+		} else {
+			err = st.UnmarkWatched(r.Context(), userID, m.ids...)
+		}
+		if err != nil {
 			storeFailed(w, r, err)
 			return
 		}

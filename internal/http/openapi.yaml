@@ -1241,6 +1241,11 @@ paths:
         the watch history; where that noon is still to come (the day is today)
         it is now. A day before the mark's time adds its viewing and leaves
         the mark where it is. watched_on and played_ms_ago are not sent together.
+        A show's id (6.C28) is for the show and every episode the catalog
+        lists for the caller, all or none; the show gets a mark and no
+        viewing. A show without its mark: each unmarked episode gets a mark
+        and a viewing, a marked one is left as it is. A show with its mark is
+        marked again: every episode gets a viewing.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -1277,6 +1282,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WatchedOnRefusal" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "502":
+          description: >-
+            The catalog did not say what a title without a saved position is,
+            or a show's episodes (6.C28); nothing is written
+        "503": { $ref: "#/components/responses/AccountBusy" }
+    delete:
+      summary: Take the watched mark off a title
+      description: >-
+        Off every episode of the file the title plays; off a show (6.C28) and
+        every episode the catalog lists for the caller, all or none. The
+        viewings stay (16.C31).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Taken off
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502":
+          description: >-
+            The catalog did not say what a title without a saved position is,
+            or a show's episodes (6.C28); nothing is written
         "503": { $ref: "#/components/responses/AccountBusy" }
   /v1/me/items/{id}/viewings:
     get:
