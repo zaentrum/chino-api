@@ -270,7 +270,14 @@ func postPlayBeat(st *store.Store) http.HandlerFunc {
 			http.Error(w, errNoPlayStores, http.StatusServiceUnavailable)
 			return
 		}
-		end, err := st.BeatPlaySession(r.Context(), userID, chi.URLParam(r, "sessionId"), store.PlayBeat(body))
+		// An id that is no session's is of none, which ran out; the database
+		// takes no such bytes as a path can carry.
+		id := chi.URLParam(r, "sessionId")
+		if !auth.PlaySessionID(id) {
+			auth.WriteSessionEnded(w, store.PlayEndedByTimeout, "")
+			return
+		}
+		end, err := st.BeatPlaySession(r.Context(), userID, id, store.PlayBeat(body))
 		if err != nil {
 			storeFailed(w, r, err)
 			return
@@ -298,9 +305,12 @@ func deletePlaySession(st *store.Store) http.HandlerFunc {
 			http.Error(w, errNoPlayStores, http.StatusServiceUnavailable)
 			return
 		}
-		if err := st.EndPlaySession(r.Context(), userID, chi.URLParam(r, "sessionId")); err != nil {
-			storeFailed(w, r, err)
-			return
+		// An id that is no session's names nothing to end.
+		if id := chi.URLParam(r, "sessionId"); auth.PlaySessionID(id) {
+			if err := st.EndPlaySession(r.Context(), userID, id); err != nil {
+				storeFailed(w, r, err)
+				return
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

@@ -372,6 +372,26 @@ func TestPC7ARanOutSessionsPassIs401OutsideThePlayRoutes(t *testing.T) {
 	}
 }
 
+// An id that is no session's is answered as a session there is none of,
+// without the database: here one that is closed.
+func TestPC7AnIDThatIsNoSessionsAsksTheDatabaseNothing(t *testing.T) {
+	cw := newCastWorld(t)
+	st, _ := testStoreAt(t)
+	h := cw.routerOn(t, st, cw.up.URL, cw.up.URL)
+	kid := bearerWith(t, cw.is, "kid-1", nil)
+	st.Close()
+	logged := levelled(t)
+	for _, id := range []string{"x", "%00", "%ff", strings.Repeat("a", 31) + "%00", strings.Repeat("A", 32), strings.Repeat("a", 33)} {
+		endedBy(t, "a beat of "+id, send(h, http.MethodPost, playSessionsRoute+"/"+id+"/beat", kid, `{}`), "timeout")
+		if w := do(h, http.MethodDelete, playSessionsRoute+"/"+id, kid); w.Code != http.StatusNoContent {
+			t.Errorf("an end of %s: %d %q, want 204", id, w.Code, w.Body)
+		}
+	}
+	if s := logged.String(); strings.Contains(s, "the database failed") {
+		t.Errorf("the database was asked: %s", s)
+	}
+}
+
 // The checks at the opening, in their order: a body that is none, 400; a
 // title there is not or the person may not see, 404 with a code (a server
 // from before the sessions answers a 404 without one); a download of a
