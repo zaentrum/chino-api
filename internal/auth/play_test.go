@@ -125,7 +125,9 @@ func TestPC7TheMediaRoutesAreToldTheSession(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x?stream="+pass, nil))
 		return w.Code
 	}
-	media, bearer := v.StreamMiddleware(next), v.Middleware(next)
+	media, bearer := v.PlayMiddleware(func(*http.Request) bool { return true })(next), v.Middleware(next)
+	// A media route that is no play route, and the routes beside them.
+	notPlay := []http.Handler{v.PlayMiddleware(func(*http.Request) bool { return false })(next), v.StreamMiddleware(next)}
 	if code := ask(media, mint(s, time.Hour)); code != http.StatusOK || sub != "kid-1" || session != aSession {
 		t.Errorf("a session's pass: %d, of %q, session %q", code, sub, session)
 	}
@@ -153,6 +155,11 @@ func TestPC7TheMediaRoutesAreToldTheSession(t *testing.T) {
 	} {
 		if code := ask(media, c.pass); code != c.code || sub != "" {
 			t.Errorf("%s: %d, of %q; want %d", what, code, sub, c.code)
+		}
+	}
+	for _, h := range notPlay {
+		if code := ask(h, ranOut); code != http.StatusUnauthorized || sub != "" {
+			t.Errorf("a session's pass that ran out, on no play route: %d, of %q; want 401", code, sub)
 		}
 	}
 }

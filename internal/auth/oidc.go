@@ -195,7 +195,7 @@ func (d *discovery) failed() bool {
 }
 
 func (v *Verifier) Middleware(next http.Handler) http.Handler {
-	return v.middleware(next, false)
+	return v.middleware(next, false, nil)
 }
 
 // StreamMiddleware additionally accepts `?stream=<signed-token>` minted
@@ -205,10 +205,20 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 // /me/* access. Falls through to standard bearer / ?token= auth when
 // ?stream= is absent or invalid.
 func (v *Verifier) StreamMiddleware(next http.Handler) http.Handler {
-	return v.middleware(next, true)
+	return v.middleware(next, true, nil)
 }
 
-func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler {
+// PlayMiddleware is StreamMiddleware for the media routes: on a request that
+// played reports to be of a play route, a play session's pass that ran out,
+// with no bearer beside it, is 410 session_ended. Everywhere else it is 401,
+// as a stream pass that ran out is.
+func (v *Verifier) PlayMiddleware(played func(*http.Request) bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return v.middleware(next, true, played)
+	}
+}
+
+func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !v.enabled {
 			next.ServeHTTP(w, r)
@@ -230,9 +240,10 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 					return
 				}
 				// Invalid / expired — fall through to standard auth so
-				// the player gets a clean 401 it can re-mint from; a play
-				// session's pass that ran out, its session with it, a 410.
-				sessionRanOut = p.Session != ""
+				// the player gets a clean 401 it can re-mint from; on a play
+				// route a play session's pass that ran out, its session with
+				// it, a 410.
+				sessionRanOut = p.Session != "" && played != nil && played(r)
 			}
 		}
 		// DEPRECATED: the bearer in the `?token=` query string. It is how

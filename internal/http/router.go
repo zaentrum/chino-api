@@ -302,7 +302,7 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 		// other origins, a Cast receiver among them (cors.go).
 		r.Group(func(r chi.Router) {
 			r.Use(mediaCORS)
-			r.Use(verifier.StreamMiddleware)
+			r.Use(verifier.PlayMiddleware(isPlayRoute))
 			// With a play session's pass, only while the session is alive
 			// (play_sessions.go).
 			r.Use(playGate(st))

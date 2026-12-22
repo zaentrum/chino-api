@@ -341,6 +341,37 @@ func TestPC7ASessionsPassThatRanOutIs410(t *testing.T) {
 	}
 }
 
+// A session's pass that ran out is 410 on the play routes alone: on every
+// other route that takes a stream pass it is 401, as a stream pass that ran
+// out is.
+func TestPC7ARanOutSessionsPassIs401OutsideThePlayRoutes(t *testing.T) {
+	cw := newCastWorld(t)
+	h := cw.router(t)
+	signer, err := auth.NewSigner(signingKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := signer.MintSession("kid-1", strings.Repeat("a", 32), auth.Rights{}, time.Now().Add(-5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw.up.take()
+	routes := append(mediaRoutes(t, h), [2]string{"GET", "/api/v1/events"}, [2]string{"POST", "/api/v1/play/events"})
+	for _, route := range routes {
+		w := do(h, route[0], pathOf(route[1], castFilm)+"?stream="+late, nil)
+		if slices.Contains(playedAnyway, route[1]) || strings.HasSuffix(route[1], "/events") {
+			if w.Code != http.StatusUnauthorized || w.Body.String() != "missing bearer token\n" {
+				t.Errorf("%s: %d %q, want 401", route[1], w.Code, w.Body)
+			}
+			continue
+		}
+		endedBy(t, route[1], w, "timeout")
+	}
+	if got := cw.up.take(); len(got) != 0 {
+		t.Errorf("%d requests upstream", len(got))
+	}
+}
+
 // The checks at the opening, in their order: a body that is none, 400; a
 // title there is not or the person may not see, 404 with a code (a server
 // from before the sessions answers a 404 without one); a download of a
