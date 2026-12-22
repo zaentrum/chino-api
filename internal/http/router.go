@@ -181,6 +181,8 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// episode of a file that holds several goes to each (files.go).
 			r.With(title).Post("/me/items/{id}/watched", postWatched(st, kc))
 			r.With(title).Delete("/me/items/{id}/watched", deleteWatched(st, kc))
+			// How many times a title was watched, and when (6.C27).
+			r.With(title).Get("/me/items/{id}/viewings", getTitleViewings(st, kc))
 			r.Get("/me/watched", listWatched(st, kc))
 			// The watch history by month and a month's viewings (16.C29).
 			r.Get("/me/viewings/months", listViewingMonths(st, kc))
