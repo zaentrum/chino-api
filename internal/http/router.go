@@ -660,8 +660,9 @@ func listItems(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 			"source":  "katalog",
 		}
 		// How many titles the whole list holds with these filters. Not
-		// beside unwatched: katalog-api counts the watched ones too.
-		if !unwatched {
+		// beside unwatched: katalog-api counts the watched ones too. Not for
+		// albums, whose list takes no filters and no offset.
+		if !unwatched && typ != "album" {
 			answer["total"] = total
 		}
 		writeJSON(w, http.StatusOK, answer)

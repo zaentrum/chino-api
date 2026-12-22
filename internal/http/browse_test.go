@@ -93,9 +93,17 @@ func Test5C1ListPassesTheFiltersAndTheTotal(t *testing.T) {
 	if _, q := kat.asked(); !slices.Equal(q["genre"], []string{"Sci-Fi & Fantasy"}) || q.Has("title_contains") {
 		t.Errorf("one genre: %v", q)
 	}
-	// Albums have no filters; their total is passed on too.
-	if got := getList(t, h, viewer, "type=album&limit=2"); got.Total == nil || *got.Total != 57 {
-		t.Errorf("albums: %+v", got)
+}
+
+// 5.C1: the list of albums leaves the filters and the offset out, so what
+// katalog-api counts is not the list that was asked for: no total.
+func Test5C1ListOfAlbumsHasNoTotal(t *testing.T) {
+	kat := newListCatalog(t, 57)
+	is := newIssuer(t)
+	h := filesRouter(t, is, kat.URL, nil)
+	got := getList(t, h, bearerWith(t, is, "viewer-1", nil), "type=album&limit=2&offset=4&genre=Drama&title_contains=night")
+	if got.Total != nil || len(got.Items) != 1 {
+		t.Errorf("albums: %+v, want one item and no total", got)
 	}
 }
 

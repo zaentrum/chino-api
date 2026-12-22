@@ -882,7 +882,8 @@ paths:
                     type: integer
                     description: >
                       How many titles the whole list holds with these filters,
-                      whatever limit and offset. Left out with unwatched.
+                      whatever limit and offset. Left out with unwatched, and for
+                      type=album, whose list takes no filters and no offset.
                   product: { type: string, example: chino }
                   source: { type: string, example: katalog }
         "502":
