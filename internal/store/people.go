@@ -10,8 +10,8 @@ import (
 // A person's data, deleted: what chino-api keeps of a signed-in person, by
 // their subject — playback progress, watch history, named watchlists and
 // their items, likes, the legacy single-watchlist rows, the settings
-// their account keeps, and their account's code with its wrong tries (with
-// an admin's deletion, once the account is gone:
+// their account keeps, and their account's code with its wrong tries (after
+// an admin's deletion, once chino-api is told that the account is gone:
 // DeleteUserDataBeforeAccount). The bug-report
 // ledger (feedback_reports) holds no person's data: a fingerprint and a work
 // package.
@@ -57,14 +57,15 @@ func (s *Store) DeleteUserData(ctx context.Context, userID string) (*Deletion, e
 // DeleteUserDataBeforeAccount is DeleteUserData for an admin's deletion,
 // which is committed before portal-api deletes the account itself: it
 // deletes every row of the person's but the account's code and the counts of
-// its wrong tries. Those stay until the account is gone. Where portal-api
-// then cannot delete the account, it has the deletion forgotten
-// (ForgetDeletion), and the person, who still has their account, still has
-// its code, as a shared device needs it. Where it is not forgotten, the
-// account is gone: the code and its counts are deleted with the deletion's
-// id, once that is past DeletedAccountKept (sweepDeleted). Until then a
-// check and a change of the code are refused as every write is
-// (ErrAccountDeleted); an admin's clearing clears it (ClearLock).
+// its wrong tries. The code stays for as long as the account may: where
+// portal-api then cannot delete the account, the person, who still has it,
+// still has its code, as a shared device needs it, whether portal-api has
+// the deletion forgotten (ForgetDeletion) in time, late or not at all.
+// chino-api can't tell an account that is gone from one that stays: the code
+// goes when it is told (ClearLock). While the deletion's id is kept a check
+// and a change of the code are refused as every write is
+// (ErrAccountDeleted); past DeletedAccountKept the code is checked again, and
+// the counts, ended by then, go with the id (sweepDeleted).
 func (s *Store) DeleteUserDataBeforeAccount(ctx context.Context, userID string) (*Deletion, error) {
 	return s.deleteUserData(ctx, userID, false)
 }

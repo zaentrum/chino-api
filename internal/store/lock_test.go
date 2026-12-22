@@ -1006,9 +1006,9 @@ func TestPC13TheCodeGoesWithTheAccount(t *testing.T) {
 // deletes the data before portal-api deletes the account, and keeps the code
 // and the counts of its wrong tries: while it goes on they are refused as
 // every write is; once it is forgotten (portal-api could not delete the
-// account) the code is the account's as before, its count too. A deletion
-// that is not forgotten is the account gone: its code and counts go with its
-// id, after the hour, at the next write of any account. An admin's clearing
+// account) the code is the account's as before, its count too. One that is
+// not forgotten keeps the code past its hour as well; its counts, ended by
+// then, go with its id at the next write of any account. An admin's clearing
 // clears a code so kept.
 func TestAnAdminsDeletionKeepsTheCodeUntilTheAccountIsGone(t *testing.T) {
 	quickCodes(t)
@@ -1059,8 +1059,8 @@ func TestAnAdminsDeletionKeepsTheCodeUntilTheAccountIsGone(t *testing.T) {
 		t.Errorf("the right code after the deletion was forgotten: %v", err)
 	}
 
-	// Not forgotten: past the hour the account is gone, and its code and
-	// counts go with its id at the next write, of any account.
+	// Not forgotten: past the hour its counts go with its id at the next
+	// write, of any account, and its code stays.
 	adminDeletes("half-parent")
 	deletedAgo(t, st, "half-parent", DeletedAccountKept-time.Minute)
 	if err := st.CheckAccount(ctx, "half-other"); err != nil {
@@ -1073,8 +1073,8 @@ func TestAnAdminsDeletionKeepsTheCodeUntilTheAccountIsGone(t *testing.T) {
 	if err := st.CheckAccount(ctx, "half-other"); err != nil {
 		t.Fatal(err)
 	}
-	if codes, counts := rows("half-parent"); codes != 0 || counts != 0 {
-		t.Errorf("past the hour, not forgotten: %d codes and %d counts kept, want none", codes, counts)
+	if codes, counts := rows("half-parent"); codes != 1 || counts != 0 {
+		t.Errorf("past the hour, not forgotten: %d codes and %d counts kept, want 1 and 0", codes, counts)
 	}
 	if codes, counts := rows("half-other"); codes != 1 || counts != 1 {
 		t.Errorf("another account's, after the sweep: %d codes and %d counts, want 1 and 1", codes, counts)

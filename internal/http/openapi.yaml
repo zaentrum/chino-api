@@ -2417,9 +2417,11 @@ paths:
         who still has it, cannot write for up to an hour, until portal-api
         has the deletion forgotten (DELETE /v1/admin/accounts/{sub}/deleted),
         as it is to do. The account's code (PUT /v1/me/lock) is not deleted
-        here: it stays for a person who still has their account, and goes
-        with the deletion's id, after the hour, where the deletion was not
-        forgotten. deleted counts no code.
+        here, and not by the hour's end either: a person who still has their
+        account keeps it, also where the deletion is forgotten late or not at
+        all. The code is cleared by DELETE /v1/admin/accounts/{sub}/lock once
+        the account is gone. deleted counts no code. The bearer goes in the
+        Authorization header: ?token= is refused.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -2447,7 +2449,7 @@ paths:
                       takes to forget this deletion and no other. Not sent
                       by a server without a database.
         "401":
-          description: No bearer, or one that is not valid
+          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
         "403":
           description: The bearer does not carry the admin role, or the deletion token is missing or wrong
         "501":
@@ -2463,7 +2465,9 @@ paths:
         deletion named is forgotten: where another deletion of the account
         has kept its id since (the person's own among them), that one stays.
         The data deleted stays deleted. The admin's bearer, carrying the admin
-        role, and the account deletion token, as for the data.
+        role, and the account deletion token, as for the data. The account's
+        code is the account's whether this is called in time, late (409) or
+        not at all.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -2498,7 +2502,7 @@ paths:
               schema: { $ref: "#/components/schemas/DeletionNotKept" }
               example: { error: deletion_not_kept, detail: "no id of this deletion is kept: nothing of its own to undo" }
         "401":
-          description: No bearer, or one that is not valid
+          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
         "403":
           description: The bearer does not carry the admin role, or the deletion token is missing or wrong
         "501":
@@ -2540,7 +2544,9 @@ paths:
       description: >-
         For an admin, for a person who forgot their code: the account then
         opens without one until the person sets a new one. Every count of
-        the account's wrong tries ends with it.
+        the account's wrong tries ends with it. Also for portal-api, with the
+        admin's bearer, once it has deleted an account: the code of a deleted
+        account goes this way.
       security: [{ bearerAuth: [] }]
       responses:
         "204":
