@@ -41,7 +41,7 @@ Watching, account deletion and the writes refused after it, a capped viewer's
 lists, the account's settings, a database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
-connections' time zone: 193 of the 422) need a PostgreSQL in which they may
+connections' time zone: 197 of the 433) need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
 The two of the time zone make a database of their own, in Europe/Zurich, and
@@ -101,10 +101,10 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   fingerprint is kept, or where an account's data is deleted after
   portal-api deleted the account: those two lines' levels (`WARN`, `ERROR`)
   are unchecked.
-- Named watchlists: creating one runs in one test, through the store, as a
-  fixture; renaming and deleting one, and the routes that create, rename and
-  delete (`POST /api/v1/me/watchlists`, `PATCH` and `DELETE`
-  `/api/v1/me/watchlists/{listId}`), have no test.
+- Named watchlists: one test runs the routes that create and rename one
+  (`POST /api/v1/me/watchlists`, `PATCH /api/v1/me/watchlists/{listId}`) for
+  their refusals alone; what a rename keeps, and deleting one (`DELETE` of the
+  same route), have no test.
 - A real identity provider: the tests' issuer is a fake. That its tokens
   carry `auth_time`, and a renewed one the time of the sign-in it goes back
   to, which the account lock's fresh sign-in rests on, is unchecked here;
