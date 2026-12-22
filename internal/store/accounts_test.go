@@ -8,13 +8,37 @@ import (
 	"time"
 )
 
-// Every table of the migrated database is one of accountTables, or is named
-// here with its columns as one that keeps nothing of an account. So a later
-// migration that adds a table, or a column to one named here, fails this test
-// until its author has said which it is: a table of an account's rows left out
-// of accountTables would be neither deleted with the account nor counted.
+// Every table of the migrated database is named here with its columns: as one
+// of accountTables, or as one that keeps nothing of an account. So a later
+// migration that adds a table, or a column to one, fails this test until its
+// author has said what it holds: a table of an account's rows left out of
+// accountTables, or a second account id in a listed one, would be neither
+// deleted with that account nor counted.
 func TestEveryTableIsCountedOrNamed(t *testing.T) {
 	st := testStore(t)
+	// The listed tables: the one account id a row has is user_id, and an item
+	// of a list has its list's.
+	kept := map[string][]string{
+		"account_lock_tries": {"device", "tried_at", "tries", "user_id"},
+		"account_locks":      {"code_hash", "locked_until", "set_at", "user_id"},
+		"account_settings":   {"home_rows_hidden", "language", "updated_at", "user_id", "watchlist_by_kind"},
+		"cast_passes": {"answers", "bitmap_subtitle_ids", "created_at", "file_ids", "font_ids", "item_id", "marks",
+			"pass_hash", "subtitle_ids", "used_at", "user_id"},
+		"cast_sessions": {"answers", "bitmap_subtitle_ids", "created_at", "ended_at", "expires_at", "file_ids",
+			"font_ids", "id", "item_id", "marks", "session_hash", "subtitle_ids", "user_id"},
+		"likes":         {"item_id", "liked_at", "user_id"},
+		"own_deletions": {"begun_at", "deletion", "try_after", "user_id"},
+		// ended_by_name is a name, of whoever stopped a play: no id.
+		"play_sessions": {"client", "device_id", "device_kind", "device_name", "ended_at", "ended_by", "ended_by_name",
+			"expires_at", "extra_id", "height", "id", "item_id", "kind", "last_beat_at", "max_height", "position_sec",
+			"started_at", "state", "user_id", "user_name"},
+		"playback_progress": {"duration_sec", "item_id", "position_sec", "updated_at", "user_id"},
+		"viewings":          {"id", "item_id", "user_id", "watched_at"},
+		"watched_history":   {"item_id", "user_id", "watched_at"},
+		"watchlist":         {"added_at", "item_id", "user_id"},
+		"watchlist_items":   {"added_at", "item_id", "list_id"},
+		"watchlists":        {"created_at", "id", "is_default", "name", "user_id"},
+	}
 	other := map[string][]string{
 		// The mark a deletion writes, by the account's id, for an hour: not
 		// something of the account's that is kept (deleted.go).
@@ -54,16 +78,19 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 	}
 	for table, columns := range tables {
 		a, counted := listed[table]
-		named, isOther := other[table]
+		ofAccount, isKept := kept[table]
+		ofNone, isOther := other[table]
 		switch {
-		case counted && isOther:
-			t.Errorf("%s is listed and named as keeping nothing of an account", table)
+		case !counted && !isOther:
+			t.Errorf("the table %s (%v) is new: where it keeps rows of an account, add it to accountTables and name its columns here; else name it as one that keeps nothing of an account", table, columns)
+		case counted != isKept || counted == isOther:
+			t.Errorf("%s: name its columns once, with the listed tables where it is in accountTables, else with the others", table)
 		case counted && !a.list && !slices.Contains(columns, "user_id"):
 			t.Errorf("%s is listed and has no user_id", table)
-		case !counted && !isOther:
-			t.Errorf("the table %s (%v) is new: where it keeps rows of an account, add it to accountTables; else name it here", table, columns)
-		case isOther && !slices.Equal(columns, named):
-			t.Errorf("%s has the columns %v, named here with %v: where one holds an account's id, add the table to accountTables", table, columns, named)
+		case counted && !slices.Equal(columns, ofAccount):
+			t.Errorf("%s has the columns %v, named here with %v: where a new one holds an account's id, the deletion and the count of accounts must take it (accountTables)", table, columns, ofAccount)
+		case isOther && !slices.Equal(columns, ofNone):
+			t.Errorf("%s has the columns %v, named here with %v: where one holds an account's id, add the table to accountTables", table, columns, ofNone)
 		}
 	}
 }
