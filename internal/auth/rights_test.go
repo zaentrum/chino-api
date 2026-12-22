@@ -236,8 +236,8 @@ func passPayload(t *testing.T, token string) string {
 }
 
 // The pass names the person and carries a mark for each of their libraries,
-// height and cap, in the section's order, the cap's last, and none for
-// downloads or streams (P.C8 marks those); it reads back as the account's id
+// height and cap, in the section's order, the cap's last, before them the one
+// of downloads switched off (P.C7), and none for streams; it reads back as the account's id
 // and the rights it carries, signed, said to be a pass's (FromPass), with
 // downloads off and one stream. A mark whose value chino-api does not write
 // counts as the strictest.
@@ -253,10 +253,10 @@ func TestPC4APassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
 		user      string
 		back      Rights
 	}{
-		{"every right", "kid-1", all, "kid-1;libraries=kids,shows;max_height=1080;max_rating=12",
+		{"every right", "kid-1", all, "kid-1;play=session;libraries=kids,shows;max_height=1080;max_rating=12",
 			Rights{Libraries: []string{"kids", "shows"}, MaxRating: intp(12), MaxHeight: intp(1080)}},
 		{"none", "user-1", Rights{}, "user-1", Rights{}},
-		{"downloads off", "kid-1", Rights{NoDownloads: true}, "kid-1", Rights{}},
+		{"downloads off", "kid-1", Rights{NoDownloads: true}, "kid-1;play=session", Rights{}},
 		{"streams limited", "kid-1", Rights{MaxStreams: intp(1)}, "kid-1", Rights{}},
 		{"no library", "kid-1", Rights{Libraries: []string{}}, "kid-1;libraries=", Rights{Libraries: []string{}}},
 		{"a height", "kid-1", Rights{MaxHeight: intp(480)}, "kid-1;max_height=480", Rights{MaxHeight: intp(480)}},

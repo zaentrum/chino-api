@@ -129,11 +129,16 @@ func (s *Signer) MintCapped(userID string, maxRating int, ttl time.Duration) (to
 // verifiers look for the expiry: for either, and for one longer than
 // MaxSubject, it is ErrPassSubject, and no token. Libraries are named once
 // each; more than MaxPassLibraries are ErrPassLibraries, and no token. So no
-// pass is longer than MaxPassLength.
+// pass is longer than MaxPassLength. The pass of a person the play routes
+// serve with a play session's alone says so before the other marks
+// (playMark).
 func (s *Signer) MintPass(userID string, r Rights, ttl time.Duration) (token string, exp time.Time, err error) {
 	user, err := passUser(userID, r)
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	if needsSession(r) {
+		user = userID + playMark + user[len(userID):]
 	}
 	token, exp = s.mint(user, ttl)
 	return token, exp, nil

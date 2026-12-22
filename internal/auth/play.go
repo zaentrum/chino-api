@@ -20,9 +20,23 @@ import (
 // chino-stream and katalog-manager check a pass's signature and expiry, and
 // take the mark for a part of the account's id, which they read nothing
 // from: neither asks whether the session is alive.
+//
+// A person whose downloads are switched off is served the play routes with a
+// session's pass alone, whose opening says what it is for: the pass they get
+// without a session says so in a mark of its own (playMark).
 
 // sessionMark marks a session's pass: ;sid= and the session's id.
 const sessionMark = ";sid="
+
+// playMark marks the pass, made without a session, of a person the play
+// routes serve with a session's alone. It is in the place of sessionMark,
+// straight after the account's id.
+const playMark = ";play=session"
+
+// needsSession reports whether the play routes serve a person with the
+// rights r, a bearer's, with a session's pass alone: one whose downloads are
+// switched off.
+func needsSession(r Rights) bool { return r.NoDownloads && !r.FromPass }
 
 // playSessionIDLen is the length of a session's id.
 const playSessionIDLen = 32
@@ -42,6 +56,9 @@ type Pass struct {
 	// Session is the id of the play session it is the pass of; "" for a pass
 	// of none.
 	Session string
+	// NeedsSession is true for a pass of none whose person the play routes
+	// serve with a session's pass alone (playMark).
+	NeedsSession bool
 }
 
 // errPassRunOut is a pass chino-api signed whose time is over.
@@ -74,6 +91,8 @@ func (s *Signer) ReadPass(token string) (Pass, error) {
 	if i := strings.LastIndexByte(p.User, ';'); i >= 0 {
 		if id, ok := strings.CutPrefix(p.User[i:], sessionMark); ok && PlaySessionID(id) {
 			p.User, p.Session = p.User[:i], id
+		} else if u, ok := strings.CutSuffix(p.User, playMark); ok {
+			p.User, p.NeedsSession = u, true
 		}
 	}
 	// No pass is minted for an account's id that holds a ";": one that is
@@ -94,6 +113,7 @@ func (s *Signer) ReadPass(token string) (Pass, error) {
 // play is what the play routes ask of a request's credential.
 type play struct {
 	session string
+	needed  bool
 }
 
 // PlaySessionFromContext is the id of the play session whose pass the
@@ -102,6 +122,15 @@ type play struct {
 func PlaySessionFromContext(ctx context.Context) string {
 	p, _ := ctx.Value(playKey).(play)
 	return p.session
+}
+
+// PlaySessionNeeded reports whether the play routes serve the request's
+// person with a session's pass alone, and the request brought none: the
+// person's downloads are switched off, as their bearer says, or as the pass
+// minted for them does (playMark).
+func PlaySessionNeeded(ctx context.Context) bool {
+	p, _ := ctx.Value(playKey).(play)
+	return p.needed
 }
 
 // sessionEnded is the answer, with 410, to a beat or a play request of a

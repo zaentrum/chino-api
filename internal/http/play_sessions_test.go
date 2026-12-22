@@ -467,6 +467,65 @@ func TestPC7TheSessionsGoWithTheAccount(t *testing.T) {
 	}
 }
 
+// A person whose downloads are switched off is served the play routes with a
+// session's pass alone: with their stream pass, their bearer or the bearer in
+// the URL each answers 403 session_needed, readable to a player of another
+// origin, with nothing asked upstream; pictures, subtitles, fonts and zap's
+// lists are served as before, and the events are taken. A person with limited
+// streams is served as before (P.C8 holds them).
+func TestPC7DownloadsSwitchedOffPlaysWithASessionAlone(t *testing.T) {
+	cw := newCastWorld(t)
+	h := cw.router(t)
+	person := func(sub string, claims map[string]any) (http.Header, [3]string) {
+		bearer := cw.is.tokenWith(t, sub, "chino", claims)
+		header := http.Header{"Authorization": {"Bearer " + bearer}}
+		pass, _ := answer(t, do(h, http.MethodPost, "/api/v1/me/stream-token", header))["stream_token"].(string)
+		return header, [3]string{"?stream=" + pass, "", "?token=" + bearer}
+	}
+	off, offBy := person("kid-1", map[string]any{"downloads": false})
+	few, fewBy := person("kid-2", map[string]any{"max_streams": 1})
+	_, session := opensPlay(t, h, off, "play", castFilm, playPhone)
+	routes := mediaRoutes(t, h)
+	for i, how := range []string{"a stream pass", "a bearer", "a bearer in the URL"} {
+		header := func(of http.Header) http.Header {
+			if i == 1 {
+				return of.Clone()
+			}
+			return nil
+		}
+		var served []string
+		for _, route := range routes {
+			cw.up.take()
+			path := pathOf(route[1], castFilm)
+			w := do(h, route[0], path+offBy[i], header(off))
+			if len(cw.up.take()) == 1 {
+				served = append(served, route[1])
+			} else {
+				refusedWith(t, route[1]+" with "+how, w, http.StatusForbidden, "session_needed")
+				if w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Cache-Control") != "no-store" {
+					t.Errorf("%s: the refusal's headers %v", route[1], w.Header())
+				}
+			}
+			if do(h, route[0], path+fewBy[i], header(few)); len(cw.up.take()) != 1 {
+				t.Errorf("%s with %s of a person with limited streams is not served", route[1], how)
+			}
+		}
+		slices.Sort(served)
+		if !slices.Equal(served, playedAnyway) {
+			t.Errorf("served with %s, downloads off:\n%s\nwant:\n%s", how, strings.Join(served, "\n"), strings.Join(playedAnyway, "\n"))
+		}
+		if w := send(h, http.MethodPost, "/api/v1/play/events"+offBy[i], header(off), `{"events":[]}`); w.Code >= 300 {
+			t.Errorf("the events with %s: %d %q", how, w.Code, w.Body)
+		}
+	}
+	for _, route := range routes {
+		cw.up.take()
+		if w := do(h, route[0], pathOf(route[1], castFilm)+"?stream="+session, nil); len(cw.up.take()) != 1 {
+			t.Errorf("%s with a session's pass: %d %q", route[1], w.Code, w.Body)
+		}
+	}
+}
+
 // Where the database does not say whether a session is alive, its pass plays
 // nothing (500, and nothing upstream), and no session is opened. A request
 // without a session's pass asks the database nothing: a stream pass, a
@@ -585,6 +644,8 @@ func TestPC7OpenAPIDocumentsTheSessions(t *testing.T) {
 	for _, path := range []string{"/v1/items/{id}/play/master.m3u8:", "/v1/items/{id}/play/{rendition}/seg-{n}.m4s:", "/v1/items/{id}/extras/{extraId}/play/master.m3u8:", "/v1/items/{id}/play/prewarm:"} {
 		if op := yamlBlock(doc, "  "+path); !strings.Contains(op, `"410": { $ref: "#/components/responses/SessionEnded" }`) {
 			t.Errorf("%s lacks the 410 of a session that ended", path)
+		} else if !strings.Contains(op, `"403": { $ref: "#/components/responses/SessionNeeded" }`) {
+			t.Errorf("%s lacks the 403 of a person who needs a session", path)
 		}
 	}
 }

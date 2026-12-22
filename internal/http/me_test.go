@@ -366,8 +366,9 @@ func passUser(t *testing.T, h http.Handler, header http.Header) (user, pass stri
 // The stream pass names the person and carries a mark for each of the
 // libraries, the height and the cap the bearer gives them, in the section's
 // order, the cap's last: ;libraries= and the ids joined by commas,
-// ;max_height= and the height, ;max_rating= and the age; none for downloads
-// or streams (P.C8 marks those). A claim gone wrong is marked as its
+// ;max_height= and the height, ;max_rating= and the age; before them
+// ;play=session where downloads are switched off (P.C7), and none for streams
+// (P.C8 marks those). A claim gone wrong is marked as its
 // strictest value; a person without such rights gets the pass of today. A
 // request the pass authorizes is the person's, without the marks.
 func TestPC4TheStreamPassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T) {
@@ -377,13 +378,13 @@ func TestPC4TheStreamPassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T)
 		claims map[string]any
 		user   string
 	}{
-		"every right":           {mia, "kid-1;libraries=kids,shows;max_height=1080;max_rating=12"},
+		"every right":           {mia, "kid-1;play=session;libraries=kids,shows;max_height=1080;max_rating=12"},
 		"no right":              {nil, "kid-1"},
 		"a name alone":          {map[string]any{"name": "Mia"}, "kid-1"},
 		"downloads true":        {map[string]any{"downloads": true}, "kid-1"},
-		"downloads false":       {map[string]any{"downloads": false}, "kid-1"},
+		"downloads false":       {map[string]any{"downloads": false}, "kid-1;play=session"},
 		"streams limited":       {map[string]any{"max_streams": 3}, "kid-1"},
-		"both of them":          {map[string]any{"max_streams": 1, "downloads": false}, "kid-1"},
+		"both of them":          {map[string]any{"max_streams": 1, "downloads": false}, "kid-1;play=session"},
 		"libraries":             {map[string]any{"libraries": []string{"kids-movies"}}, "kid-1;libraries=kids-movies"},
 		"a height":              {map[string]any{"max_height": 720}, "kid-1;max_height=720"},
 		"the cap, as built":     {map[string]any{"max_rating": 12}, "kid-1;max_rating=12"},
@@ -391,7 +392,7 @@ func TestPC4TheStreamPassCarriesTheLibrariesTheHeightAndTheCapLast(t *testing.T)
 		"a height and a limit":  {map[string]any{"max_height": 2160, "max_streams": 2}, "kid-1;max_height=2160"},
 		"libraries gone wrong":  {map[string]any{"libraries": "kids"}, "kid-1;libraries="},
 		"a height gone wrong":   {map[string]any{"max_height": "1080"}, "kid-1;max_height=480"},
-		"downloads gone wrong":  {map[string]any{"downloads": "false"}, "kid-1"},
+		"downloads gone wrong":  {map[string]any{"downloads": "false"}, "kid-1;play=session"},
 		"streams gone wrong":    {map[string]any{"max_streams": 0}, "kid-1"},
 	} {
 		user, _ := passUser(t, h, http.Header{"Authorization": {"Bearer " + is.tokenWith(t, "kid-1", "chino", c.claims)}})

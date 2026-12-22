@@ -225,7 +225,7 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 					ctx = withRights(ctx, p.Rights)
 					// Whether its play session is alive is asked by the
 					// play routes (internal/http).
-					ctx = context.WithValue(ctx, playKey, play{session: p.Session})
+					ctx = context.WithValue(ctx, playKey, play{session: p.Session, needed: p.NeedsSession})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -271,7 +271,9 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool) http.Handler 
 		ctx = context.WithValue(ctx, rolesKey, realmRoles(tok))
 		// The person's rights and name, as the token says them (rights.go).
 		claims, readable := claimsOf(tok)
-		ctx = withRights(ctx, rightsOf(claims, readable, tok.Subject))
+		rights := rightsOf(claims, readable, tok.Subject)
+		ctx = withRights(ctx, rights)
+		ctx = context.WithValue(ctx, playKey, play{needed: needsSession(rights)})
 		ctx = context.WithValue(ctx, nameKey, nameIn(claims))
 		// When the person signed in, where the token says it (signin.go).
 		if at, ok := authTimeOf(tok); ok {

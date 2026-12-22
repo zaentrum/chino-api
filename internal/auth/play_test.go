@@ -93,6 +93,86 @@ func TestPC7AMarkThatIsNoSessionsOpensNothing(t *testing.T) {
 	}
 }
 
+// The pass of a person whose downloads are switched off says that the play
+// routes take a session's from them (;play=session, straight after the
+// account's id), and so does their bearer; the pass and the bearer of anyone
+// else say no such thing, one with limited streams among them. A session's
+// pass is not marked, whatever the person's rights; nor is a pass minted from
+// a pass's rights, whose downloads are not the person's. A pass with both
+// marks, or the mark elsewhere, opens nothing.
+func TestPC7APassWithoutASessionSaysThatOneIsNeeded(t *testing.T) {
+	s, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := newTestIssuer(t)
+	v := NewVerifier(is.URL, "chino", true).WithStreamSigner(s)
+	var needed bool
+	var sub string
+	h := v.StreamMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		needed = PlaySessionNeeded(r.Context())
+		sub, _ = SubjectFromContext(r.Context())
+	}))
+	ask := func(bearer, pass string) bool {
+		t.Helper()
+		needed, sub = false, ""
+		r := httptest.NewRequest(http.MethodGet, "/x?stream="+pass, nil)
+		if bearer != "" {
+			r.Header.Set("Authorization", bearer)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if sub != "kid-1" {
+			t.Errorf("the request is of %q", sub)
+		}
+		return needed
+	}
+	for what, c := range map[string]struct {
+		rights Rights
+		claims map[string]any
+		want   bool
+	}{
+		"downloads off":            {Rights{NoDownloads: true}, map[string]any{"downloads": false}, true},
+		"downloads off and capped": {Rights{NoDownloads: true, MaxRating: intp(12)}, map[string]any{"downloads": false, "max_rating": 12}, true},
+		"no rights":                {Rights{}, nil, false},
+		"downloads on":             {Rights{}, map[string]any{"downloads": true}, false},
+		"limited streams":          {Rights{MaxStreams: intp(1)}, map[string]any{"max_streams": 1}, false},
+		"every other right": {Rights{Libraries: []string{"kids"}, MaxRating: intp(12), MaxHeight: intp(720)},
+			map[string]any{"libraries": []string{"kids"}, "max_rating": 12, "max_height": 720}, false},
+		"a pass's rights": {fromPass(Rights{}), nil, false},
+	} {
+		tok, _, err := s.MintPass("kid-1", c.rights, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if marked := strings.HasPrefix(passPayload(t, tok), "kid-1;play=session"); marked != c.want {
+			t.Errorf("%s: the pass is of %q", what, passPayload(t, tok))
+		}
+		if p, err := s.ReadPass(tok); err != nil || p.User != "kid-1" || p.NeedsSession != c.want {
+			t.Errorf("%s: read back %+v (%v)", what, p, err)
+		}
+		if got := ask("", tok); got != c.want {
+			t.Errorf("%s: a request with the pass needs a session: %v", what, got)
+		}
+		if got := ask(is.bearerWith(t, "kid-1", c.claims), ""); got != c.want {
+			t.Errorf("%s: a request with the bearer needs a session: %v", what, got)
+		}
+	}
+	session, err := s.MintSession("kid-1", aSession, Rights{NoDownloads: true}, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := passPayload(t, session); got != "kid-1;sid="+aSession || ask("", session) {
+		t.Errorf("a session's pass is of %q", got)
+	}
+	for _, user := range []string{"kid-1;play=session;sid=" + aSession, "kid-1;sid=" + aSession + ";play=session", "kid-1;max_rating=12;play=session",
+		"kid-1;play=session;play=session", "kid-1;play=any", "kid-1;cast=x;play=session"} {
+		tok, _ := s.mint(user, time.Hour)
+		if p, err := s.ReadPass(tok); err == nil {
+			t.Errorf("%q read as %+v", user, p)
+		}
+	}
+}
+
 // The media routes' middleware says which session a request's pass is of; no
 // other route takes the pass. One that ran out says its session and nothing
 // else, and is 410 there; one with another signature says nothing, and is

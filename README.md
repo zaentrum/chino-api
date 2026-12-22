@@ -128,14 +128,15 @@ there (`downloads` is `true`); one gone wrong counts as the strictest value
 number is read from its text, exactly: one with a fraction, however far down
 (`1080.0000000000001`, `12.0000000000000001`), is no whole number and has gone
 wrong; `12.0` and `1.2e1` are 12. Of
-the five, the cap holds a person to what they see, and `downloads` refuses a
-[play session](#play-sessions) of kind `download`; the others hold them to
-nothing yet. The stream token
+the five, the cap holds a person to what they see, and `downloads` to
+[play sessions](#play-sessions) of another kind than `download`; the others
+hold them to nothing yet. The stream token
 carries three of them: its user part is the subject and a mark for each the
 person has, in this order: `;libraries=` and the ids joined by commas,
 `;max_height=` and the height, then `;max_rating=` and the age, the cap's
 last, as chino-stream and katalog-manager read it, each library once and at
-most 64 of them ([stream tokens](#stream-tokens)). None is minted for a
+most 64 of them ([stream tokens](#stream-tokens)). Before them goes
+`;play=session` where downloads are switched off. None is minted for a
 subject that holds a `;`, which would read back as a shorter subject with
 marks of its own, or a `|`, which ends the user part, or that is longer than
 255 bytes: `POST /api/v1/me/stream-token` answers `403` then, as plain text
@@ -820,6 +821,12 @@ of the opening is `kind` (`play`, `zap` or `download`), `itemId`, `extraId`,
   part of the subject: neither knows whether it is alive.
 - **Without a session** a play request is served as before, with a bearer or
   a stream token, and asks the database nothing.
+- **Downloads switched off.** Without a session nothing tells a download from
+  a player, so a person whose downloads are switched off is served the play
+  routes with a session's pass alone: their stream token, marked
+  `;play=session` straight after the subject, and their bearer are answered
+  `403` `session_needed`. Pictures, subtitles and events take both as before.
+  An app that opens no session plays nothing for that person.
 
 A session is kept for a day after its end, so that its player is told why it
 ended, and deleted then (at the start and every hour) or with the account.

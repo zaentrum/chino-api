@@ -35,7 +35,8 @@ import (
 // brings one, whether the session is alive (playGate): a session ended on
 // one replica plays nothing on any other from its next request on. A request
 // that brings no session's pass is served as before there were sessions, and
-// asks the database nothing.
+// asks the database nothing; but for a person whose downloads are switched
+// off, whom the play routes serve with a session's pass alone.
 
 // maxPlayBody bounds what the session's routes read of a body.
 const maxPlayBody = 4096
@@ -55,6 +56,8 @@ var (
 		Detail: "there is no such title, or the account may not see it"}
 	playDownloadsOff = codeAnswer{Error: "downloads_off",
 		Detail: "downloads are switched off for this account"}
+	playSessionNeeded = codeAnswer{Error: "session_needed",
+		Detail: "downloads are switched off for this account: it plays with a play session's pass alone"}
 )
 
 // The answers, as plain text: 400 to a body that is not what the route takes,
@@ -321,12 +324,23 @@ var notPlayed = func() map[string]bool {
 // 410 session_ended, before anything is asked of the catalog or of
 // chino-stream. Where the database does not say, it is 500 and nothing is
 // played: a session that was stopped must not play on for that. A request
-// without a session's pass goes on untouched.
+// without a session's pass is 403 session_needed for a person whose
+// downloads are switched off, whom an app that opens no session could take
+// titles along for; anyone else's goes on untouched.
 func playGate(st *store.Store) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if notPlayed[chi.RouteContext(r.Context()).RoutePattern()] {
+				next.ServeHTTP(w, r)
+				return
+			}
 			session := auth.PlaySessionFromContext(r.Context())
-			if session == "" || notPlayed[chi.RouteContext(r.Context()).RoutePattern()] {
+			if session == "" {
+				if auth.PlaySessionNeeded(r.Context()) {
+					w.Header().Set("Cache-Control", "no-store")
+					writeJSON(w, http.StatusForbidden, playSessionNeeded)
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
