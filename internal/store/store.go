@@ -866,19 +866,23 @@ func (s *Store) BumpFeedbackReport(ctx context.Context, fingerprint string) (int
 // position no lower than the row's, and the row's in the title's second half
 // (its length known). So a title left in its credits stays finished. A
 // lower position starts the title again, and the mark stays behind: the
-// title comes back to Continue Watching as one being watched again. A row
+// title comes back to Continue Watching as one being watched again. But a
+// lower position still in the finished end (finishedSQL) is a seek back in
+// the same play, and moves the mark, where the position less the seconds
+// since the mark is still in the second half (markJoinsItsPlay's measure):
+// long after, the title finished again there is another viewing. A row
 // short of the second half does not move the mark either: a title marked
 // watched by the toggle at its first seconds, or with no row, and then
 // played from the start, is being watched again from its first save on.
 //
 // markGoesOn is that, in the statement that saves the position: before is
 // the rows as they stood (the statement's snapshot, which its own write does
-// not change), saved the rows written, with their time, $3 the new position.
+// not change), saved the rows written, as written, $3 the new position.
 // It moves no mark of a row the write did not win: such a row is newer than
 // the save, and a mark no older than it newer still, which GREATEST keeps.
 // lockRows, the statement before it, holds the rows, so that the snapshot is
 // the last one written.
-const markGoesOn = `
+var markGoesOn = `
 	before AS (
 	  SELECT item_id, position_sec, duration_sec, updated_at
 	  FROM playback_progress
@@ -886,11 +890,12 @@ const markGoesOn = `
 	),
 	moved AS (
 	  UPDATE watched_history w
-	     SET watched_at = GREATEST(w.watched_at, saved.updated_at)
-	    FROM before JOIN saved USING (item_id)
+	     SET watched_at = GREATEST(w.watched_at, p.updated_at)
+	    FROM before JOIN saved p USING (item_id)
 	   WHERE w.user_id = $1 AND w.item_id = before.item_id
 	     AND w.watched_at >= before.updated_at
-	     AND $3::integer >= before.position_sec
+	     AND ($3::integer >= before.position_sec OR (` + finishedSQL + `
+	       AND p.position_sec - EXTRACT(EPOCH FROM (p.updated_at - w.watched_at)) >= p.duration_sec / 2))
 	     AND before.duration_sec > 0
 	     AND before.position_sec >= before.duration_sec / 2
 	)`
@@ -938,7 +943,7 @@ func (s *Store) SaveProgress(ctx context.Context, userID string, itemIDs []strin
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
 			         updated_at   = now()
-			   RETURNING item_id, updated_at
+			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`
 			 SELECT 1`,
 			userID, itemIDs, positionSec, durationSec)
@@ -976,7 +981,7 @@ func (s *Store) SaveProgressPlayed(ctx context.Context, userID string, itemIDs [
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
 			         updated_at   = EXCLUDED.updated_at
 			     WHERE p.updated_at < EXCLUDED.updated_at
-			   RETURNING item_id, updated_at
+			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`
 			 SELECT item_id FROM saved`,
 			userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds())

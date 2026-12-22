@@ -235,3 +235,47 @@ func TestDeletingAnAccountDeletesItsViewings800(t *testing.T) {
 		t.Errorf("another account's viewings %v, want two", got)
 	}
 }
+
+// Issue 85: a seek back inside the finished end of a counted play is the
+// same play, for a position sent as it is played and for one a phone kept.
+// The title finished again long after, at a lower position of its end, is
+// another viewing.
+func TestSeekingBackInTheFinishedEndAddsNoViewingIssue85(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	ids := []string{"m1"}
+	now := func(user string, pos int) {
+		t.Helper()
+		save(t, st, user, ids, pos, 5400)
+		if err := st.MarkWatched(ctx, user, ids...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued := func(user string, pos int) {
+		t.Helper()
+		if _, err := st.SaveProgressPlayed(ctx, user, ids, pos, 5400, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkWatchedPlayed(ctx, user, 0, ids...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for user, report := range map[string]func(string, int){"anna": now, "ben": queued} {
+		report(user, 5360)
+		report(user, 5200)
+		report(user, 5230)
+		if got, _ := viewingsOf(t, st, user); len(got) != 1 {
+			t.Errorf("%s, one play sought back: viewings %v, want one", user, got)
+		}
+		isFinished(t, st, user, "m1", true, user+", sought back")
+		for _, table := range []string{"playback_progress SET updated_at = updated_at", "watched_history SET watched_at = watched_at"} {
+			if _, err := st.p.Exec(ctx, `UPDATE `+table+` - interval '1 day' WHERE user_id = $1`, user); err != nil {
+				t.Fatal(err)
+			}
+		}
+		report(user, 5150)
+		if got, _ := viewingsOf(t, st, user); len(got) != 2 {
+			t.Errorf("%s, finished again a day later: viewings %v, want two", user, got)
+		}
+	}
+}
