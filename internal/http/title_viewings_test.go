@@ -12,13 +12,25 @@ import (
 // are no more than their name says. s1 has a special, two episodes of 2024
 // and one without a year; while grown is set it also has an episode of 2026
 // and one of 2027.
+// A viewer with an age cap is not served e3, by id or in a list.
 func countsCatalog(t *testing.T, grown *atomic.Bool) *recorder {
 	return newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		capped := r.URL.Query().Has("max_rating")
 		switch path := r.URL.Path; path {
+		case "/api/v1/visible":
+			var ids []string
+			for _, id := range strings.Split(r.URL.Query().Get("ids"), ",") {
+				if id != "e3" {
+					ids = append(ids, `"`+id+`"`)
+				}
+			}
+			_, _ = io.WriteString(w, `{"ids":[`+strings.Join(ids, ",")+`]}`)
+		case "/api/v1/items/e1":
+			_, _ = io.WriteString(w, `{"id":"e1","type":"episode","title":"One","season_number":1,"episode_number":1,"year":2024}`)
 		case "/api/v1/items/m1", "/api/v1/items/m2":
 			_, _ = io.WriteString(w, `{"id":"`+path[len("/api/v1/items/"):]+`","type":"movie","title":"The Paper Lantern"}`)
-		case "/api/v1/items/s1", "/api/v1/items/s2", "/api/v1/items/s3":
+		case "/api/v1/items/s1", "/api/v1/items/s2", "/api/v1/items/s3", "/api/v1/items/s4":
 			_, _ = io.WriteString(w, `{"id":"`+path[len("/api/v1/items/"):]+`","type":"series","title":"Harbour Nights"}`)
 		case "/api/v1/series/s1/episodes":
 			more := ""
@@ -26,11 +38,14 @@ func countsCatalog(t *testing.T, grown *atomic.Bool) *recorder {
 				more = `,{"id":"e26","type":"episode","title":"Later","season_number":2,"episode_number":1,"year":2026},
 					{"id":"e27","type":"episode","title":"Latest","season_number":3,"episode_number":1,"year":2027}`
 			}
+			third := `,{"id":"e3","type":"episode","title":"Three","season_number":1,"episode_number":3}`
+			if capped {
+				third = ""
+			}
 			_, _ = io.WriteString(w, `{"items":[
 				{"id":"sp","type":"episode","title":"Extra","season_number":0,"episode_number":1,"year":2024},
 				{"id":"e1","type":"episode","title":"One","season_number":1,"episode_number":1,"year":2024},
-				{"id":"e2","type":"episode","title":"Two","season_number":1,"episode_number":2,"year":2024},
-				{"id":"e3","type":"episode","title":"Three","season_number":1,"episode_number":3}`+more+`]}`)
+				{"id":"e2","type":"episode","title":"Two","season_number":1,"episode_number":2,"year":2024}`+third+more+`]}`)
 		case "/api/v1/series/s2/episodes":
 			_, _ = io.WriteString(w, `{"items":[{"id":"x1","type":"episode","title":"Only extra","season_number":0,"episode_number":1}]}`)
 		case "/api/v1/series/s3/episodes":
@@ -139,4 +154,84 @@ func Test6C27AShowCountsFullRunThroughs(t *testing.T) {
 	// A show of specials alone has no run.
 	viewAt(t, dsn, "v1", [][2]string{{"x1", "2025-03-01T10:00:00Z"}})
 	get("s2", `{"count":0,"days":[],"episodes":{"x1":{"count":1,"days":["2025-03-01"]}}}`)
+}
+
+// 6.C27: an episode the viewer's limits leave out is neither listed nor asked
+// of a run.
+func Test6C27ALimitedViewersRunsLeaveHiddenEpisodesOut(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, countsCatalog(t, new(atomic.Bool)).URL, st)
+	viewAt(t, dsn, "v1", [][2]string{
+		{"e1", "2025-03-01T10:00:00Z"},
+		{"e2", "2025-03-02T10:00:00Z"},
+		{"e3", "2025-03-05T10:00:00Z"}, // watched before the cap
+	})
+	seen := `"e1":{"count":1,"days":["2025-03-01"]},"e2":{"count":1,"days":["2025-03-02"]}`
+	for _, tc := range []struct {
+		claim any
+		want  string
+	}{
+		{nil, `{"count":1,"days":["2025-03-05"],"episodes":{` + seen + `,"e3":{"count":1,"days":["2025-03-05"]}}}`},
+		{12, `{"count":1,"days":["2025-03-02"],"episodes":{` + seen + `}}`},
+	} {
+		w := do(h, http.MethodGet, "/api/v1/me/items/s1/viewings?tz=UTC", bearerWith(t, is, "v1", tc.claim))
+		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != tc.want {
+			t.Errorf("cap %v: %d %s, want %s", tc.claim, w.Code, w.Body, tc.want)
+		}
+	}
+}
+
+// 6.C27: whether an episode was out when a run ended goes by the year in the
+// viewer's zone: a run ended at 00:30 on New Year's Day there has the new
+// year's episode to ask for, one ended in the old year in UTC has not.
+func Test6C27ARunsYearIsTheViewersZones(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	grown := new(atomic.Bool)
+	grown.Store(true)
+	h := filesRouter(t, is, countsCatalog(t, grown).URL, st)
+	viewAt(t, dsn, "v1", [][2]string{
+		{"e1", "2025-12-30T10:00:00Z"},
+		{"e2", "2025-12-30T11:00:00Z"},
+		{"e3", "2025-12-31T23:30:00Z"},
+	})
+	user := bearerWith(t, is, "v1", nil)
+	for zone, want := range map[string]string{
+		"UTC":           `{"count":1,"days":["2025-12-31"],`,
+		"Europe/Zurich": `{"count":0,"days":[],`,
+	} {
+		w := do(h, http.MethodGet, "/api/v1/me/items/s1/viewings?"+tz(zone), user)
+		if w.Code != http.StatusOK || !strings.HasPrefix(w.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %s…", zone, w.Code, w.Body, want)
+		}
+	}
+}
+
+// 6.C27: an episode says its own viewings, a show counts none of another
+// account's, and a show whose episodes the catalog does not list is 404.
+func Test6C27AnEpisodeAnotherAccountAndAShowWithoutAList(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, countsCatalog(t, new(atomic.Bool)).URL, st)
+	viewAt(t, dsn, "v2", [][2]string{
+		{"e1", "2025-03-01T10:00:00Z"},
+		{"e2", "2025-03-02T10:00:00Z"},
+		{"e3", "2025-03-03T10:00:00Z"},
+	})
+	for _, tc := range []struct {
+		user, id string
+		code     int
+		want     string
+	}{
+		{"v2", "e1", http.StatusOK, `{"count":1,"days":["2025-03-01"]}`},
+		{"v1", "e1", http.StatusOK, `{"count":0,"days":[]}`},
+		{"v1", "s1", http.StatusOK, `{"count":0,"days":[],"episodes":{}}`},
+		{"v1", "s4", http.StatusNotFound, "not found"},
+	} {
+		w := do(h, http.MethodGet, "/api/v1/me/items/"+tc.id+"/viewings?tz=UTC", bearerWith(t, is, tc.user, nil))
+		if w.Code != tc.code || strings.TrimSpace(w.Body.String()) != tc.want {
+			t.Errorf("%s, %s: %d %s, want %d %s", tc.user, tc.id, w.Code, w.Body, tc.code, tc.want)
+		}
+	}
 }
