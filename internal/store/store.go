@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,7 +27,12 @@ func New(ctx context.Context, pgURL string) (*Store, error) {
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	p, err := pgxpool.New(pingCtx, pgURL)
+	cfg, err := pgxpool.ParseConfig(pgURL)
+	if err != nil {
+		return nil, err
+	}
+	inUTC(cfg.ConnConfig.RuntimeParams)
+	p, err := pgxpool.NewWithConfig(pingCtx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -34,6 +40,22 @@ func New(ctx context.Context, pgURL string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{p: p}, nil
+}
+
+// inUTC puts every connection's session in UTC. Columns of a TIMESTAMP
+// without a zone are read as UTC, and now() and a ::timestamptz are written
+// into them in the session's zone. A parameter of the startup packet wins
+// over the database's and the role's default and over one in the URL's
+// options. PgBouncer tracks TimeZone, so it takes it. Parameter names have
+// no case in PostgreSQL, so any other spelling from the URL is dropped:
+// which of two would win is left to chance.
+func inUTC(params map[string]string) {
+	for name := range params {
+		if strings.EqualFold(name, "TimeZone") {
+			delete(params, name)
+		}
+	}
+	params["TimeZone"] = "UTC"
 }
 
 func (s *Store) Close() {
