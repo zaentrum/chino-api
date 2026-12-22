@@ -2509,8 +2509,7 @@ paths:
                       deletion: what DELETE /v1/admin/accounts/{sub}/deleted
                       takes to forget this deletion and no other. Not sent
                       by a server without a database.
-        "401":
-          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
         "403":
           description: The bearer does not carry the admin role, or the deletion token is missing or wrong
         "501":
@@ -2562,8 +2561,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DeletionNotKept" }
               example: { error: deletion_not_kept, detail: "no id of this deletion is kept: nothing of its own to undo" }
-        "401":
-          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
         "403":
           description: The bearer does not carry the admin role, or the deletion token is missing or wrong
         "501":
@@ -2647,8 +2645,7 @@ paths:
                   value: { set: true, setAt: "2026-11-03T18:42:00Z" }
                 none:
                   value: { set: false }
-        "401":
-          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
         "403":
           description: The bearer does not carry the admin role
         "503":
@@ -2665,8 +2662,7 @@ paths:
       responses:
         "204":
           description: The code is cleared; also when there was none
-        "401":
-          description: No bearer, one that is not valid, or one in the URL (the deprecated ?token=), as plain text
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
         "403":
           description: The bearer does not carry the admin role
         "503":
@@ -2801,13 +2797,33 @@ components:
         No bearer, one that is not valid, or one in the URL, as plain text:
         the lock's routes take the bearer in the Authorization header alone,
         and refuse the deprecated ?token= also where a header came with it.
-        Or account_deleted, a write for an account whose deletion has begun.
+        Or token_audience, a bearer made for another audience than this
+        server takes; or account_deleted, a write for an account whose
+        deletion has begun.
       content:
         application/json:
-          schema: { $ref: "#/components/schemas/AccountDeleted" }
-          example: { error: account_deleted, detail: "the account's deletion has begun: nothing more is kept for it" }
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/AccountDeleted"
+              - $ref: "#/components/schemas/TokenAudience"
+          examples:
+            account_deleted:
+              value: { error: account_deleted, detail: "the account's deletion has begun: nothing more is kept for it" }
+            token_audience:
+              value: { error: token_audience, detail: "invalid token: wrong audience" }
         text/plain:
           schema: { type: string, example: "missing bearer token: this route takes none in the URL" }
+    AdminUnauthorized:
+      description: >-
+        No bearer, one that is not valid, or one in the URL (the deprecated
+        ?token=), as plain text; or token_audience, a bearer made for another
+        audience than this server takes.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/TokenAudience" }
+          example: { error: token_audience, detail: "invalid token: wrong audience" }
+        text/plain:
+          schema: { type: string, example: invalid token }
     CastSessionRefused:
       description: >-
         cast_session_missing, no Authorization: Cast <session>; or

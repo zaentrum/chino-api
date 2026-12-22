@@ -139,6 +139,40 @@ func Test16C24PortalsRefusalIsPassedOnByItsCode(t *testing.T) {
 	}
 }
 
+// The routes that take the bearer in the header alone, the lock's and the
+// admin's of an account, answer a bearer for another audience token_audience
+// as every route does, and openapi.yaml says so at each.
+func Test16C24TheHeaderOnlyRoutesAnswerAndListTokenAudience(t *testing.T) {
+	is := newIssuer(t)
+	h := oidcRouter(t, is) // audience chino
+	other := http.Header{"Authorization": {"Bearer " + is.token(t, "viewer-1", "chino-web")}}
+	for _, c := range []struct{ method, path, block, operation, response string }{
+		{http.MethodPut, "/me/lock", "  /v1/me/lock:", "    put:", "LockUnauthorized"},
+		{http.MethodPost, "/me/lock/check", "  /v1/me/lock/check:", "    post:", "LockUnauthorized"},
+		{http.MethodDelete, "/admin/accounts/{sub}/data", "  /v1/admin/accounts/{sub}/data:", "    delete:", "AdminUnauthorized"},
+		{http.MethodDelete, "/admin/accounts/{sub}/deleted", "  /v1/admin/accounts/{sub}/deleted:", "    delete:", "AdminUnauthorized"},
+		{http.MethodGet, "/admin/accounts/{sub}/lock", "  /v1/admin/accounts/{sub}/lock:", "    get:", "AdminUnauthorized"},
+		{http.MethodDelete, "/admin/accounts/{sub}/lock", "  /v1/admin/accounts/{sub}/lock:", "    delete:", "AdminUnauthorized"},
+	} {
+		w := do(h, c.method, "/api/v1"+strings.ReplaceAll(c.path, "{sub}", "viewer-2"), other)
+		if w.Code != http.StatusUnauthorized || w.Body.String() != wrongAudience {
+			t.Errorf("%s %s: %d %q, want 401 %q", c.method, c.path, w.Code, w.Body, wrongAudience)
+		}
+		op := yamlBlock(yamlBlock(string(openapi), c.block), c.operation)
+		if want := `"401": { $ref: "#/components/responses/` + c.response + `" }`; !strings.Contains(op, want) {
+			t.Errorf("openapi.yaml: %s %s does not answer %s", c.method, c.path, c.response)
+		}
+	}
+	for _, response := range []string{"LockUnauthorized", "AdminUnauthorized"} {
+		s := yamlBlock(yamlBlock(string(openapi), "  responses:"), "    "+response+":")
+		for _, want := range []string{"token_audience", "application/json:", "#/components/schemas/TokenAudience", "text/plain:", "?token="} {
+			if !strings.Contains(s, want) {
+				t.Errorf("openapi.yaml: %s does not say %s", response, want)
+			}
+		}
+	}
+}
+
 // openapi.yaml lists every code of the change.
 func Test16C24OpenAPIListsTheCodes(t *testing.T) {
 	doc := string(openapi)
