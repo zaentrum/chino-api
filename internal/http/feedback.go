@@ -110,7 +110,8 @@ func postFeedback(st *store.Store, tr tracker) http.HandlerFunc {
 		if tr == nil {
 			// No tracker (feedbackSetting) — feature off (local dev,
 			// self-host installs). Clients treat 503 as "don't report".
-			http.Error(w, "feedback not configured", http.StatusServiceUnavailable)
+			writeJSON(w, http.StatusServiceUnavailable, codeAnswer{Error: "feedback_off",
+				Detail: "feedback not configured"})
 			return
 		}
 		if !limiter.allow(userID) {

@@ -2376,13 +2376,21 @@ paths:
           description: Rate limited (5 reports / 10 min per user)
         "503":
           description: >-
-            Feedback pipeline not configured (no OpenProject token, or a tracker
-            of an unknown kind or without a key its kind needs); or
-            "account busy", with Retry-After, where the account's check waited
-            more than 3 seconds for its deletion under way to end. Plain text.
+            feedback_off: feedback pipeline not configured (no OpenProject token,
+            or a tracker of an unknown kind or without a key its kind needs); or
+            "account busy", as plain text, with Retry-After, where the account's
+            check waited more than 3 seconds for its deletion under way to end.
           content:
+            application/json:
+              schema:
+                type: object
+                required: [error, detail]
+                properties:
+                  error: { type: string, enum: [feedback_off] }
+                  detail: { type: string }
+              example: { error: feedback_off, detail: feedback not configured }
             text/plain:
-              schema: { type: string, example: feedback not configured }
+              schema: { type: string, example: account busy }
   /v1/admin/items/{id}/package:
     description: >-
       An admin's: the bearer must carry the admin role in its realm roles

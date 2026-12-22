@@ -1276,7 +1276,8 @@ When `PG_URL` is empty, progress and telemetry endpoints answer gracefully but
 do not persist — keeps local dev simple — and `features.watchlist_kinds` is
 `false`, as the account keeps no settings then ([how a failing database
 is answered](#when-something-fails)). When `OPENPROJECT_TOKEN` is empty the
-feedback endpoint answers 503 and clients keep the feature off: `GET /api/config`
+feedback endpoint answers 503 `{"error": "feedback_off", "detail": "…"}` and
+clients keep the feature off: `GET /api/config`
 says so in `features.feedback` (`true` only with a token), so a client can hide
 its bug-report entry points before anyone tries. With `FEEDBACK_KIND` `gitlab`
 a report is an issue in the GitLab project `FEEDBACK_PROJECT` (its path or id)
