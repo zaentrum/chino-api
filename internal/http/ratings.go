@@ -31,7 +31,11 @@ import (
 
 // gate holds a limited viewer's requests for one title to what its limits
 // allow.
-type gate struct{ kc *katalog.Client }
+type gate struct {
+	kc *katalog.Client
+	// st is chino-api's own store, nil without one.
+	st *store.Store
+}
 
 // title is middleware for a route of one title, which the URL parameter
 // param names: a limited viewer is answered 404 for a title its limits do not

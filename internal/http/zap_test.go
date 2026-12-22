@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/config"
 	"github.com/zaentrum/chino-api/internal/eventsse"
+	"github.com/zaentrum/chino-api/internal/store"
 )
 
 // zapWorld is a chino-api over a catalog of packaged movies, each in one
@@ -35,6 +37,12 @@ type zapTitle struct {
 }
 
 func newZapWorld(t *testing.T, titles map[string]zapTitle, pool []string) *zapWorld {
+	t.Helper()
+	return newZapWorldOn(t, nil, titles, pool)
+}
+
+// newZapWorldOn is newZapWorld with chino-api's own store st.
+func newZapWorldOn(t *testing.T, st *store.Store, titles map[string]zapTitle, pool []string) *zapWorld {
 	t.Helper()
 	zw := &zapWorld{is: newIssuer(t)}
 	ids := make([]string, 0, len(titles))
@@ -83,7 +91,7 @@ func newZapWorld(t *testing.T, titles map[string]zapTitle, pool []string) *zapWo
 	})
 	h, err := NewRouter(config.Config{OIDCIssuer: zw.is.URL, OIDCAudience: "chino", OIDCEnabled: true,
 		KatalogBaseURL: zw.kat.URL, StreamBaseURL: zw.stream.URL, ArtworkBaseURL: "http://katalog-manager.invalid",
-		StreamSigningKey: signingKey}, nil, eventsse.NewBroker())
+		StreamSigningKey: signingKey}, st, eventsse.NewBroker())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +259,40 @@ func TestAZapFeedLooksOnWhileItHasNoCard(t *testing.T) {
 	_, ids, code, _ = pooled.feed(t, "?limit=8", limitedTo(t, pooled.is, "kid-3", []string{"clips"}))
 	if n := pooled.titlesAsked(); code != http.StatusOK || !slices.Equal(ids, []string{"clip-000"}) || n != zapLooked {
 		t.Errorf("clips and one pooled card: %d %q, %d titles asked for, want %d", code, ids, n, zapLooked)
+	}
+}
+
+// Against Postgres (CHINO_API_TEST_DATABASE_URL): the titles added leave out
+// those the person has marked watched, and those take no place among the
+// titles looked at.
+func TestAZapFeedLeavesOutWatchedTitles(t *testing.T) {
+	st := testStore(t)
+	titles, pool := manyTitles(108)
+	watched := make([]string, 100)
+	for i := range watched {
+		watched[i] = fmt.Sprintf("k%02d", i)
+	}
+	if err := st.MarkWatched(context.Background(), "kid-1", watched...); err != nil {
+		t.Fatal(err)
+	}
+	zw := newZapWorldOn(t, st, titles, pool)
+	_, ids, code, body := zw.feed(t, "?limit=8", limitedTo(t, zw.is, "kid-1", []string{"kids"}))
+	slices.Sort(ids)
+	want := []string{"k100", "k101", "k102", "k103", "k104", "k105", "k106", "k107"}
+	if code != http.StatusOK || !slices.Equal(ids, want) {
+		t.Errorf("%d %q, want the 8 not watched: %s", code, ids, body)
+	}
+	// What another has watched is nothing to a person who has not.
+	other := limitedTo(t, zw.is, "kid-2", []string{"kids"})
+	seen := map[string]bool{}
+	for range 5 {
+		_, ids, _, _ := zw.feed(t, "?limit=8", other)
+		for _, id := range ids {
+			seen[id] = true
+		}
+	}
+	if !slices.ContainsFunc(watched, func(id string) bool { return seen[id] }) {
+		t.Errorf("a person who watched nothing was served none of another's watched titles: %v", seen)
 	}
 }
 

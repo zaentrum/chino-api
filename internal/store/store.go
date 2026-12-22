@@ -629,6 +629,28 @@ func (s *Store) WatchedAtBatch(ctx context.Context, userID string, itemIDs []str
 	return out, rows.Err()
 }
 
+// WatchedIDs is every item the user has marked watched. A nil store or no user
+// is none.
+func (s *Store) WatchedIDs(ctx context.Context, userID string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if s == nil || s.p == nil || userID == "" {
+		return out, nil
+	}
+	rows, err := s.p.Query(ctx, `SELECT item_id FROM watched_history WHERE user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // LastWatchedEpisode picks the most recently updated episode id within a
 // candidate set (typically every episode of a series). Used by
 // /series/{id}/next-episode to find where the user left off when no

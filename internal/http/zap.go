@@ -110,8 +110,9 @@ func (g gate) fillZapFeed(r *http.Request, stream *katalog.Client, body []byte) 
 }
 
 // zapCardsOf is up to n cards of titles the limits of r's person allow, out of
-// chino-stream's packaged ids and not among held, picked at random; with what
-// it found before an error, the error.
+// chino-stream's packaged ids, not among held and not marked watched, picked at
+// random; with what it found before an error, the error. held is the cards the
+// feed already has.
 func (g gate) zapCardsOf(r *http.Request, stream *katalog.Client, bearer string, held map[string]bool, n int) ([]zapCard, error) {
 	ids, err := packagedOf(r, stream)
 	if err != nil {
@@ -121,6 +122,13 @@ func (g gate) zapCardsOf(r *http.Request, stream *katalog.Client, bearer string,
 	if err != nil {
 		return nil, err
 	}
+	// The watched marks are no right of the person's: where they cannot be
+	// read, nothing is left out for them, as in the lists.
+	userID, _ := auth.SubjectFromContext(r.Context())
+	watched, err := g.st.WatchedIDs(r.Context(), userID)
+	if err != nil {
+		logError(r, "the watched titles are not known", err)
+	}
 	rand.Shuffle(len(allowed), func(i, j int) { allowed[i], allowed[j] = allowed[j], allowed[i] })
 	var cards []zapCard
 	looked := 0
@@ -129,7 +137,7 @@ func (g gate) zapCardsOf(r *http.Request, stream *katalog.Client, bearer string,
 		if len(cards) == n || looked == zapLookedMost || looked >= zapLooked && len(held)+len(cards) > 0 {
 			break
 		}
-		if held[id] {
+		if held[id] || watched[id] {
 			continue
 		}
 		looked++

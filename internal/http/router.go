@@ -110,7 +110,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 	// and the libraries: a title they do not allow is 404 there, as one there
 	// is not (ratings.go). A route added here needs a line in libraryRoutes
 	// (libraries_test.go), which says how it is held to them.
-	g := gate{kc: kc}
+	g := gate{kc: kc, st: st}
 	title, item := g.title("id"), g.title("itemId")
 
 	r.Route("/api/v1", func(r chi.Router) {
