@@ -388,7 +388,8 @@ func TestAWriteForAnEpisodeOfAFileIsAWriteForEach(t *testing.T) {
 
 // A katalog-api that names no covers, and one that does not answer, have
 // each write go to the episode it is for alone, as before a file held
-// several episodes: answered 204 all the same, and read back as written.
+// several episodes: answered 204 all the same, and read back as written. A
+// watched mark is so only for a title that was played (6.C28).
 func TestWithoutAnAnswerOfTheFileAWriteIsTheEpisodesAlone(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
@@ -407,13 +408,13 @@ func TestWithoutAnAnswerOfTheFileAWriteIsTheEpisodesAlone(t *testing.T) {
 		if got := positions(t, h, viewer, "s05e15", "s05e16"); got != "s05e15=0 s05e16=600" {
 			t.Errorf("%s, progress: %s", tc.name, got)
 		}
-		if w := do(h, "POST", "/api/v1/me/items/s05e15/watched", viewer); w.Code != http.StatusNoContent {
+		if w := do(h, "POST", "/api/v1/me/items/s05e16/watched", viewer); w.Code != http.StatusNoContent {
 			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body)
 		}
-		if got := watchedOf(t, st, user, "s05e15", "s05e16"); got != "s05e15" {
+		if got := watchedOf(t, st, user, "s05e15", "s05e16"); got != "s05e16" {
 			t.Errorf("%s, watched: %q", tc.name, got)
 		}
-		if err := st.MarkWatched(context.Background(), user, "s05e16"); err != nil {
+		if err := st.MarkWatched(context.Background(), user, "s05e15"); err != nil {
 			t.Fatal(err)
 		}
 		if w := do(h, "DELETE", "/api/v1/me/items/s05e16/watched", viewer); w.Code != http.StatusNoContent {
@@ -421,6 +422,15 @@ func TestWithoutAnAnswerOfTheFileAWriteIsTheEpisodesAlone(t *testing.T) {
 		}
 		if got := watchedOf(t, st, user, "s05e15", "s05e16"); got != "s05e15" {
 			t.Errorf("%s, unwatched: %q", tc.name, got)
+		}
+		// 6.C28: a title never played could be a show: with no answer of
+		// what it is, nothing is written.
+		want := http.StatusNoContent
+		if tc.down {
+			want = http.StatusBadGateway
+		}
+		if w := do(h, "POST", "/api/v1/me/items/s05e17/watched", viewer); w.Code != want {
+			t.Errorf("%s, a title never played: %d %s, want %d", tc.name, w.Code, w.Body, want)
 		}
 	}
 }

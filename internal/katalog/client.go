@@ -508,6 +508,7 @@ func (c *Client) listAt(ctx context.Context, bearer, path, q string, limit, offs
 	for _, u := range raw.Items {
 		out = append(out, u.toItem())
 	}
+	c.servedKinds(ctx, out...)
 	return out, nil
 }
 
@@ -605,6 +606,7 @@ func (c *Client) getItem(ctx context.Context, bearer, id, include string) (*Item
 		return nil, nil
 	}
 	it := u2.toItem()
+	c.servedKinds(ctx, it)
 	return &it, nil
 }
 
@@ -661,6 +663,7 @@ func (c *Client) ListSeriesEpisodes(ctx context.Context, bearer, seriesID string
 	for _, r := range raw.Items {
 		out = append(out, r.toItem())
 	}
+	c.servedKinds(ctx, out...)
 	return out, nil
 }
 
@@ -700,6 +703,7 @@ func (c *Client) ListSimilar(ctx context.Context, bearer, itemID string, limit i
 	for _, r := range raw.Items {
 		out = append(out, r.toItem())
 	}
+	c.servedKinds(ctx, out...)
 	return out, nil
 }
 

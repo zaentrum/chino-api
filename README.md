@@ -900,7 +900,8 @@ list carry it under the catalog's names:
   position, the same watched or unwatched. Reads stay per episode, and each
   has the file's state. Which episodes a file holds chino-api asks the
   catalog, and keeps a minute; when it cannot say, the write is the
-  episode's alone, as before.
+  episode's alone, as before (a watched mark only for a title with a saved
+  position: any other could be a show, and is refused, see below).
 - The next episode after a file is the one after its last episode: `GET
   /api/v1/series/{id}/next-episode`, and the up-next cards of Continue
   Watching, never offer an episode of the file just watched. Continue
@@ -992,6 +993,25 @@ says whether it may offer them. Two routes serve it.
   after today in the zone is refused, 400 `watched_on_in_future`; a value
   that is no day, or `watched_on` sent with `played_ms_ago`, 400
   `watched_on_invalid`; a missing or unknown `tz`, 400 in plain text.
+- A show's id on `POST` and `DELETE /api/v1/me/items/{id}/watched` (6.C28)
+  is for the show and every episode `katalog-api` lists for the caller,
+  specials included, all in one transaction. The show has a mark and never a
+  viewing. A `POST` for a show without its mark gives each episode that has
+  none a mark and a viewing, and leaves a marked episode as it is; one for a
+  show that has its mark is **mark again**: every episode gets a viewing, also
+  one marked by the play that is its latest. `watched_on` and `played_ms_ago`
+  apply to each viewing written. `DELETE` takes the mark off the show and its
+  episodes; the viewings stay. Where `katalog-api` does not say what a title
+  is, the mark or its taking off is written only for a title that has a saved
+  position (no show has one), alone; for any other, and for a show whose
+  episodes it does not list, the answer is 502 and nothing is written. What a
+  title is chino-api keeps for an hour from any answer that showed it (its
+  page, a list, a search), so one shown is marked while the catalog is down.
+  The same `POST` for a show within 10 seconds writes nothing more: a retry
+  after a lost answer. An episode already marked that has a later resume
+  position has its mark moved to that position's time, without a viewing, and
+  leaves Continue Watching. A show marked before this, its mark alone, counts
+  as marked: a `POST` is mark again; its episodes are not filled in otherwise.
 - `GET /api/v1/me/viewings` (16.C29) gives each row of the watch history as
   a title with `watched_at`, and `viewing_id`, the id of that viewing (the
   row's `id` is the title's). `PATCH /api/v1/me/viewings/{viewingId}?tz=ZONE` with

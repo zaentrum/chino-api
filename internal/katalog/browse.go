@@ -28,6 +28,7 @@ func (c *Client) ListPage(ctx context.Context, bearer, kind, q string, limit, of
 	for _, u := range raw.Items {
 		out.Items = append(out.Items, u.toItem())
 	}
+	c.servedKinds(ctx, out.Items...)
 	return out, nil
 }
 
