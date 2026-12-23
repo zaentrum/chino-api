@@ -1321,11 +1321,14 @@ paths:
         has any, so no request per episode is needed. Run k is complete when
         every episode outside the specials (season 0) has at least k
         viewings, and its day is that of the latest of the episodes' k-th
-        viewings, counted from each one's oldest. An episode released after a
-        run was completed does not undo it; the catalog knows an episode's
-        year only, so that holds for an episode of a later year than the
-        run's day that was not watched by then, and an episode of the same
-        year or without a year counts. Episodes are those the catalog lists
+        viewings, counted from each one's oldest. An episode added to the
+        catalog after a run was completed, or released after it, does not
+        undo it: the run asks it only if it had k viewings by then. Added after goes by the time
+        the catalog got the episode; released after by the year, which is all
+        the catalog knows of a release, so by a later year than the run's
+        day. Where the catalog says no date of adding, the year alone
+        decides, and so it does for a run in which an episode that counts was
+        added after the run's end. Episodes are those the catalog lists
         for this viewer. A mark on the series itself counts for nothing.
       security: [{ bearerAuth: [] }]
       parameters:

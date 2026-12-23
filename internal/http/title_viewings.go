@@ -46,11 +46,20 @@ func daysOf(times []time.Time, loc *time.Location) titleViewings {
 // times holds each episode's viewings, oldest first. Specials are left out.
 //
 // Run k is complete once every episode that existed by then has k viewings,
-// and its time is the latest of those k-th viewings. An episode released
-// after a run was completed does not undo it. katalog-api says no release
-// date of an episode, only its year: an episode existed at a time unless its
-// year is later than that time's in loc, and it was not watched by then. One
-// without a year counts for every run.
+// and its time is the latest of those k-th viewings. An episode added to the
+// catalog or released after a run was completed does not undo it: it is asked
+// of the run only if it had k viewings by then. Added after is the instant
+// katalog-api says the episode was added at (AddedAt) being later than the
+// run's, no day and no zone in it. Released after is by the year alone, all
+// katalog-api says of a release: a year later than the run's time has in loc.
+// An episode without the date, or without the year, is not held to be later
+// by it.
+//
+// The date of adding excuses an episode only where every episode counted in
+// the run had itself been added by the run's end. One that was not, a viewing
+// of a title before the date the catalog gives it (a day chosen or moved, a
+// title taken in again, a date written anew), says the dates do not tell what
+// was there, and the year alone decides. A run counts at least one episode.
 func runThroughs(eps []katalog.Item, times map[string][]time.Time, loc *time.Location) []time.Time {
 	regular := make([]katalog.Item, 0, len(eps))
 	for _, e := range eps {
@@ -69,19 +78,29 @@ func runThroughs(eps []katalog.Item, times map[string][]time.Time, loc *time.Loc
 			}
 		}
 		slices.SortFunc(ends, time.Time.Compare)
-		i := slices.IndexFunc(ends, func(end time.Time) bool {
+		// complete reports whether run k is complete at end, with the date of
+		// adding excusing episodes (byAdded) or the year alone.
+		complete := func(end time.Time, byAdded bool) bool {
 			year, counted := end.In(loc).Year(), 0
 			for _, e := range regular {
 				t := times[e.ID]
-				if e.Year != nil && *e.Year > year && (len(t) == 0 || t[0].After(end)) {
-					continue // not out yet
-				}
-				if len(t) < k || t[k-1].After(end) {
+				watched := len(t) >= k && !t[k-1].After(end)
+				added := byAdded && e.AddedAt.After(end)
+				switch {
+				case watched && added:
+					return false // the dates cannot be relied on
+				case watched:
+					counted++
+				case added || (e.Year != nil && *e.Year > year):
+					// not there or not out yet
+				default:
 					return false
 				}
-				counted++
 			}
 			return counted > 0
+		}
+		i := slices.IndexFunc(ends, func(end time.Time) bool {
+			return complete(end, true) || complete(end, false)
 		})
 		if i < 0 {
 			return done

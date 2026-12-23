@@ -144,6 +144,12 @@ type Item struct {
 	// where the file's length is not known.
 	FileDurationMs int64 `json:"file_duration_ms,omitempty"`
 
+	// AddedAt is when the catalog got the episode, as katalog-api says it in
+	// a series' episode list (added_at, 6.C27); zero where it says none, as
+	// an older katalog-api does. chino-api reads it to count a show's
+	// run-throughs and sends it to no app.
+	AddedAt time.Time `json:"-"`
+
 	// MinAge is the age a viewer must be to be served the title (an admin's
 	// rating, else an episode's series', else its certification's); nil
 	// when nothing rates it, and a pointer so 0 survives the round-trip.
@@ -325,6 +331,9 @@ type upstreamItem struct {
 	Covers     []string `json:"covers"`
 	EpisodeEnd *int     `json:"episodeEnd"`
 
+	// Set on a series' episode list alone (Item's AddedAt).
+	AddedAt time.Time `json:"added_at"`
+
 	MinAge               *int   `json:"min_age"`
 	Certification        string `json:"certification"`
 	CertificationCountry string `json:"certification_country"`
@@ -378,6 +387,7 @@ func (u upstreamItem) toItem() Item {
 		Covers:        u.Covers,
 		EpisodeEnd:    u.EpisodeEnd,
 		MinAge:        u.MinAge,
+		AddedAt:       u.AddedAt,
 		PosterURL:     "/api/v1/items/" + u.ID + "/poster",
 		BackdropURL:   "/api/v1/items/" + u.ID + "/backdrop",
 		Genres:        u.Genres,

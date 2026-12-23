@@ -1054,11 +1054,30 @@ watched left out), so one request serves a show's page:
 
 Run k is complete when every episode outside the specials (season 0) has at
 least k viewings; its day is that of the latest of the episodes' k-th
-viewings, counted from each one's oldest. An episode released after a run was
-completed does not undo it. katalog-api says no release date of an episode,
-only its year, so this holds for an episode of a later year than the run's
-day that was not watched by then: one of the same year, or without a year,
-counts for every run. The episodes are those katalog-api lists for the
+viewings, counted from each one's oldest.
+
+An episode added to the catalog after a run was completed, or released after
+it, does not undo it: run k asks such an episode only if it had k viewings by
+then. Both of these make an episode later than a run:
+
+- added after: its `added_at`, which katalog-api sends with a series'
+  episodes, is a later instant than the run's last viewing. No time zone
+  enters. It is the date the catalog holds now, so an episode whose date was
+  written anew counts as added then.
+- released after: katalog-api says no release date of an episode, only its
+  year, so this is a year later than that of the run's day in `tz`.
+
+An episode without `added_at` (an older katalog-api sends none) is held to the
+year alone, and one without a year to the date alone.
+
+The date of adding excuses an episode only where every episode counted in the
+run had itself been added by the run's end. A viewing can be older than the
+date the catalog gives its title (a day chosen or moved, a title taken in
+again, a date written anew); then the dates do not tell what was there, and the
+year alone decides that run. Without this, one old viewing in a show imported
+since would count as a run-through. A run counts at least one episode.
+
+The episodes are those katalog-api lists for the
 viewer. A mark set on a series itself adds nothing. A title the viewer is not
 served is 404.
 
