@@ -21,7 +21,7 @@ func TestAppConfigReportsWhetherFeedbackIsOn(t *testing.T) {
 		{"a-token", true},
 	} {
 		rec := httptest.NewRecorder()
-		appConfig(config.Config{OpenProjectURL: "https://openproject.example", OpenProjectToken: c.token}, false, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		appConfig(config.Config{OpenProjectURL: "https://openproject.example", OpenProjectToken: c.token}, false, nil, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("token %q: status %d", c.token, rec.Code)
 		}
@@ -43,7 +43,7 @@ func TestAppConfigReportsWhetherFeedbackIsOn(t *testing.T) {
 func TestAppConfigReportsWhetherDownloadsAreOn(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		rec := httptest.NewRecorder()
-		appConfig(config.Config{DownloadsEnabled: on, OpenProjectToken: "a-token"}, false, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		appConfig(config.Config{DownloadsEnabled: on, OpenProjectToken: "a-token"}, false, nil, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("downloads %v: status %d", on, rec.Code)
 		}
@@ -68,7 +68,7 @@ func TestAppConfigReportsWhetherDownloadsAreOn(t *testing.T) {
 func TestRC19C4AppConfigSaysWhetherTheAddonsAddToTheApps(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		rec := httptest.NewRecorder()
-		appConfig(config.Config{ExtensionsEnabled: on, DownloadsEnabled: true}, false, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		appConfig(config.Config{ExtensionsEnabled: on, DownloadsEnabled: true}, false, nil, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 		var doc struct {
 			Features map[string]bool `json:"features"`
 		}
@@ -92,7 +92,7 @@ func TestRC19C4AppConfigSaysWhetherTheAddonsAddToTheApps(t *testing.T) {
 func Test3C21AppConfigNamesThePhoneAppsRedirectURIs(t *testing.T) {
 	answer := func(uris []string) map[string]json.RawMessage {
 		rec := httptest.NewRecorder()
-		appConfig(config.Config{OIDCClientIDMobile: "chino-mobile", OIDCRedirectURIsMobile: uris}, false, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		appConfig(config.Config{OIDCClientIDMobile: "chino-mobile", OIDCRedirectURIsMobile: uris}, false, nil, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("%v: %d %v", uris, rec.Code, err)

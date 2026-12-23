@@ -881,8 +881,21 @@ paths:
           schema: { type: number }
         - in: query
           name: sort
-          schema: { type: string, enum: [title, newest, rating, year] }
-          description: title (the default), newest added, rating or year, both highest first.
+          schema: { type: string, enum: [title, newest, rating, year, watched_by_me, watched_here] }
+          description: >
+            title (the default), newest added, rating or year, both highest
+            first. watched_by_me and watched_here, the most watched by the
+            caller's viewings or by those of all accounts together, of
+            type=movie and type=series, where GET /api/config says
+            features.most_watched; each item then has times_watched. A movie
+            ranks by its viewings. A series ranks by the viewings of its
+            episodes divided by the number of its episodes, to one decimal,
+            specials (season 0) left out of both, as is every episode the
+            caller may not see. The most comes first, never watched last, ties
+            by title; series with the same number are tied, and one whose
+            number is 0 but that was watched comes before those never watched.
+            For another type, or behind an older catalog service, the list is
+            in title order and no item has times_watched.
         - in: query
           name: q
           schema: { type: string }
@@ -895,7 +908,9 @@ paths:
           schema: { type: boolean }
           description: >
             Leaves out what the viewer has finished and fills the page from the
-            titles after it. The answer then has no total.
+            titles after it. The answer then has no total. With sort
+            watched_by_me or watched_here, the titles the caller marked watched
+            are left out of the ranked list, and offset counts in what is left.
         - in: query
           name: limit
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
@@ -3250,7 +3265,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, feedback, downloads, watchlist_kinds, home_rows, language, extensions]
+          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, extensions]
           properties:
             browse_filters:
               type: boolean
@@ -3262,6 +3277,13 @@ components:
                 says what it last answered, false before the first answer.
                 False or missing, an older server: a client keeps to one genre
                 and no title search.
+            most_watched:
+              type: boolean
+              description: >-
+                GET /api/v1/items takes sort=watched_by_me and watched_here and
+                answers times_watched: true on a server with a database and
+                sign-in on whose catalog service ranks by them, asked as for
+                browse_filters. False or missing, a client offers neither sort.
             feedback:
               type: boolean
               description: >-
@@ -3448,6 +3470,13 @@ components:
       type: object
       description: The fields a detail page uses; others are omitted here.
       properties:
+        times_watched:
+          type: number
+          description: >
+            On GET /v1/items with sort=watched_by_me or watched_here alone, on
+            every item, 0 included: the number the title is ranked by. A
+            movie's viewings (a whole number), a series' viewings per episode
+            (one decimal at most: 1.5, 3, 0).
         id: { type: string }
         type: { type: string }
         title: { type: string }

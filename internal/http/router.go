@@ -70,7 +70,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 	// features.watchlist_kinds holds with a database and sign-in on, where
 	// the account keeps its settings.
 	// features.browse_filters is katalog-api's to say (katalog.BrowseFilters).
-	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters))
+	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters, catalog.MostWatched))
 
 	// What an admin does here from a terminal, declared to the zae command
 	// line: metadata, read in the cluster without a sign-in (capability.go).
@@ -667,6 +667,21 @@ func listItems(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 		// rail capped at 20 against a mostly-unwatched library resolves in
 		// one katalog round-trip.
 		unwatched := r.URL.Query().Get("unwatched") == "true" && userID != ""
+		// Most watched (5.C23), of movies and series: katalog-api ranks by the
+		// viewings sent to it. Without a database none is kept.
+		if sort := r.URL.Query().Get("sort"); (sort == sortWatchedByMe || sort == sortWatchedHere) && st != nil {
+			kind := ""
+			switch typ {
+			case "series":
+				kind = "series"
+			case "episode", "album":
+			default:
+				kind = "movies"
+			}
+			if kind != "" && listMostWatched(w, r, st, kc, sort, userID, kind, limit, offset, extra, unwatched) {
+				return
+			}
+		}
 		var (
 			items []katalog.Item
 			err   error

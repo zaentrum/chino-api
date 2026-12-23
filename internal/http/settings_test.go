@@ -252,7 +252,7 @@ func Test16C25OpenAPIDocumentsTheConfig(t *testing.T) {
 	}
 	var answer map[string]json.RawMessage
 	w := httptest.NewRecorder()
-	appConfig(config.Config{OIDCRedirectURIsMobile: []string{"org.example.app:/oauth/callback"}}, false, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	appConfig(config.Config{OIDCRedirectURIsMobile: []string{"org.example.app:/oauth/callback"}}, false, nil, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func Test8C18AppConfigSaysWhetherListsComeByKind(t *testing.T) {
 	for _, keeps := range []bool{true, false} {
 		for _, signIn := range []bool{true, false} {
 			w := httptest.NewRecorder()
-			appConfig(config.Config{OpenProjectToken: "a-token", OIDCEnabled: signIn}, keeps, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+			appConfig(config.Config{OpenProjectToken: "a-token", OIDCEnabled: signIn}, keeps, nil, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 			f := featuresOf(t, w)
 			if got, ok := f["watchlist_kinds"]; !ok || got != (keeps && signIn) {
 				t.Errorf("keeps settings %v, sign-in %v: features.watchlist_kinds = %v (present %v)", keeps, signIn, got, ok)
@@ -560,7 +560,7 @@ func Test16C28AppConfigSaysWhetherTheAccountKeepsHomeRows(t *testing.T) {
 	for _, keeps := range []bool{true, false} {
 		for _, signIn := range []bool{true, false} {
 			w := httptest.NewRecorder()
-			appConfig(config.Config{OIDCEnabled: signIn}, keeps, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+			appConfig(config.Config{OIDCEnabled: signIn}, keeps, nil, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 			if got, ok := featuresOf(t, w)["home_rows"]; !ok || got != (keeps && signIn) {
 				t.Errorf("keeps settings %v, sign-in %v: features.home_rows = %v (present %v)", keeps, signIn, got, ok)
 			}
