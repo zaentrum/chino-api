@@ -149,5 +149,6 @@ func (c *Client) GetPerson(ctx context.Context, bearer, id string, limit int, la
 	for _, it := range raw.Items {
 		pd.Items = append(pd.Items, it.toItem())
 	}
+	c.servedKinds(ctx, pd.Items...)
 	return &pd, nil
 }

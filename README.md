@@ -1004,7 +1004,14 @@ says whether it may offer them. Two routes serve it.
   episodes; the viewings stay. Where `katalog-api` does not say what a title
   is, the mark or its taking off is written only for a title that has a saved
   position (no show has one), alone; for any other, and for a show whose
-  episodes it does not list, the answer is 502 and nothing is written.
+  episodes it does not list, the answer is 502 and nothing is written. What a
+  title is chino-api keeps for an hour from any answer that showed it (its
+  page, a list, a search), so one shown is marked while the catalog is down.
+  The same `POST` for a show within 10 seconds writes nothing more: a retry
+  after a lost answer. An episode already marked that has a later resume
+  position has its mark moved to that position's time, without a viewing, and
+  leaves Continue Watching. A show marked before this, its mark alone, counts
+  as marked: a `POST` is mark again; its episodes are not filled in otherwise.
 - `GET /api/v1/me/viewings` (16.C29) gives each row of the watch history as
   a title with `watched_at`, and `viewing_id`, the id of that viewing (the
   row's `id` is the title's). `PATCH /api/v1/me/viewings/{viewingId}?tz=ZONE` with

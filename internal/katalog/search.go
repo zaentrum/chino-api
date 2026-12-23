@@ -97,6 +97,7 @@ func (c *Client) Search(ctx context.Context, bearer string, opts SearchOpts) (Se
 		}
 		out.Items = append(out.Items, it)
 	}
+	c.servedKinds(ctx, out.Items...)
 	for _, p := range raw.People {
 		out.People = append(out.People, p.withProfileURL())
 	}

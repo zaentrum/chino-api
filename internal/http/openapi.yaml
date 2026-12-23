@@ -1246,6 +1246,7 @@ paths:
         viewing. A show without its mark: each unmarked episode gets a mark
         and a viewing, a marked one is left as it is. A show with its mark is
         marked again: every episode gets a viewing.
+        The same request for a show within 10 seconds writes nothing more.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path

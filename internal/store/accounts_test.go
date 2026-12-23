@@ -34,7 +34,7 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 			"started_at", "state", "user_id", "user_name"},
 		"playback_progress": {"duration_sec", "item_id", "position_sec", "updated_at", "user_id"},
 		"viewings":          {"id", "item_id", "user_id", "watched_at"},
-		"watched_history":   {"item_id", "user_id", "watched_at"},
+		"watched_history":   {"item_id", "show_asked", "show_asked_at", "user_id", "watched_at"},
 		"watchlist":         {"added_at", "item_id", "user_id"},
 		"watchlist_items":   {"added_at", "item_id", "list_id"},
 		"watchlists":        {"created_at", "id", "is_default", "name", "user_id"},

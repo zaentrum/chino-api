@@ -156,6 +156,7 @@ func Test6C28MarkAgainAddsToPlayedEpisodes(t *testing.T) {
 	}
 	for i, want := range []string{"show=0* s01e01=1* s01e02=1*", "show=0* s01e01=2* s01e02=2*"} {
 		markShow(t, h, "POST", user, "", http.StatusNoContent)
+		ageShowMarks(t, dsn)
 		if got := showKept(t, dsn, "v1", "show", "s01e01", "s01e02"); got != want {
 			t.Errorf("plain mark %d: %s, want %s", i+1, got, want)
 		}
@@ -364,5 +365,155 @@ func Test6C28AMarkedShowLeavesContinueWatching(t *testing.T) {
 	w := do(h, "GET", "/api/v1/series/show/episodes", user)
 	if n := strings.Count(w.Body.String(), `"watched_at"`); n != 2 {
 		t.Errorf("watched episodes: %d, %s", n, w.Body)
+	}
+}
+
+// ageShowMarks makes every show's mark a minute older as a request, so that
+// the next one is not taken for its retry.
+func ageShowMarks(t *testing.T, dsn string) {
+	t.Helper()
+	dbExec(t, dsn, `UPDATE watched_history SET show_asked_at = show_asked_at - interval '1 minute'`)
+}
+
+func dbExec(t *testing.T, dsn, sql string, args ...any) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 6.C28: the same mark of a show again within seconds, a retry after a lost
+// answer, adds no viewing; another day, or the same later, is mark again.
+func Test6C28ARetriedMarkAddsNothing(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, newShowCatalog(t, nil, "S01E01", "S01E02").URL, st)
+	user := bearerWith(t, is, "v1", nil)
+	kept := func() string { return showKept(t, dsn, "v1", "show", "s01e01", "s01e02") }
+	once, twice := "show=0* s01e01=1* s01e02=1*", "show=0* s01e01=2* s01e02=2*"
+
+	for _, day := range []string{"", "2026-06-15"} {
+		dbExec(t, dsn, `DELETE FROM watched_history`)
+		dbExec(t, dsn, `DELETE FROM viewings`)
+		markShow(t, h, "POST", user, day, http.StatusNoContent)
+		markShow(t, h, "POST", user, day, http.StatusNoContent)
+		if got := kept(); got != once {
+			t.Errorf("%q retried: %s, want %s", day, got, once)
+		}
+		ageShowMarks(t, dsn)
+		markShow(t, h, "POST", user, day, http.StatusNoContent)
+		markShow(t, h, "POST", user, day, http.StatusNoContent)
+		if got := kept(); got != twice {
+			t.Errorf("%q marked again and retried: %s, want %s", day, got, twice)
+		}
+	}
+	markShow(t, h, "POST", user, "2026-01-10", http.StatusNoContent)
+	if got, want := kept(), "show=0* s01e01=3* s01e02=3*"; got != want {
+		t.Errorf("another day at once: %s, want %s", got, want)
+	}
+}
+
+// 6.C28: an episode already marked and since started again leaves Continue
+// Watching with its show's mark, whatever the day, and gets no viewing.
+func Test6C28ARewatchedEpisodeLeavesContinueWatching(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, newShowCatalog(t, nil, "S01E01").URL, st)
+	user := bearerWith(t, is, "v1", nil)
+	if err := st.MarkWatched(context.Background(), "v1", "s01e01"); err != nil {
+		t.Fatal(err)
+	}
+	if w := send(h, "POST", "/api/v1/items/s01e01/progress", user, `{"position_sec":600,"duration_sec":1300}`); w.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/api/v1/me/continue-watching", user); !strings.Contains(w.Body.String(), `"s01e01"`) {
+		t.Fatalf("before: %s", w.Body)
+	}
+	markShow(t, h, "POST", user, "2026-06-15", http.StatusNoContent)
+	if w := do(h, "GET", "/api/v1/me/continue-watching", user); strings.Contains(w.Body.String(), `"s01e01"`) {
+		t.Errorf("after: %s", w.Body)
+	}
+	if got, want := showKept(t, dsn, "v1", "show", "s01e01"), "show=0* s01e01=1*"; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+}
+
+// 6.C28: a show marked before its episodes were (its mark alone) is a marked
+// show: marking it is mark again, a viewing for every episode, and taking the
+// mark off takes its own. Nothing is added to it until then.
+func Test6C28AShowMarkedAloneBeforeIsMarkedAgain(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, newShowCatalog(t, nil, "S01E01", "S01E02").URL, st)
+	user := bearerWith(t, is, "v1", nil)
+	kept := func() string { return showKept(t, dsn, "v1", "show", "s01e01", "s01e02") }
+	if err := st.MarkWatched(context.Background(), "v1", "show"); err != nil {
+		t.Fatal(err)
+	}
+	dbExec(t, dsn, `DELETE FROM viewings`) // as the mark of a show has none
+	if got, want := kept(), "show=0* s01e01=0 s01e02=0"; got != want {
+		t.Fatalf("before: %s, want %s", got, want)
+	}
+	markShow(t, h, "POST", user, "", http.StatusNoContent)
+	if got, want := kept(), "show=0* s01e01=1* s01e02=1*"; got != want {
+		t.Errorf("marked: %s, want %s", got, want)
+	}
+	markShow(t, h, "DELETE", user, "", http.StatusNoContent)
+	if got, want := kept(), "show=0 s01e01=1 s01e02=1"; got != want {
+		t.Errorf("taken off: %s, want %s", got, want)
+	}
+}
+
+// 6.C28: a movie never played that the viewer was shown, by its page or in a
+// list, is marked and unmarked while katalog-api does not answer; a show so
+// shown is refused, as its episodes are not known.
+func Test6C28AShownMovieIsMarkedWhileTheCatalogIsDown(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	var down atomic.Bool
+	kat := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case down.Load():
+			http.Error(w, "down", http.StatusServiceUnavailable)
+		case r.URL.Path == "/api/v1/items/m1":
+			_, _ = io.WriteString(w, `{"id":"m1","type":"movie","title":"Film"}`)
+		case r.URL.Path == "/api/v1/items", r.URL.Path == "/api/v1/movies":
+			_, _ = io.WriteString(w, `{"items":[{"id":"m2","type":"movie","title":"Film"},{"id":"show","type":"series","title":"Series"}],"total":2}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	h := filesRouter(t, is, kat.URL, st)
+	user := bearerWith(t, is, "v1", nil)
+	for _, path := range []string{"/api/v1/items/m1", "/api/v1/items"} {
+		if w := do(h, "GET", path, user); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	down.Store(true)
+	for _, id := range []string{"m1", "m2"} {
+		if w := do(h, "POST", "/api/v1/me/items/"+id+"/watched", user); w.Code != http.StatusNoContent {
+			t.Fatalf("POST %s: %d %s", id, w.Code, w.Body)
+		}
+		if got := showKept(t, dsn, "v1", id); got != id+"=1*" {
+			t.Errorf("POST: %s", got)
+		}
+		if w := do(h, "DELETE", "/api/v1/me/items/"+id+"/watched", user); w.Code != http.StatusNoContent {
+			t.Fatalf("DELETE %s: %d %s", id, w.Code, w.Body)
+		}
+		if got := showKept(t, dsn, "v1", id); got != id+"=1" {
+			t.Errorf("DELETE: %s", got)
+		}
+	}
+	markShow(t, h, "POST", user, "", http.StatusBadGateway)
+	if got := showKept(t, dsn, "v1", "show"); got != "show=0" {
+		t.Errorf("a show: %s", got)
 	}
 }

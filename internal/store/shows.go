@@ -13,6 +13,11 @@ import (
 // same for a mark and for "mark again" (16.C30): a show that already has its
 // mark is marked again.
 
+// showRetry is how long the same mark of a show, asked again, is a retry and
+// writes nothing: without it, a request repeated after a lost answer would
+// mark every episode again.
+const showRetry = "10 seconds"
+
 // MarkTime is when a show's mark says it was watched: On, the noon of a day
 // the viewer chose (as MarkWatchedOn's at); else Ago before now (as
 // MarkWatchedPlayed's); else, both nil, now.
@@ -32,6 +37,19 @@ func (t MarkTime) sql() (string, []any) {
 	return "now()", nil
 }
 
+// asked names what t asks for, the same for a retry of the request: the age
+// of a mark kept without a connection is counted anew each time, so it is not
+// part of it.
+func (t MarkTime) asked() string {
+	switch {
+	case t.On != nil:
+		return "on " + t.On.UTC().Format(time.RFC3339)
+	case t.Ago != nil:
+		return "ago"
+	}
+	return "now"
+}
+
 // lockShow serialises, within a transaction, the writes of userID's mark of
 // the show: a mark and an unmark at once must not leave the show marked and
 // its episodes not.
@@ -47,7 +65,10 @@ func lockShow(ctx context.Context, tx pgx.Tx, userID, showID string) error {
 // an episode already marked is left as it is. A show with its mark is marked
 // again: every episode gets a viewing at at, one whose mark is of the play it
 // already holds too (unlike addViewings), as the viewer asked for another. A
-// mark never moves back.
+// mark never moves back. The mark of an episode already marked that has a
+// later resume position moves to that position's time, with no viewing, so
+// that it leaves Continue Watching (ListContinueWatching). The same request
+// again within showRetry writes nothing.
 func (s *Store) MarkShowWatched(ctx context.Context, userID, showID string, episodeIDs []string, at MarkTime) error {
 	episodeIDs = distinct(episodeIDs)
 	slices.Sort(episodeIDs) // one order of rows for every write of many
@@ -62,10 +83,25 @@ func (s *Store) MarkShowWatched(ctx context.Context, userID, showID string, epis
 		if err := lockRows(ctx, tx, userID, episodeIDs); err != nil {
 			return err
 		}
-		var again bool
+		var again, retry bool
 		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM watched_history WHERE user_id = $1 AND item_id = $2)`,
-			userID, showID).Scan(&again); err != nil {
+			`SELECT count(*) > 0,
+			        COALESCE(bool_or(show_asked = $3 AND show_asked_at > now() - interval '`+showRetry+`'), false)
+			   FROM watched_history WHERE user_id = $1 AND item_id = $2`,
+			userID, showID, at.asked()).Scan(&again, &retry); err != nil {
+			return err
+		}
+		if retry {
+			return nil
+		}
+		// Before the marks are written: these rows are the marked ones.
+		if _, err := tx.Exec(ctx,
+			`UPDATE watched_history w SET watched_at = p.updated_at
+			   FROM playback_progress p
+			  WHERE w.user_id = $1 AND w.item_id = ANY($2::text[])
+			    AND p.user_id = w.user_id AND p.item_id = w.item_id
+			    AND p.position_sec > $3 AND w.watched_at < p.updated_at`,
+			userID, episodeIDs, MinResumeSec); err != nil {
 			return err
 		}
 		marked := episodeIDs
@@ -93,6 +129,12 @@ func (s *Store) MarkShowWatched(ctx context.Context, userID, showID string, epis
 			 ON CONFLICT (user_id, item_id) DO UPDATE
 			   SET watched_at = GREATEST(w.watched_at, EXCLUDED.watched_at)`,
 			append([]any{userID, append([]string{showID}, marked...)}, arg...)...); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE watched_history SET show_asked = $3, show_asked_at = now()
+			  WHERE user_id = $1 AND item_id = $2`,
+			userID, showID, at.asked()); err != nil {
 			return err
 		}
 		if at.On != nil {

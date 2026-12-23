@@ -325,6 +325,26 @@ func (c *Client) kindSlotsOf() chan struct{} {
 	return c.kindSlots
 }
 
+// servedKinds keeps the kind of each of items, which katalog-api has just
+// served the viewer of ctx, as Kinds keeps an answer: a title a viewer was
+// shown is known for kindTTL, also while katalog-api does not answer (the
+// watched mark asks what a title is, 6.C28).
+func (c *Client) servedKinds(ctx context.Context, items ...Item) {
+	key, now := auth.LimitsFromContext(ctx).Key()+"|", c.clock()
+	c.visible.mu.Lock()
+	defer c.visible.mu.Unlock()
+	if c.visible.kind == nil {
+		c.visible.kind = map[string]answer{}
+	}
+	for _, it := range items {
+		if it.ID == "" || it.Type == "" {
+			continue
+		}
+		keep(c.visible.kind, key+it.ID, answer{item: it.Type, until: now.Add(kindTTL)}, now)
+		delete(c.visible.kindFailed, key+it.ID)
+	}
+}
+
 // clock is the time the answers of Kinds are kept by: c.now where it is set,
 // else the time.
 func (c *Client) clock() time.Time {
