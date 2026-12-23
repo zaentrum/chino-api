@@ -7,13 +7,14 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/katalog"
 	"github.com/zaentrum/chino-api/internal/store"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // 16.C32: the watch history's most watched, of the account's viewings alone:
@@ -287,12 +288,14 @@ func rankedShows(ctx context.Context, kc *katalog.Client, lists *episodeLists, b
 }
 
 // mergeRanked is the movies and the shows, each already in order, as one list:
-// the higher number first, and of equal numbers the earlier title. It is
-// never nil.
+// the higher number first, and of equal numbers the earlier title, compared as
+// the catalog's database collates titles (by letters before accents and case),
+// not by their bytes. It is never nil.
 func mergeRanked(movies, shows []mostWatchedRow) []mostWatchedRow {
 	out := make([]mostWatchedRow, 0, len(movies)+len(shows))
+	titles := collate.New(language.Und) // not safe to share between requests
 	for len(movies) > 0 && len(shows) > 0 {
-		if rankedBefore(shows[0], movies[0]) {
+		if rankedBefore(titles, shows[0], movies[0]) {
 			out, shows = append(out, shows[0]), shows[1:]
 		} else {
 			out, movies = append(out, movies[0]), movies[1:]
@@ -301,7 +304,7 @@ func mergeRanked(movies, shows []mostWatchedRow) []mostWatchedRow {
 	return append(append(out, movies...), shows...)
 }
 
-func rankedBefore(a, b mostWatchedRow) bool {
+func rankedBefore(titles *collate.Collator, a, b mostWatchedRow) bool {
 	number := func(r mostWatchedRow) float64 {
 		if r.TimesWatched == nil {
 			return 0
@@ -310,12 +313,12 @@ func rankedBefore(a, b mostWatchedRow) bool {
 	}
 	title := func(r mostWatchedRow) string {
 		if r.SortTitle != "" {
-			return strings.ToLower(r.SortTitle)
+			return r.SortTitle
 		}
-		return strings.ToLower(r.Title)
+		return r.Title
 	}
 	if x, y := number(a), number(b); x != y {
 		return x > y
 	}
-	return title(a) < title(b)
+	return titles.CompareString(title(a), title(b)) < 0
 }

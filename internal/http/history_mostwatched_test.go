@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zaentrum/chino-api/internal/katalog"
 )
 
 // historyCatalog is a katalog-api that ranks as 5.C23's: movies m1, m2 (Ant,
@@ -365,5 +367,23 @@ func Test16C32MostWatchedIs502WhereTheCatalogFails(t *testing.T) {
 		if w.Code != http.StatusBadGateway {
 			t.Errorf("%s fails: %d %s", part, w.Code, w.Body)
 		}
+	}
+}
+
+// 16.C32: movies and shows of one number go by title as a title sort orders
+// them: an accented letter beside its letter, and case no matter.
+func Test16C32MostWatchedTiesCollateAccentedTitles(t *testing.T) {
+	once := 1.0
+	row := func(title string) mostWatchedRow {
+		return mostWatchedRow{Item: katalog.Item{Title: title, TimesWatched: &once}}
+	}
+	var got []string
+	for _, r := range mergeRanked(
+		[]mostWatchedRow{row("apfel"), row("Élan"), row("Zug")},
+		[]mostWatchedRow{row("Ärmel"), row("eben"), row("Über")}) {
+		got = append(got, r.Title)
+	}
+	if want := "apfel Ärmel eben Élan Über Zug"; strings.Join(got, " ") != want {
+		t.Errorf("%q, want %q", strings.Join(got, " "), want)
 	}
 }
