@@ -43,7 +43,8 @@ database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
 count of accounts that are gone and the deletion of one's data, the
-connections' time zone, watch counts, the most watched sorts: 295 of the 587)
+connections' time zone, watch counts, the most watched sorts, the most watched
+history: 301 of the 594)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -155,6 +156,9 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
 - The most watched sorts (`Test5C23…`): katalog-api is a fake that takes the
   POST or answers it 405; no test runs a real one behind chino-api, and none
   times a ranking.
+- The most watched history (`Test16C32…`): katalog-api is a fake that ranks
+  as its 5.C23 does, never a real one; no test times it over a long history or
+  a ranking of more than one page.
 - The process's start (`cmd/server`) has no test, the hourly sweeps it starts
   among it, of the cast passes and sessions (`store.SweepCast` itself has
   one) and of the play sessions (`store.SweepPlaySessions` has one).

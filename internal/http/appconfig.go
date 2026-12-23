@@ -72,15 +72,21 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 			// (change 5.C23); true where the katalog-api behind this server
 			// ranks by them and the server keeps viewings (a database, sign-in
 			// on), and a client offers the two sorts only then.
+			// history_most_watched: GET /api/v1/me/viewings/most-watched
+			// ranks the watch history (change 16.C32), true where
+			// most_watched is, as it counts by the same ranking; a client
+			// offers the choice most watched only then. An older server has
+			// no such field.
 			"features": map[string]bool{
-				"browse_filters":  browseFilters != nil && browseFilters(),
-				"most_watched":    keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
-				"feedback":        feedbackEnabled(cfg),
-				"downloads":       cfg.DownloadsEnabled,
-				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,
-				"home_rows":       keepsSettings && cfg.OIDCEnabled,
-				"language":        keepsSettings && cfg.OIDCEnabled,
-				"extensions":      cfg.ExtensionsEnabled,
+				"browse_filters":       browseFilters != nil && browseFilters(),
+				"most_watched":         keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
+				"history_most_watched": keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
+				"feedback":             feedbackEnabled(cfg),
+				"downloads":            cfg.DownloadsEnabled,
+				"watchlist_kinds":      keepsSettings && cfg.OIDCEnabled,
+				"home_rows":            keepsSettings && cfg.OIDCEnabled,
+				"language":             keepsSettings && cfg.OIDCEnabled,
+				"extensions":           cfg.ExtensionsEnabled,
 			},
 		}
 		// The redirect URIs registered for the phone app's client (3.C21): an

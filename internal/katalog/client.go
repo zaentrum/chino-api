@@ -188,6 +188,10 @@ type Item struct {
 	// is ranked by. A pointer, so 0 is sent.
 	TimesWatched *float64 `json:"times_watched,omitempty"`
 
+	// SortTitle is katalog-api's title to order by, where it has one; it is
+	// not sent on (16.C32 orders movies and shows of one number by it).
+	SortTitle string `json:"-"`
+
 	// Match and Series are set on a search's titles only (Search): how the
 	// title matched the query (exact, prefix, words, alternative, similar,
 	// plot), and an episode's series, as katalog-api sends them, with the
@@ -383,6 +387,7 @@ func (u upstreamItem) toItem() Item {
 		ID:            u.ID,
 		Type:          u.Type,
 		Title:         u.Title,
+		SortTitle:     u.SortTitle,
 		Year:          u.Year,
 		Rating:        u.Rating,
 		Description:   u.Description,

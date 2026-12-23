@@ -37,6 +37,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/people/{id}/profile` | bearer JWT or stream token | a person's portrait (`profile_url`) |
 | `GET /api/v1/me/continue-watching` | bearer JWT | resume list |
 | `GET /api/v1/me/items/{id}/viewings?tz=` | bearer JWT | how many times a title was watched, and on which days; a series' full run-throughs and its episodes' viewings ([below](#watch-counts)) |
+| `GET /api/v1/me/viewings/most-watched?period=&kind=&tz=` | bearer JWT | the watch history's titles by how often the caller watched each ([below](#most-watched-history)) |
 | `POST /api/v1/me/available` | bearer JWT | which of the titles a client keeps the viewer may watch now, in one request ([below](#downloads)) |
 | `GET /api/v1/me/settings` · `PATCH /api/v1/me/settings` | bearer JWT | the settings the account keeps ([below](#the-accounts-settings)) |
 | `PUT /api/v1/me/lock` · `POST /api/v1/me/lock/check` | bearer JWT | the code that guards the account on a device several accounts share: set, changed or removed, and checked ([below](#the-account-lock)) |
@@ -123,6 +124,34 @@ with a `POST` of the list; `katalog-api` filters, ranks and pages. Every such
 request counts anew, so a page is never stale, and a viewing made between two
 pages can move a title from one to the other. It reads all viewings of the
 account, or of all accounts for `watched_here`, for each page.
+
+### Most watched history
+
+`GET /api/v1/me/viewings/most-watched?period=&kind=&tz=&limit=&offset=`
+(16.C32) lists each title the caller watched in a period once, by its number
+of viewings, the most first, ties by title.
+
+- `period`: `this_year`, `last_year` or `all_time` (the default). `tz`, the
+  viewer's IANA time zone, is required: years and days are its.
+- `kind`: `all` (the default), `movies` or `shows`.
+- `limit` (60, at most 200) and `offset` page the list.
+- The answer is `{"count": n, "items": [...]}`: `count` is the number of titles
+  across all pages. Each item is a title as the lists give it, with
+  `times_watched` and `last_watched_at`, its last viewing in the period.
+- A show is one entry, its `times_watched` that of `sort=watched_by_me` for the
+  period ([above](#most-watched)). Specials count neither for the number nor
+  for `last_watched_at`; a show of which only specials were watched is not
+  listed, and one whose number rounds to `0` is.
+- Titles the caller may not see are neither listed nor counted.
+- `GET /api/config` says `features.history_most_watched` where
+  `features.most_watched` is true. An older server has no such field (and
+  answers the route `405`): an app then offers the watch history by date alone.
+  Behind an older `katalog-api` the route answers `501`; where `katalog-api`
+  fails, `502`.
+
+Every request ranks anew: it reads the period's viewings, asks `katalog-api`
+for its ranking and, where a viewing is no movie's, the episode lists of the
+shows, which are kept for a minute for viewers of the same limits.
 
 ### Parental controls
 
