@@ -1184,6 +1184,49 @@ paths:
           description: No bearer, or one that is not valid
         "502":
           description: The catalog failed for a title, so that the month cannot be counted or listed whole
+  /v1/me/viewings/most-watched:
+    get:
+      summary: The watch history's titles by how often each was watched
+      description: >-
+        This account's viewings in period alone, each title once, the most
+        first and ties by title (16.C32). A movie's times_watched is its
+        viewings. A show is one entry: its episodes' viewings in the period
+        divided by its number of episodes, specials (season 0) left out of
+        both, to one decimal, as sort=watched_by_me of GET /v1/items counts; a
+        show of which only specials were watched is not listed. Titles the
+        caller may not see are neither listed nor counted. Offered where
+        GET /config says features.history_most_watched.
+      parameters:
+        - { name: period, in: query, schema: { type: string, enum: [this_year, last_year, all_time], default: all_time } }
+        - { name: kind, in: query, schema: { type: string, enum: [all, movies, shows], default: all } }
+        - name: tz
+          in: query
+          required: true
+          description: The viewer's IANA time zone, for the years and the days
+          schema: { type: string }
+        - { name: limit, in: query, schema: { type: integer, default: 60, minimum: 1, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0, minimum: 0 } }
+      responses:
+        "200":
+          description: >-
+            count, the number of titles across all pages, and items, each a
+            title as the lists give it with times_watched and last_watched_at,
+            its last viewing in the period (RFC 3339 in tz; for a show, of an
+            episode that is no special). Empty, items is [].
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, items]
+                properties:
+                  count: { type: integer }
+                  items:
+                    type: array
+                    items: { type: object }
+        "400": { description: "period, kind or tz is not one of the above, or tz is missing" }
+        "401": { description: No signed-in person }
+        "501": { description: The catalog service behind this server ranks no list }
+        "502": { description: The catalog service did not answer }
   /v1/me/viewings/{viewingId}:
     patch:
       summary: Move a viewing to another day
@@ -3265,7 +3308,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, extensions]
+          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, extensions, history_most_watched]
           properties:
             browse_filters:
               type: boolean
@@ -3284,6 +3327,12 @@ components:
                 answers times_watched: true on a server with a database and
                 sign-in on whose catalog service ranks by them, asked as for
                 browse_filters. False or missing, a client offers neither sort.
+            history_most_watched:
+              type: boolean
+              description: >-
+                GET /api/v1/me/viewings/most-watched ranks the watch history:
+                true where most_watched is. False, or missing as on an older
+                server, a client leaves the choice most watched out.
             feedback:
               type: boolean
               description: >-

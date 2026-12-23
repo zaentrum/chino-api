@@ -187,6 +187,9 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// The watch history by month and a month's viewings (16.C29).
 			r.Get("/me/viewings/months", listViewingMonths(st, kc))
 			r.Get("/me/viewings", listViewings(st, kc))
+			// The titles of the history by how often each was watched
+			// (16.C32).
+			r.Get("/me/viewings/most-watched", listMostWatchedHistory(st, kc))
 			// A viewing moved to another day or deleted (16.C31).
 			r.Patch("/me/viewings/{viewingId}", patchViewing(st))
 			r.Delete("/me/viewings/{viewingId}", deleteViewing(st))
