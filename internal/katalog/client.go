@@ -331,10 +331,10 @@ type upstreamItem struct {
 	EpisodeNumber *int    `json:"episode_number"`
 	ParentID      string  `json:"parent_id"`
 
-	// Set on the episodes of one file that holds several (Item's CoveredBy,
-	// Covers and EpisodeEnd); absent on every other item.
 	TimesWatched *float64 `json:"times_watched"`
 
+	// Set on the episodes of one file that holds several (Item's CoveredBy,
+	// Covers and EpisodeEnd); absent on every other item.
 	CoveredBy  string   `json:"coveredBy"`
 	Covers     []string `json:"covers"`
 	EpisodeEnd *int     `json:"episodeEnd"`
