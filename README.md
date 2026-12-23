@@ -150,7 +150,8 @@ of viewings, the most first, ties by title.
   fails, `502`.
 
 Every request ranks anew: it reads the period's viewings, asks `katalog-api`
-for its ranking and, for shows, the episode list of each show listed.
+for its ranking and, where a viewing is no movie's, the episode lists of the
+shows, which are kept for a minute for viewers of the same limits.
 
 ### Parental controls
 

@@ -3,7 +3,7 @@ package http
 import (
 	"context"
 	"errors"
-	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -37,7 +37,52 @@ const (
 	rankingPage = 200
 	// showsAtOnce is how many shows' episodes are asked at a time.
 	showsAtOnce = 6
+
+	// episodesTTL is how long a show's episode list is kept, so that the pages
+	// of a list, and requests close together, do not ask for it again, and
+	// maxShowsKept how many lists are kept.
+	episodesTTL  = time.Minute
+	maxShowsKept = 5000
 )
+
+// historyNow is the time the periods are counted from; a test sets it.
+var historyNow = time.Now
+
+// episodeLists keeps the shows' episode lists for episodesTTL, each under the
+// limits it was answered for: a viewer is never given the list of another cap
+// or other libraries.
+type episodeLists struct {
+	mu   sync.Mutex
+	kept map[string]episodeList
+}
+
+type episodeList struct {
+	episodes []katalog.Item
+	until    time.Time
+}
+
+// of is the episodes of the show as the viewer of ctx is served them; nil
+// where it is served no such show.
+func (l *episodeLists) of(ctx context.Context, kc *katalog.Client, bearer, show string) ([]katalog.Item, error) {
+	key, now := auth.LimitsFromContext(ctx).Key()+"|"+show, time.Now()
+	l.mu.Lock()
+	kept, ok := l.kept[key]
+	l.mu.Unlock()
+	if ok && now.Before(kept.until) {
+		return kept.episodes, nil
+	}
+	episodes, err := kc.ListSeriesEpisodes(ctx, bearer, show)
+	if err != nil || episodes == nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.kept == nil || len(l.kept) >= maxShowsKept {
+		l.kept = map[string]episodeList{}
+	}
+	l.kept[key] = episodeList{episodes: episodes, until: now.Add(episodesTTL)}
+	return episodes, nil
+}
 
 // mostWatchedRow is a title of the list: as katalog-api's list gives it, with
 // times_watched, the number it is ranked by in the period, and
@@ -52,7 +97,7 @@ func periodViewings(ctx context.Context, st *store.Store, userID, period string,
 	if period == periodAllTime {
 		return st.AllViewings(ctx, userID)
 	}
-	year := time.Now().In(loc).Year()
+	year := historyNow().In(loc).Year()
 	if period == periodLastYear {
 		year--
 	}
@@ -67,6 +112,7 @@ func periodViewings(ctx context.Context, st *store.Store, userID, period string,
 // katalog-api that ranks nothing (features.history_most_watched is false
 // there), 502 where katalog-api fails: never a list of some.
 func listMostWatchedHistory(st *store.Store, kc *katalog.Client) http.HandlerFunc {
+	lists := &episodeLists{}
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
 		if userID == "" {
@@ -116,11 +162,16 @@ func listMostWatchedHistory(st *store.Store, kc *katalog.Client) http.HandlerFun
 		}
 
 		var movies, shows []mostWatchedRow
-		if len(counts) > 0 && kind != historyShows {
+		if len(counts) > 0 {
+			// Asked for shows alone too: a viewing that is a movie's needs no
+			// episode list.
 			movies, err = rankedMovies(r.Context(), kc, bearerFrom(r), counts, last, loc)
 		}
-		if err == nil && len(counts) > 0 && kind != historyMovies {
-			shows, err = rankedShows(r.Context(), kc, bearerFrom(r), counts, last, loc)
+		if err == nil && kind != historyMovies {
+			shows, err = rankedShows(r.Context(), kc, lists, bearerFrom(r), counts, last, movies, loc)
+		}
+		if kind == historyShows {
+			movies = nil
 		}
 		switch {
 		case errors.Is(err, katalog.ErrNoMostWatched):
@@ -167,19 +218,30 @@ func rankedMovies(ctx context.Context, kc *katalog.Client, bearer string,
 
 // rankedShows is the shows of the viewed episodes, in katalog-api's order.
 // Which episodes are a show's, and which of them are specials, its episode
-// list says. Its ranking holds every show the viewer may see, those with a
-// viewed episode that is no special first (also one whose number rounds to 0),
-// so the first show without one ends them.
-func rankedShows(ctx context.Context, kc *katalog.Client, bearer string,
-	counts map[string]int64, last map[string]time.Time, loc *time.Location) ([]mostWatchedRow, error) {
+// list says, and lists are asked only while a viewing is left that no movie and
+// no show before has. Its ranking holds every show the viewer may see, those
+// with a viewed episode that is no special first. A show whose list holds none
+// is skipped: with a number above 0 its episodes changed since it was ranked.
+// showsAtOnce of the number 0 in a row are those never watched, and end it.
+func rankedShows(ctx context.Context, kc *katalog.Client, lists *episodeLists, bearer string,
+	counts map[string]int64, last map[string]time.Time, movies []mostWatchedRow,
+	loc *time.Location) ([]mostWatchedRow, error) {
+	left := maps.Clone(counts)
+	for _, m := range movies {
+		delete(left, m.ID)
+	}
 	var out []mostWatchedRow
-	for offset := 0; ; {
+	unwatched := 0
+	for offset := 0; len(left) > 0; {
 		page, err := kc.ListMostWatched(ctx, bearer, "series", "", rankingPage, offset, nil,
 			katalog.Ranking{Viewings: counts})
 		if err != nil {
 			return nil, err
 		}
 		for batch := range slices.Chunk(page.Items, showsAtOnce) {
+			if len(left) == 0 {
+				return out, nil
+			}
 			episodes := make([][]katalog.Item, len(batch))
 			failed := make([]error, len(batch))
 			var wg sync.WaitGroup
@@ -187,10 +249,7 @@ func rankedShows(ctx context.Context, kc *katalog.Client, bearer string,
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					episodes[i], failed[i] = kc.ListSeriesEpisodes(ctx, bearer, show.ID)
-					if failed[i] == nil && episodes[i] == nil {
-						failed[i] = fmt.Errorf("katalog series %s: ranked, then not served", show.ID)
-					}
+					episodes[i], failed[i] = lists.of(ctx, kc, bearer, show.ID)
 				}()
 			}
 			wg.Wait()
@@ -200,6 +259,7 @@ func rankedShows(ctx context.Context, kc *katalog.Client, bearer string,
 				}
 				var newest time.Time
 				for _, e := range episodes[i] {
+					delete(left, e.ID)
 					if e.SeasonNumber != nil && *e.SeasonNumber == 0 {
 						continue
 					}
@@ -207,17 +267,23 @@ func rankedShows(ctx context.Context, kc *katalog.Client, bearer string,
 						newest = at
 					}
 				}
-				if newest.IsZero() {
-					return out, nil
+				switch {
+				case !newest.IsZero():
+					unwatched = 0
+					out = append(out, mostWatchedRow{Item: show, LastWatchedAt: newest.In(loc).Format(time.RFC3339)})
+				case show.TimesWatched == nil || *show.TimesWatched == 0:
+					if unwatched++; unwatched >= showsAtOnce {
+						return out, nil
+					}
 				}
-				out = append(out, mostWatchedRow{Item: show, LastWatchedAt: newest.In(loc).Format(time.RFC3339)})
 			}
 		}
 		offset += len(page.Items)
 		if len(page.Items) == 0 || offset >= page.Total {
-			return out, nil
+			break
 		}
 	}
+	return out, nil
 }
 
 // mergeRanked is the movies and the shows, each already in order, as one list:

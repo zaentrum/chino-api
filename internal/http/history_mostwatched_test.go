@@ -20,6 +20,13 @@ type historyCatalog struct {
 	*httptest.Server
 	mu    sync.Mutex
 	asked []string
+	// fail is a part of the paths answered 500; gone is shows whose episode
+	// list is empty, as after a rescan.
+	fail string
+	gone map[string]bool
+	// shows is id and title of the series, episodes their episodes.
+	shows    [][2]string
+	episodes map[string][]string
 }
 
 var historyEpisodes = map[string][]string{ // id:season
@@ -35,14 +42,22 @@ var historyEpisodes = map[string][]string{ // id:season
 
 func newHistoryCatalog(t *testing.T, older bool) *historyCatalog {
 	t.Helper()
-	c := &historyCatalog{}
+	c := &historyCatalog{shows: [][2]string{{"s1", "Moth"}, {"s2", "Owl"}, {"s3", "Bee"}}, episodes: historyEpisodes}
 	c.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.asked = append(c.asked, r.Method+" "+r.URL.RequestURI())
+		fail, gone := c.fail, c.gone
 		c.mu.Unlock()
+		if fail != "" && strings.Contains(r.URL.Path, fail) {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
 		if show, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/series/"), "/episodes"); ok {
-			var eps []map[string]any
-			for _, e := range historyEpisodes[show] {
+			eps := []map[string]any{}
+			for _, e := range c.episodes[show] {
+				if gone[show] {
+					break
+				}
 				id, season, _ := strings.Cut(e, ":")
 				n := 1
 				if season == "0" {
@@ -72,9 +87,9 @@ func newHistoryCatalog(t *testing.T, older bool) *historyCatalog {
 				titles = append(titles, title{m[0], m[1], n, n > 0})
 			}
 		case "/api/v1/series":
-			for _, s := range [][2]string{{"s1", "Moth"}, {"s2", "Owl"}, {"s3", "Bee"}} {
+			for _, s := range c.shows {
 				var sum, eps float64
-				for _, e := range historyEpisodes[s[0]] {
+				for _, e := range c.episodes[s[0]] {
 					id, season, _ := strings.Cut(e, ":")
 					if season != "0" {
 						sum, eps = sum+body.Viewings[id], eps+1
@@ -141,7 +156,8 @@ func Test16C32MostWatchedRanksTheAccountsViewings(t *testing.T) {
 	st, dsn := testStoreAt(t)
 	is := newIssuer(t)
 	h := filesRouter(t, is, newHistoryCatalog(t, false).URL, st)
-	y := time.Now().UTC().Year()
+	setHistoryNow(t, "2026-06-15T12:00:00Z")
+	y := 2026
 	on := func(year int, rest string) string { return fmt.Sprintf("%d-%s", year, rest) }
 	viewAt(t, dsn, "v1", [][2]string{
 		{"m1", on(y-2, "05-01T10:00:00Z")},
@@ -231,6 +247,123 @@ func Test16C32AppConfigSaysWhetherTheHistoryRanks(t *testing.T) {
 		}
 		if got, ok := f["history_most_watched"]; !ok || got != c.want {
 			t.Errorf("older %v: features %v", c.older, f)
+		}
+	}
+}
+
+func setHistoryNow(t *testing.T, at string) {
+	t.Helper()
+	now, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyNow = func() time.Time { return now }
+	t.Cleanup(func() { historyNow = time.Now })
+}
+
+// seriesAsked is how many episode lists were asked since the last call.
+func (c *historyCatalog) seriesAsked() (n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, asked := range c.asked {
+		if strings.Contains(asked, "/episodes") {
+			n++
+		}
+	}
+	c.asked = nil
+	return n
+}
+
+// 16.C32: in the last hour of a year in UTC, this year is already the next one
+// for a viewer east of it.
+func Test16C32MostWatchedYearIsTheViewersAtTheTurn(t *testing.T) {
+	setHistoryNow(t, "2026-12-31T23:30:00Z")
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	h := filesRouter(t, is, newHistoryCatalog(t, false).URL, st)
+	viewAt(t, dsn, "v1", [][2]string{{"m1", "2026-06-01T10:00:00Z"}, {"m2", "2026-12-31T23:10:00Z"}})
+	user := bearerWith(t, is, "v1", nil)
+	for query, want := range map[string]string{
+		"period=this_year&tz=UTC":                 "2: m1=1@2026-06-01 m2=1@2026-12-31",
+		"period=this_year&" + tz("Europe/Zurich"): "1: m2=1@2027-01-01",
+		"period=last_year&" + tz("Europe/Zurich"): "1: m1=1@2026-06-01",
+	} {
+		if got := historyOf(t, h, user, query); got != want {
+			t.Errorf("%s: %q, want %q", query, got, want)
+		}
+	}
+}
+
+// manyShows is a catalog of 20 series t00..t19 of one episode each, and views
+// the viewings of the first n.
+func manyShows(t *testing.T, n int) (*historyCatalog, [][2]string) {
+	t.Helper()
+	c := newHistoryCatalog(t, false)
+	c.shows, c.episodes = nil, map[string][]string{}
+	var views [][2]string
+	for i := range 20 {
+		id := fmt.Sprintf("t%02d", i)
+		c.shows = append(c.shows, [2]string{id, "Show " + id})
+		c.episodes[id] = []string{id + "e:1"}
+		if i < n {
+			views = append(views, [2]string{id + "e", "2020-01-02T10:00:00Z"})
+		}
+	}
+	return c, views
+}
+
+// 16.C32: more shows than are asked at once are all listed; their episode
+// lists are asked once for the pages, again for other limits, and not at all
+// where the viewings are movies'. A show whose episodes are gone since it was
+// ranked is skipped, and those below it stay.
+func Test16C32MostWatchedManyShows(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	kat, views := manyShows(t, 14)
+	viewAt(t, dsn, "v1", views)
+	viewAt(t, dsn, "films", [][2]string{{"m1", "2020-01-02T10:00:00Z"}})
+	h := filesRouter(t, is, kat.URL, st)
+	user := bearerWith(t, is, "v1", nil)
+	if got := historyOf(t, h, user, "tz=UTC&limit=200"); !strings.HasPrefix(got, "14: t00=1@") || !strings.Contains(got, " t13=1@") {
+		t.Errorf("all shows: %q", got)
+	}
+	if n := kat.seriesAsked(); n != 18 { // three batches of six
+		t.Errorf("%d episode lists asked, want 18", n)
+	}
+	historyOf(t, h, user, "tz=UTC&offset=6")
+	if n := kat.seriesAsked(); n != 0 {
+		t.Errorf("the next page asked %d episode lists", n)
+	}
+	historyOf(t, h, bearerWith(t, is, "v1", 12), "tz=UTC")
+	if n := kat.seriesAsked(); n != 18 {
+		t.Errorf("another cap asked %d episode lists, want its own 18", n)
+	}
+	for _, kind := range []string{"all", "shows"} {
+		historyOf(t, h, bearerWith(t, is, "films", nil), "tz=UTC&kind="+kind)
+		if n := kat.seriesAsked(); n != 0 {
+			t.Errorf("movies alone, kind %s: %d episode lists asked", kind, n)
+		}
+	}
+	kat.mu.Lock()
+	kat.gone = map[string]bool{"t02": true}
+	kat.mu.Unlock()
+	got := historyOf(t, filesRouter(t, is, kat.URL, st), user, "tz=UTC")
+	if !strings.HasPrefix(got, "13: ") || strings.Contains(got, "t02=") || !strings.Contains(got, " t13=1@") {
+		t.Errorf("a show gone since it was ranked: %q", got)
+	}
+}
+
+// 16.C32: a catalog that fails a ranking or an episode list is 502.
+func Test16C32MostWatchedIs502WhereTheCatalogFails(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	viewAt(t, dsn, "v1", [][2]string{{"e1a", "2020-01-02T10:00:00Z"}})
+	for _, part := range []string{"/movies", "/api/v1/series", "/episodes"} {
+		kat := newHistoryCatalog(t, false)
+		kat.fail = part
+		w := do(filesRouter(t, is, kat.URL, st), http.MethodGet, "/api/v1/me/viewings/most-watched?tz=UTC", bearerWith(t, is, "v1", nil))
+		if w.Code != http.StatusBadGateway {
+			t.Errorf("%s fails: %d %s", part, w.Code, w.Body)
 		}
 	}
 }
