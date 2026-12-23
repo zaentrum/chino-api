@@ -43,7 +43,10 @@ func main() {
 	// broker (inert without brokers); browsers subscribe on /api/v1/events.
 	events := eventsse.NewBroker()
 
-	router, err := chinohttp.StartRouter(cfg, st, events)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	router, err := chinohttp.StartRouter(ctx, cfg, st, events)
 	if err != nil {
 		slog.Error("router init failed", "err", err)
 		os.Exit(1)
@@ -65,9 +68,6 @@ func main() {
 		WriteTimeout: 0,
 		IdleTimeout:  120 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	go events.Run(ctx, cfg.KafkaBrokers, cfg.KafkaCertDir, cfg.KafkaTopicPrefix)
 	go sweepCast(ctx, st)

@@ -92,6 +92,23 @@ type features struct {
 	wait time.Duration
 }
 
+// KeepFeatures keeps the features current until ctx ends: it asks katalog-api
+// now, again every featuresRetry while it does not say, so that one which is
+// not up yet at the start is known before a client asks, and once an answer is
+// featuresTTL old.
+func (c *Client) KeepFeatures(ctx context.Context) {
+	tick := time.NewTicker(featuresRetry)
+	defer tick.Stop()
+	for {
+		c.BrowseFilters()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 // BrowseFilters reports whether katalog-api's lists take genre more than once
 // and title_contains (change 5.C1): features.browse_filters of its /healthz,
 // which asks for no bearer and which an older katalog-api answers without it.

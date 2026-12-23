@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,7 +142,7 @@ func Test5C1ListBoundsGenresAndTitleSearch(t *testing.T) {
 // startedRouter is filesRouter for a server that starts (StartRouter).
 func startedRouter(t *testing.T, is *issuer, katalogURL string) http.Handler {
 	t.Helper()
-	h, err := StartRouter(config.Config{OIDCIssuer: is.URL, OIDCAudience: "chino", OIDCEnabled: true,
+	h, err := StartRouter(t.Context(), config.Config{OIDCIssuer: is.URL, OIDCAudience: "chino", OIDCEnabled: true,
 		KatalogBaseURL: katalogURL, StreamBaseURL: "http://chino-stream.invalid",
 		ArtworkBaseURL: "http://katalog-manager.invalid", StreamSigningKey: signingKey}, nil, eventsse.NewBroker())
 	if err != nil {
@@ -170,6 +171,36 @@ func Test5C1CatalogFeaturesAreAskedAtTheStart(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("katalog-api was not asked")
+	}
+}
+
+// 5.C23: a katalog-api that is not up yet as the server starts is asked again
+// without a client asking, so the first /api/config says its features.
+func Test5C23ACatalogNotUpAtTheStartIsAskedAgain(t *testing.T) {
+	var asked atomic.Int32
+	answered := make(chan struct{}, 1)
+	kat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) == 1 {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"features":{"browse_filters":true}}`)
+		select {
+		case answered <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(kat.Close)
+	h := startedRouter(t, newIssuer(t), kat.URL)
+	select {
+	case <-answered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("katalog-api was not asked again")
+	}
+	// The answer is kept a moment after it was given.
+	time.Sleep(200 * time.Millisecond)
+	if f := featuresOf(t, do(h, http.MethodGet, "/api/config", nil)); !f["browse_filters"] {
+		t.Errorf("the first /api/config says %v", f)
 	}
 }
 
