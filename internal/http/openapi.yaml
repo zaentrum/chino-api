@@ -3316,7 +3316,8 @@ components:
                 GET /api/v1/items takes genre repeated and title_contains, and
                 answers total: true where the server's catalog service takes
                 them. The service is asked in the background, at the server's
-                start and again once its answer is a minute old, and this
+                start, every few seconds until it answers and again once its
+                answer is a minute old, and this
                 says what it last answered, false before the first answer.
                 False or missing, an older server: a client keeps to one genre
                 and no title search.

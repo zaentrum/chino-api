@@ -32,11 +32,12 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 }
 
 // StartRouter is NewRouter for a server that starts: it has katalog-api
-// asked for its features at once, in the background, so that /api/config
-// knows them before the first client asks it.
-func StartRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
+// asked for its features at once, in the background, and again until ctx ends
+// (katalog.Client.KeepFeatures), so that /api/config knows them before the
+// first client asks it, also where katalog-api comes up after this server.
+func StartRouter(ctx context.Context, cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
 	catalog := katalog.New(cfg.KatalogBaseURL)
-	catalog.BrowseFilters()
+	go catalog.KeepFeatures(ctx)
 	return newRouter(cfg, st, events, catalog)
 }
 
