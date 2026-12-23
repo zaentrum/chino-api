@@ -192,6 +192,11 @@ type Item struct {
 	// not sent on (16.C32 orders movies and shows of one number by it).
 	SortTitle string `json:"-"`
 
+	// LastViewedAt is katalog-api's, on a watched title of a most watched
+	// list whose request said the last viewings (Ranking.ViewedAt): a film's
+	// own, a series' latest among the episodes its number counts. Not sent on.
+	LastViewedAt *time.Time `json:"-"`
+
 	// Match and Series are set on a search's titles only (Search): how the
 	// title matched the query (exact, prefix, words, alternative, similar,
 	// plot), and an episode's series, as katalog-api sends them, with the
@@ -335,7 +340,8 @@ type upstreamItem struct {
 	EpisodeNumber *int    `json:"episode_number"`
 	ParentID      string  `json:"parent_id"`
 
-	TimesWatched *float64 `json:"times_watched"`
+	TimesWatched *float64   `json:"times_watched"`
+	LastViewedAt *time.Time `json:"last_viewed_at"`
 
 	// Set on the episodes of one file that holds several (Item's CoveredBy,
 	// Covers and EpisodeEnd); absent on every other item.
@@ -397,6 +403,7 @@ func (u upstreamItem) toItem() Item {
 		EpisodeNumber: u.EpisodeNumber,
 		ParentID:      u.ParentID,
 		TimesWatched:  u.TimesWatched,
+		LastViewedAt:  u.LastViewedAt,
 		CoveredBy:     u.CoveredBy,
 		Covers:        u.Covers,
 		EpisodeEnd:    u.EpisodeEnd,
@@ -444,10 +451,11 @@ func (u upstreamItem) toItem() Item {
 
 // listResult is the envelope every paginated list endpoint returns.
 type listResult struct {
-	Items  []upstreamItem `json:"items"`
-	Total  int            `json:"total"`
-	Limit  int            `json:"limit"`
-	Offset int            `json:"offset"`
+	Items   []upstreamItem `json:"items"`
+	Total   int            `json:"total"`
+	Watched *int           `json:"watched"`
+	Limit   int            `json:"limit"`
+	Offset  int            `json:"offset"`
 }
 
 // ListMovies / ListSeries / ListAlbums — convenience wrappers around the

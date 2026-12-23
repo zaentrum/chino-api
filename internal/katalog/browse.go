@@ -15,6 +15,9 @@ import (
 type Page struct {
 	Items []Item
 	Total int
+	// Watched is set on a most watched list whose request said the last
+	// viewings, where katalog-api takes them: how many of Total were watched.
+	Watched *int
 }
 
 // ListPage is one page of katalog-api's list of kind (movies, series,
@@ -38,10 +41,12 @@ func (c *Client) ListPage(ctx context.Context, bearer, kind, q string, limit, of
 var ErrNoMostWatched = errors.New("this katalog-api orders no list by the most watched")
 
 // Ranking is what a most watched list is ordered by: how many times each title
-// was watched, by id, an episode by its own; and the titles to leave out.
+// was watched, by id, an episode by its own; when each was last viewed, where
+// the list is to say that; and the titles to leave out.
 type Ranking struct {
-	Viewings map[string]int64 `json:"viewings"`
-	Exclude  []string         `json:"exclude,omitempty"`
+	Viewings map[string]int64     `json:"viewings"`
+	ViewedAt map[string]time.Time `json:"viewed_at,omitempty"`
+	Exclude  []string             `json:"exclude,omitempty"`
 }
 
 // ListMostWatched is ListPage of the movies or the series in the order of the
@@ -61,7 +66,7 @@ func (c *Client) ListMostWatched(ctx context.Context, bearer, kind, q string, li
 	if err != nil {
 		return Page{}, err
 	}
-	out := Page{Items: make([]Item, 0, len(raw.Items)), Total: raw.Total}
+	out := Page{Items: make([]Item, 0, len(raw.Items)), Total: raw.Total, Watched: raw.Watched}
 	for _, u := range raw.Items {
 		out.Items = append(out.Items, u.toItem())
 	}
