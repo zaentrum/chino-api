@@ -29,7 +29,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/config` | none | client app config |
 | `GET /api/v1/me` | bearer JWT | the person: their account's id and name, their rights and whether the account has a code ([below](#a-persons-rights)) |
 | `DELETE /api/v1/me` | bearer JWT (in the header) | deletes the signed-in person's data and their account ([below](#deleting-an-account)) |
-| `GET /api/v1/items` | bearer JWT | catalog browse; with `unwatched=true` (home's rows) it leaves out what the caller has finished and fills the page from the titles after it, four pages at most, so movies and shows, which ask without it, keep a watched title findable |
+| `GET /api/v1/items` | bearer JWT | catalog browse; with `unwatched=true` (home's rows) it leaves out what the caller has finished and fills the page from the titles after it, four pages at most, so movies and shows, which ask without it, keep a watched title findable; `sort=watched_by_me`, `watched_here` ([below](#most-watched)) |
 | `GET /api/v1/items/{id}` | bearer JWT | item detail, cast and crew by role, its trailers and extras |
 | `GET /api/v1/search` | bearer JWT | one search: films, series and episodes ranked together, and people apart ([below](#search)) |
 | `GET /api/v1/people` | bearer JWT | people search by name |
@@ -90,6 +90,39 @@ too), so that a client can show the two as one card. A person comes as
 `/api/v1/people` sends them, with `match`. Against a katalog-api without the
 search, the types' lists of the query come one after the other, each of up
 to `limit` titles, and the people as `/api/v1/people` finds them.
+
+### Most watched
+
+`GET /api/v1/items?type=movie|series&sort=watched_by_me` orders movies or
+shows by how often the caller watched them, `sort=watched_here` by how often
+all accounts did. Every item then carries `times_watched`, the number it is
+ranked by, `0` included:
+
+| `type` | `times_watched` |
+|---|---|
+| `movie` | its viewings: `0`, `1`, `3` |
+| `series` | its episodes' viewings divided by its number of episodes, to one decimal: `0`, `0.7`, `1.5`; specials (season 0) left out of both, as is every episode the caller may not see |
+
+- The most comes first, titles never watched follow at the end, ties go by
+  title. Series that show the same number are tied; a show watched so little
+  that its number is `0` still comes before those never watched.
+- `genre`, `title_contains`, `year_min`, `year_max`, `rating_min`, `q`,
+  `limit`, `offset` and `total` are as for any sort.
+- With `unwatched=true`, the titles the caller marked watched are left out of
+  the ranked list; `offset` counts in what is left, and there is no `total`.
+- A number is all that is said of other accounts: no name, no date.
+- `type=episode` and `album` have no such order: title order, no number.
+- `GET /api/config` says `features.most_watched` where the server keeps
+  viewings (a database, sign-in on) and its `katalog-api` ranks by them; an app
+  offers the two sorts only then. Behind an older `katalog-api` the list is in
+  title order and no item has `times_watched`.
+
+The viewings are chino-api's and the catalog is `katalog-api`'s, so chino-api
+counts the viewings of each title and sends the counts, ids and numbers alone,
+with a `POST` of the list; `katalog-api` filters, ranks and pages. Every such
+request counts anew, so a page is never stale, and a viewing made between two
+pages can move a title from one to the other. It reads all viewings of the
+account, or of all accounts for `watched_here`, for each page.
 
 ### Parental controls
 

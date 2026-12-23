@@ -11,6 +11,7 @@
 package katalog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -182,6 +183,11 @@ type Item struct {
 	// this item, in katalog-api's credit order.
 	Roles []string `json:"roles,omitempty"`
 
+	// TimesWatched is set on the lists ordered by the most watched alone
+	// (ListMostWatched, 5.C23), as katalog-api sends it: the number the title
+	// is ranked by. A pointer, so 0 is sent.
+	TimesWatched *float64 `json:"times_watched,omitempty"`
+
 	// Match and Series are set on a search's titles only (Search): how the
 	// title matched the query (exact, prefix, words, alternative, similar,
 	// plot), and an episode's series, as katalog-api sends them, with the
@@ -325,6 +331,8 @@ type upstreamItem struct {
 	EpisodeNumber *int    `json:"episode_number"`
 	ParentID      string  `json:"parent_id"`
 
+	TimesWatched *float64 `json:"times_watched"`
+
 	// Set on the episodes of one file that holds several (Item's CoveredBy,
 	// Covers and EpisodeEnd); absent on every other item.
 	CoveredBy  string   `json:"coveredBy"`
@@ -383,6 +391,7 @@ func (u upstreamItem) toItem() Item {
 		SeasonNumber:  u.SeasonNumber,
 		EpisodeNumber: u.EpisodeNumber,
 		ParentID:      u.ParentID,
+		TimesWatched:  u.TimesWatched,
 		CoveredBy:     u.CoveredBy,
 		Covers:        u.Covers,
 		EpisodeEnd:    u.EpisodeEnd,
@@ -526,6 +535,12 @@ func (c *Client) CountAll(ctx context.Context, bearer string) (int, error) {
 
 // listPage is one page of katalog-api's list at path, as it answers it.
 func (c *Client) listPage(ctx context.Context, bearer, path, q string, limit, offset int, extra url.Values) (*listResult, error) {
+	return c.sendList(ctx, bearer, path, q, limit, offset, extra, nil)
+}
+
+// sendList is listPage; with a body it is a POST of it as JSON, which only
+// reads too (ListMostWatched). errNotPosted is a list that takes no POST.
+func (c *Client) sendList(ctx context.Context, bearer, path, q string, limit, offset int, extra url.Values, body []byte) (*listResult, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -547,11 +562,19 @@ func (c *Client) listPage(ctx context.Context, bearer, path, q string, limit, of
 	if err != nil {
 		return nil, err
 	}
+	if body != nil {
+		req.Method, req.ContentLength = http.MethodPost, int64(len(body))
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("katalog request: %w", err)
 	}
 	defer resp.Body.Close()
+	if body != nil && resp.StatusCode == http.StatusMethodNotAllowed {
+		return nil, ErrNoMostWatched
+	}
 	if resp.StatusCode/100 != 2 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return nil, fmt.Errorf("katalog %s: %d %s", path, resp.StatusCode, string(body))

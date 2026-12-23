@@ -19,8 +19,9 @@ import (
 // a database. With sign-in off (OIDC_ENABLED=false) a request has no
 // account, and it keeps them for nobody. browseFilters is whether the
 // catalog's lists take the filter bar's filters, as last heard, and it does
-// not wait; nil is that they do not.
-func appConfig(cfg config.Config, keepsSettings bool, browseFilters func() bool) http.HandlerFunc {
+// not wait; nil is that they do not. mostWatched is the same of the most
+// watched sorts.
+func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Non-secret, so open CORS, and a cache of a minute: it changes when
 		// the deployment is reconfigured, and browse_filters also when
@@ -66,9 +67,14 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters func() bool)
 			// GET /api/v1/items takes genre more than once and
 			// title_contains, and answers total (change 5.C1); true where the
 			// katalog-api behind this server takes them, and a client draws
-			// the filter bar only then.
+			// the filter bar only then. most_watched: GET /api/v1/items takes
+			// sort=watched_by_me and watched_here and says times_watched
+			// (change 5.C23); true where the katalog-api behind this server
+			// ranks by them and the server keeps viewings (a database, sign-in
+			// on), and a client offers the two sorts only then.
 			"features": map[string]bool{
 				"browse_filters":  browseFilters != nil && browseFilters(),
+				"most_watched":    keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
 				"feedback":        feedbackEnabled(cfg),
 				"downloads":       cfg.DownloadsEnabled,
 				"watchlist_kinds": keepsSettings && cfg.OIDCEnabled,

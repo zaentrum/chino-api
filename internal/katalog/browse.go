@@ -3,6 +3,7 @@ package katalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"sync"
@@ -32,6 +33,42 @@ func (c *Client) ListPage(ctx context.Context, bearer, kind, q string, limit, of
 	return out, nil
 }
 
+// ErrNoMostWatched is a katalog-api from before the most watched lists
+// (change 5.C23): its lists take no POST.
+var ErrNoMostWatched = errors.New("this katalog-api orders no list by the most watched")
+
+// Ranking is what a most watched list is ordered by: how many times each title
+// was watched, by id, an episode by its own; and the titles to leave out.
+type Ranking struct {
+	Viewings map[string]int64 `json:"viewings"`
+	Exclude  []string         `json:"exclude,omitempty"`
+}
+
+// ListMostWatched is ListPage of the movies or the series in the order of the
+// most watched by ranking, each item with its number (TimesWatched), filtered
+// as ListPage's. katalog-api ranks, since it knows the episodes of a series
+// and what the viewer may see; the viewings are chino-api's, so they go with
+// the request. ErrNoMostWatched where katalog-api is older.
+func (c *Client) ListMostWatched(ctx context.Context, bearer, kind, q string, limit, offset int, extra url.Values, ranking Ranking) (Page, error) {
+	if ranking.Viewings == nil {
+		ranking.Viewings = map[string]int64{}
+	}
+	body, err := json.Marshal(ranking)
+	if err != nil {
+		return Page{}, err
+	}
+	raw, err := c.sendList(ctx, bearer, "/api/v1/"+kind, q, limit, offset, extra, body)
+	if err != nil {
+		return Page{}, err
+	}
+	out := Page{Items: make([]Item, 0, len(raw.Items)), Total: raw.Total}
+	for _, u := range raw.Items {
+		out.Items = append(out.Items, u.toItem())
+	}
+	c.servedKinds(ctx, out.Items...)
+	return out, nil
+}
+
 // featuresTTL is how long katalog-api's features are kept before they are
 // asked again, so that an upgrade, or a way back to an older katalog-api, is
 // seen; featuresRetry is how soon they are asked again after it did not say;
@@ -47,11 +84,29 @@ const (
 type features struct {
 	mu            sync.Mutex
 	browseFilters bool
+	mostWatched   bool
 	until         time.Time
 	asking        bool
 	// wait, where set, stands in for featuresWait: the tests' catalog never
 	// answers.
 	wait time.Duration
+}
+
+// KeepFeatures keeps the features current until ctx ends: it asks katalog-api
+// now, again every featuresRetry while it does not say, so that one which is
+// not up yet at the start is known before a client asks, and once an answer is
+// featuresTTL old.
+func (c *Client) KeepFeatures(ctx context.Context) {
+	tick := time.NewTicker(featuresRetry)
+	defer tick.Stop()
+	for {
+		c.BrowseFilters()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // BrowseFilters reports whether katalog-api's lists take genre more than once
@@ -66,6 +121,23 @@ type features struct {
 func (c *Client) BrowseFilters() bool {
 	c.features.mu.Lock()
 	defer c.features.mu.Unlock()
+	c.askIfStale()
+	return c.features.browseFilters
+}
+
+// MostWatched reports whether katalog-api ranks its lists by the most watched
+// (change 5.C23): features.most_watched of its /healthz, asked and kept as
+// BrowseFilters is, without waiting.
+func (c *Client) MostWatched() bool {
+	c.features.mu.Lock()
+	defer c.features.mu.Unlock()
+	c.askIfStale()
+	return c.features.mostWatched
+}
+
+// askIfStale starts a request for the features where what is kept is out of
+// date and none runs; c.features.mu is held.
+func (c *Client) askIfStale() {
 	if !c.features.asking && !c.clock().Before(c.features.until) {
 		c.features.asking = true
 		wait := c.features.wait
@@ -74,7 +146,6 @@ func (c *Client) BrowseFilters() bool {
 		}
 		go c.refreshFeatures(wait)
 	}
-	return c.features.browseFilters
 }
 
 // refreshFeatures asks katalog-api for its features, for at most wait, and
@@ -91,7 +162,8 @@ func (c *Client) refreshFeatures(wait time.Duration) {
 		c.features.until = c.clock().Add(featuresRetry)
 		return
 	}
-	c.features.browseFilters, c.features.until = has["browse_filters"], c.clock().Add(featuresTTL)
+	c.features.browseFilters, c.features.mostWatched = has["browse_filters"], has["most_watched"]
+	c.features.until = c.clock().Add(featuresTTL)
 }
 
 // askFeatures is the features katalog-api's /healthz names; ok reports
