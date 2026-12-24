@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,6 +276,31 @@ func TestLC15ACollectionsTitlesSayWhenTheyWereWatched(t *testing.T) {
 	w = do(h, "GET", "/api/v1/collections/c-1", bearerWith(t, is, "person-2", nil))
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "watched_at") {
 		t.Errorf("another person: %s", w.Body)
+	}
+}
+
+// A film the person was shown in a collection is one they were shown in a
+// list: it is marked watched while katalog-api does not answer (6.C28).
+func TestLC15AFilmSeenInACollectionIsMarkedWhileTheCatalogIsDown(t *testing.T) {
+	st := testStore(t)
+	is := newIssuer(t)
+	var down atomic.Bool
+	kat := newUpstreamOf(t, func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() || r.URL.EscapedPath() != "/api/v1/collections/c-1" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		jsonBody(w, aCollection)
+	})
+	h := collectionsRouter(t, is, st, kat.URL, "http://katalog-manager.invalid")
+	person := bearerWith(t, is, "person-1", nil)
+
+	if w := do(h, "GET", "/api/v1/collections/c-1", person); w.Code != http.StatusOK {
+		t.Fatalf("the collection: %d %s", w.Code, w.Body)
+	}
+	down.Store(true)
+	if w := do(h, "POST", "/api/v1/me/items/f-2/watched", person); w.Code != http.StatusNoContent {
+		t.Errorf("the mark: %d %q, want 204", w.Code, w.Body)
 	}
 }
 

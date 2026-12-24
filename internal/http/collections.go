@@ -45,10 +45,6 @@ func listCollections(kc *katalog.Client) http.HandlerFunc {
 func getCollection(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
-		if id == "" { // its path would name the list
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
 		c, err := kc.GetCollection(r.Context(), bearerFrom(r), id)
 		if err != nil {
 			catalogFailed(w, r, err)
