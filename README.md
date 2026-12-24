@@ -30,7 +30,9 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/me` | bearer JWT | the person: their account's id and name, their rights and whether the account has a code ([below](#a-persons-rights)) |
 | `DELETE /api/v1/me` | bearer JWT (in the header) | deletes the signed-in person's data and their account ([below](#deleting-an-account)) |
 | `GET /api/v1/items` | bearer JWT | catalog browse; with `unwatched=true` (home's rows) it leaves out what the caller has finished and fills the page from the titles after it, four pages at most, so movies and shows, which ask without it, keep a watched title findable; `sort=watched_by_me`, `watched_here` ([below](#most-watched)) |
-| `GET /api/v1/items/{id}` | bearer JWT | item detail, cast and crew by role, its trailers and extras |
+| `GET /api/v1/items/{id}` | bearer JWT | item detail, cast and crew by role, its trailers and extras, and the collections it is in |
+| `GET /api/v1/collections` · `GET /api/v1/collections/{id}` | bearer JWT | the catalog's collections by name, and one with its titles in order ([below](#collections)) |
+| `GET /api/v1/collections/{id}/poster` · `/backdrop` | bearer JWT or stream token | a collection's pictures (`poster_url`, `backdrop_url`) |
 | `GET /api/v1/search` | bearer JWT | one search: films, series and episodes ranked together, and people apart ([below](#search)) |
 | `GET /api/v1/people` | bearer JWT | people search by name |
 | `GET /api/v1/people/{id}` | bearer JWT | a person, their details and filmography |
@@ -91,6 +93,37 @@ too), so that a client can show the two as one card. A person comes as
 `/api/v1/people` sends them, with `match`. Against a katalog-api without the
 search, the types' lists of the query come one after the other, each of up
 to `limit` titles, and the people as `/api/v1/people` finds them.
+
+### Collections
+
+A collection is a set of titles everyone shares, in an order: the films of a
+series of films, or a theme an admin put together. The catalog keeps them;
+they are not a person's lists. chino-api answers what katalog-api gives the
+viewer, from their bearer, their rating cap and their libraries, as for every
+list: a viewer is given a collection only when they may see two or more of its
+titles, and its count, the total and a title's place in it are of those.
+
+- `GET /api/v1/collections?limit=&offset=`: `{"collections": [...], "total",
+  "limit", "offset"}`, by name, 50 at a time and 200 at most. Each has `id`,
+  `name`, `count`, `has_poster`, `has_backdrop`, and `poster_url` and
+  `backdrop_url` where it has the picture.
+- `GET /api/v1/collections/{id}`: the same fields, the `description` where it
+  has one, and `items`, its titles in order, each as a list answers one, with
+  `poster_url` and `watched_at`. A collection the viewer is not given is `404`,
+  as one there is not.
+- `GET /api/v1/items/{id}` has `collections`: for each `id`, `name`, `count`
+  and the title's `position`; omitted when the title is in none.
+- `GET /api/v1/collections/{id}/poster` and `/backdrop`: the picture, from
+  katalog-manager, which is asked with the request's own bearer or stream pass
+  and gives it to whom it gives the collection, and to an admin with no cap and
+  no library limit whatever the collection holds. It is taken as a title's
+  poster is: `?stream=`, a play session's pass, and a download's, which opens
+  pictures of every title. It is for the caller alone, never for a cache
+  several people share. A cast session opens no collection.
+
+A katalog-api from before the collections has none: the list is empty, one
+collection is `404` and a title is in none. One that fails or does not answer
+is `502` `catalog unavailable`, the list's as its code, as for the other lists.
 
 ### Most watched
 
