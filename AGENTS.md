@@ -44,7 +44,7 @@ report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
 count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
-history: 302 of the 595)
+history, the watched marks of a collection's titles: 303 of the 607)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -129,9 +129,10 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   the database keeps.
 - `internal/http/openapi.yaml`, served at `/api/openapi.yaml`: no test
   compares it with the routes; one checks that it lists the settings
-  store's codes and the lists' `kind` and `include`, and one that its
+  store's codes and the lists' `kind` and `include`, one that its
   `AppConfig` has the fields `/api/config` answers, `features` among them,
-  and no other.
+  and no other, and one that it names the collection routes and a title's
+  `collections`.
 - Casting (`/api/v1/cast/`): the upstream is a fake that takes the session's
   pass in `Authorization: Stream` as chino-stream does since e36d558b,
   writing it into no answer and refusing another title `403`, with a copy of
@@ -159,6 +160,10 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
 - The most watched history (`Test16C32…`): katalog-api is a fake that ranks
   as its 5.C23 does, saying the last viewings or, as an older one, not; never a
   real one. No test times it over a long history.
+- Collections (`TestLC15…`): katalog-api and katalog-manager are fakes, so
+  who is given a collection and its pictures is theirs and not tested here; no
+  test runs a real one behind chino-api, and none times a title's detail with
+  its collections.
 - The process's start (`cmd/server`) has no test, the hourly sweeps it starts
   among it, of the cast passes and sessions (`store.SweepCast` itself has
   one) and of the play sessions (`store.SweepPlaySessions` has one).
