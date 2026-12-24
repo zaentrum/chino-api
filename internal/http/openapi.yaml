@@ -941,7 +941,7 @@ paths:
           description: The catalog failed
   /v1/items/{id}:
     get:
-      summary: An item with its genres, cast, subtitles, trailers, extras and segments
+      summary: An item with its genres, cast, subtitles, trailers, extras, segments and collections
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -958,6 +958,126 @@ paths:
           description: No such item, or one the viewer's rating cap does not allow
         "502":
           description: The catalog failed
+  /v1/collections:
+    get:
+      summary: The catalog's collections, by name
+      description: >-
+        The collections everyone shares (the films of a series of films, a
+        theme an admin put together), as the catalog answers them for the
+        viewer: a collection is given to a viewer who may see two or more of
+        its titles, under their rating cap and libraries, and its count and
+        the total are of what they may see. Each with the address of each
+        picture it has. A catalog from before the collections has none.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+          description: How many collections; the catalog takes 50 for one out of range.
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [collections, total, limit, offset]
+                properties:
+                  collections:
+                    type: array
+                    items: { $ref: "#/components/schemas/Collection" }
+                  total:
+                    type: integer
+                    description: How many collections the viewer is given in all.
+                  limit: { type: integer }
+                  offset: { type: integer }
+        "502":
+          description: The catalog failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListRefusal" }
+  /v1/collections/{id}:
+    get:
+      summary: A collection and its titles in order
+      description: >-
+        The titles of it the viewer may see, in its order, each as a list
+        answers a title: with the address of its poster and the viewer's
+        watched_at. count is how many they are.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionDetail" }
+        "404":
+          description: >-
+            No such collection, or one the viewer may not see two titles of;
+            also every collection of a catalog from before the collections
+        "502":
+          description: The catalog failed
+  /v1/collections/{id}/poster:
+    get:
+      summary: A collection's poster (what its poster_url points at)
+      description: >-
+        Proxied from the catalog manager with a title's poster's sign-in: a
+        bearer or ?stream= (a stream token), so an <img src> works, and the
+        pass of a play session or of a download as a title's poster takes it.
+        The catalog manager gives the picture to a viewer who is given the
+        collection, and to an admin with neither a rating cap nor a library
+        limit whatever it holds. A cache of several people may not keep it.
+      security: [{ bearerAuth: [] }, { streamToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304":
+          description: Not modified (If-None-Match)
+        "404":
+          description: >-
+            The collection has no poster, or the viewer is not given the
+            collection, or there is none
+        "502":
+          description: artwork unavailable
+  /v1/collections/{id}/backdrop:
+    get:
+      summary: A collection's backdrop (what its backdrop_url points at)
+      description: As the poster.
+      security: [{ bearerAuth: [] }, { streamToken: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304":
+          description: Not modified (If-None-Match)
+        "404":
+          description: >-
+            The collection has no backdrop, or the viewer is not given the
+            collection, or there is none
+        "502":
+          description: artwork unavailable
   /v1/search:
     get:
       summary: Search the catalog
@@ -3620,6 +3740,13 @@ components:
             extras yet.
           type: array
           items: { $ref: "#/components/schemas/Extra" }
+        collections:
+          description: >
+            On GET /v1/items/{id} alone: the collections the title is in that
+            the viewer is given, by name. Omitted when there are none, and
+            while the catalog has no collections.
+          type: array
+          items: { $ref: "#/components/schemas/ItemCollection" }
         roles:
           description: on a person's filmography only, the person's roles on the item
           type: array
@@ -3643,6 +3770,48 @@ components:
             matched: { type: boolean, description: "the series matched the query by its own title too" }
             poster_url: { type: string }
         watched_at: { type: string, format: date-time }
+    Collection:
+      type: object
+      required: [id, name, count, has_poster, has_backdrop]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        count:
+          type: integer
+          description: How many of its titles the viewer may see.
+        has_poster: { type: boolean }
+        has_backdrop: { type: boolean }
+        poster_url:
+          type: string
+          description: /api/v1/collections/{id}/poster, where it has one.
+        backdrop_url:
+          type: string
+          description: /api/v1/collections/{id}/backdrop, where it has one.
+    CollectionDetail:
+      allOf:
+        - { $ref: "#/components/schemas/Collection" }
+        - type: object
+          required: [items]
+          properties:
+            description:
+              type: string
+              description: Omitted when it has none.
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/Item" }
+    ItemCollection:
+      type: object
+      description: A collection a title is in, as the title's detail says it.
+      required: [id, name, count, position]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        count:
+          type: integer
+          description: How many of its titles the viewer may see.
+        position:
+          type: integer
+          description: The title's place among those, 1 for the first.
     ItemSubtitle:
       type: object
       required: [id, lang]

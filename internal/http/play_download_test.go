@@ -19,6 +19,8 @@ import (
 // anyTitle are the routes a download's pass opens for every title: pictures,
 // which an episode's download takes from its series.
 var anyTitle = []string{
+	"/api/v1/collections/{id}/backdrop",
+	"/api/v1/collections/{id}/poster",
 	"/api/v1/items/{id}/backdrop",
 	"/api/v1/items/{id}/poster",
 	"/api/v1/people/{id}/profile",

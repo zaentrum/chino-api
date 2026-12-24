@@ -173,6 +173,10 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// (available.go).
 			r.Post("/me/available", postAvailable(g, kc))
 			r.Get("/items", listItems(st, kc))
+			// The catalog's collections, and one with its titles: what
+			// katalog-api gives the person of them (collections.go).
+			r.Get("/collections", listCollections(kc))
+			r.Get("/collections/{id}", getCollection(st, kc))
 			// One search of the catalog: films, series and episodes ranked
 			// together by how they match the query, and the people apart
 			// (search.go).
@@ -363,6 +367,11 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// flicker on the home grid every 5 minutes.
 			r.With(title).Get("/items/{id}/poster", proxyArtwork(kc, "poster"))
 			r.With(title).Get("/items/{id}/backdrop", proxyArtwork(kc, "backdrop"))
+			// A collection's pictures, taken as a title's. It is no title,
+			// so no title gate: katalog-manager, asked with the request's
+			// own credential, gives them to whom it gives the collection.
+			r.Get("/collections/{id}/poster", proxyCollectionArtwork(kc, "poster"))
+			r.Get("/collections/{id}/backdrop", proxyCollectionArtwork(kc, "backdrop"))
 			// A person's portrait — what a person's profile_url points at.
 			r.Get("/people/{id}/profile", proxyPersonProfile(kc))
 			// How the title plays for this client (codec and quality
@@ -904,15 +913,15 @@ func similarItems(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 }
 
 // itemDetail fetches a single item from katalog, with rich associations
-// expanded (genres, cast, subtitles, trailers, extras, segments summary) so
-// the detail page renders without follow-up fetches. The player page can
+// expanded (genres, cast, subtitles, trailers, extras, segments summary, the
+// collections it is in) so the detail page renders without follow-up fetches. The player page can
 // safely call this too — the extra fields are small. trailers are the links
 // to online videos installed clients know; the extras, each with the
 // play_path of its master here, are beside them, never in them.
 func itemDetail(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
-		item, err := kc.GetItemDetail(r.Context(), bearerFrom(r), id)
+		item, err := kc.GetTitleDetail(r.Context(), bearerFrom(r), id)
 		if err != nil {
 			catalogFailed(w, r, err)
 			return

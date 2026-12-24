@@ -253,7 +253,8 @@ func ratedRouter(t *testing.T, is *issuer) (h http.Handler, katalog, stream, man
 // titleRoutes are the routes of one title chino-api serves, as the router
 // holds them: every route a title id names ({id}, {itemId}), a sidecar
 // subtitle's (its .vtt and its styled original's .ass) and a package's
-// font's; a person's routes ({id} names a person) are none of them.
+// font's; a person's routes ({id} names a person) and a collection's ({id}
+// names a collection) are none of them.
 func titleRoutes(t *testing.T, h http.Handler) [][2]string {
 	t.Helper()
 	var out [][2]string
@@ -269,7 +270,8 @@ func titleRoutes(t *testing.T, h http.Handler) [][2]string {
 		if strings.HasPrefix(route, "/api/v1/cast/") {
 			return nil
 		}
-		if (strings.Contains(route, "{id}") || strings.Contains(route, "{itemId}")) && !strings.HasPrefix(route, "/api/v1/people/") {
+		if (strings.Contains(route, "{id}") || strings.Contains(route, "{itemId}")) && !strings.HasPrefix(route, "/api/v1/people/") &&
+			!strings.HasPrefix(route, "/api/v1/collections/") {
 			out = append(out, [2]string{method, route})
 		}
 		return nil

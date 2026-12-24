@@ -75,6 +75,8 @@ func mediaRoutes(t *testing.T, h http.Handler) (out [][2]string) {
 // playedAnyway are the media routes a pass opens whether its session is
 // alive or not: pictures, subtitles, fonts and the lists zap is dealt from.
 var playedAnyway = []string{
+	"/api/v1/collections/{id}/backdrop",
+	"/api/v1/collections/{id}/poster",
 	"/api/v1/items/{id}/backdrop",
 	"/api/v1/items/{id}/play/subtitles/{streamIndex:[0-9]+}.vtt",
 	"/api/v1/items/{id}/poster",

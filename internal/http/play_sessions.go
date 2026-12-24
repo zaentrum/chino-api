@@ -374,6 +374,8 @@ var notPlayed = func() map[string]bool {
 	routes := map[string]bool{
 		"/api/v1/items/{id}/poster":                                  true,
 		"/api/v1/items/{id}/backdrop":                                true,
+		"/api/v1/collections/{id}/poster":                            true,
+		"/api/v1/collections/{id}/backdrop":                          true,
 		"/api/v1/people/{id}/profile":                                true,
 		"/api/v1/items/{id}/play/subtitles/{streamIndex:[0-9]+}.vtt": true,
 		"/api/v1/play/subs/{id}.vtt":                                 true,
@@ -396,11 +398,14 @@ func isPlayRoute(r *http.Request) bool {
 
 // pictures are the routes of the media group a download's pass opens for every
 // title: an episode's download keeps its series' poster. What a person may
-// not see of them the title gate holds back, as for every pass.
+// not see of them the title gate holds back, as for every pass, and of a
+// collection's katalog-manager.
 var pictures = map[string]bool{
-	"/api/v1/items/{id}/poster":   true,
-	"/api/v1/items/{id}/backdrop": true,
-	"/api/v1/people/{id}/profile": true,
+	"/api/v1/items/{id}/poster":         true,
+	"/api/v1/items/{id}/backdrop":       true,
+	"/api/v1/collections/{id}/poster":   true,
+	"/api/v1/collections/{id}/backdrop": true,
+	"/api/v1/people/{id}/profile":       true,
 }
 
 // heldToTitle is the middleware of the media group that holds a download's

@@ -31,6 +31,7 @@ const (
 	byCast    = "the cast session's own" // TestACastIsHeldToTheSendersLibraries
 	byOpening = "the opening"            // TestAPlaySessionIsHeldToTheLibraries
 	byEvents  = "the notes' filter"      // TestTheLiveNotesNameNoTitleOfAnotherLibrary
+	byManager = "katalog-manager's own"  // TestLC15ACollectionsPicturesAreAskedForAsThePerson
 )
 
 // libraryRoute is how one route is held to the libraries (held, one of the
@@ -79,6 +80,15 @@ var libraryRoutes = map[string]libraryRoute{
 	"GET /api/v1/items":  {held: byList, asks: []string{"/items?limit=50", "/items?q=a&limit=50", "/items?type=series", "/items?type=movie&genre=zz-genre"}},
 	"GET /api/v1/search": {held: byList, asks: []string{"/search?q=a", "/search?q=a&types=episode&people=0"}},
 	"GET /api/v1/genres": {held: byList},
+
+	"GET /api/v1/collections": {held: byList},
+	"GET /api/v1/collections/{id}": {held: byList,
+		asks: []string{"/collections/c-mixed", "/collections/c-films", "/collections/c-one", "/collections/c-kids", "/collections/no-such"}},
+	"GET /api/v1/collections/{id}/poster":       {held: byManager},
+	"GET /api/v1/collections/{id}/backdrop":     {held: byManager},
+	"OPTIONS /api/v1/collections/{id}/poster":   {open: noQuestion},
+	"OPTIONS /api/v1/collections/{id}/backdrop": {open: noQuestion},
+
 	"GET /api/v1/people": {held: byList, asks: []string{"/people?q=a"}},
 	"GET /api/v1/people/{id}": {held: byList,
 		asks: []string{"/people/k-person", "/people/zz-person", "/people/no-such-person"}},
@@ -215,6 +225,18 @@ var (
 	}
 )
 
+// shelfCollections are the catalog's collections, by name, each with its
+// titles in order. A person is given one they may be served two titles of.
+var shelfCollections = []struct {
+	id     string
+	titles []string
+}{
+	{"c-films", []string{"zz-film", "zz-both"}},
+	{"c-kids", []string{"k-show", "k-film"}},
+	{"c-mixed", []string{"zz-film", "k-film", "k-show"}},
+	{"c-one", []string{"k-film", "zz-film"}},
+}
+
 // shelfKatalog is a katalog-api of titles, which holds a request to the
 // libraries it names as katalog-api does; where old, one from before the
 // libraries, which serves every title and says nothing.
@@ -272,9 +294,37 @@ func shelfKatalog(t *testing.T, titles map[string]shelf, old bool) *recorder {
 				return s.typ == typ && (!q.Has("genre") || s.genre == q.Get("genre"))
 			}
 		}
+		// the titles of a collection the person may be served
+		ofCollection := func(of []string) (out []string) {
+			for _, id := range of {
+				if may(id) {
+					out = append(out, id)
+				}
+			}
+			return out
+		}
 		switch {
 		case r.URL.Path == "/healthz":
 			answer(map[string]any{"status": "ok"})
+		case len(parts) == 1 && parts[0] == "collections":
+			out := []any{}
+			for _, c := range shelfCollections {
+				if n := len(ofCollection(c.titles)); n >= 2 {
+					out = append(out, map[string]any{"id": c.id, "name": c.id, "count": n})
+				}
+			}
+			answer(map[string]any{"collections": out, "total": len(out), "limit": 50, "offset": 0})
+		case parts[0] == "collections":
+			for _, c := range shelfCollections {
+				if c.id != parts[1] {
+					continue
+				}
+				if of := ofCollection(c.titles); len(of) >= 2 {
+					answer(map[string]any{"id": c.id, "name": c.id, "count": len(of), "items": items(of)})
+					return
+				}
+			}
+			http.NotFound(w, r)
 		case parts[0] == "visible":
 			out := []string{}
 			for _, id := range strings.Split(q.Get("ids"), ",") {
