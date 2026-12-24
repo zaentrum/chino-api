@@ -44,7 +44,8 @@ report joining its GitLab issue, a report's tracker, the account lock, cast
 passes and sessions, play sessions, streams at once, an admin's streams, the
 count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
-history, the watched marks of a collection's titles: 304 of the 608)
+history, the watched marks of a collection's titles, a cast at the
+collections: 305 of the 611)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -131,8 +132,9 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   compares it with the routes; one checks that it lists the settings
   store's codes and the lists' `kind` and `include`, one that its
   `AppConfig` has the fields `/api/config` answers, `features` among them,
-  and no other, and one that it names the collection routes and a title's
-  `collections`.
+  and no other, one that it names the collection routes and a title's
+  `collections`, and one the statuses of the picture routes of collections
+  and people.
 - Casting (`/api/v1/cast/`): the upstream is a fake that takes the session's
   pass in `Authorization: Stream` as chino-stream does since e36d558b,
   writing it into no answer and refusing another title `403`, with a copy of

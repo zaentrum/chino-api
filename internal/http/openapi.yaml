@@ -1052,6 +1052,8 @@ paths:
           description: >-
             The collection has no poster, or the viewer is not given the
             collection, or there is none
+        "500":
+          description: artwork unavailable, the catalog manager's 500
         "502":
           description: artwork unavailable
   /v1/collections/{id}/backdrop:
@@ -1076,6 +1078,8 @@ paths:
           description: >-
             The collection has no backdrop, or the viewer is not given the
             collection, or there is none
+        "500":
+          description: artwork unavailable, the catalog manager's 500
         "502":
           description: artwork unavailable
   /v1/search:
@@ -1220,6 +1224,10 @@ paths:
           description: Not modified (If-None-Match matched the ETag)
         "404":
           description: The person has no portrait
+        "500":
+          description: artwork unavailable, the catalog manager's 500
+        "502":
+          description: artwork unavailable
   /v1/me/viewings/months:
     get:
       summary: The months the viewer watched in, with a count each
