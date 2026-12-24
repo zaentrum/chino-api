@@ -169,6 +169,10 @@ type Item struct {
 	Trailers  []Trailer   `json:"trailers,omitempty"`
 	Extras    []Extra     `json:"extras,omitempty"`
 	Segments  *SegSummary `json:"segments,omitempty"`
+	// Collections are the collections the title is in that the viewer is
+	// given, by name (collections.go), as katalog-api sends them; on a title's
+	// detail route alone (GetTitleDetail), omitted when there are none.
+	Collections []ItemCollection `json:"collections,omitempty"`
 	// Fonts are the fonts of the package the item plays (katalog-api's
 	// fonts, with the subtitles), which the subtitles list offers; the item
 	// itself is sent without them.
@@ -365,6 +369,9 @@ type upstreamItem struct {
 	Extras    []upstreamExtra         `json:"extras,omitempty"`
 	Segments  *upstreamSegmentSummary `json:"segments,omitempty"`
 
+	// Populated only by GET /items/{id}?include=collections.
+	Collections []ItemCollection `json:"collections,omitempty"`
+
 	// Populated only on GET /people/{id}'s filmography.
 	Roles []string `json:"roles,omitempty"`
 }
@@ -417,6 +424,7 @@ func (u upstreamItem) toItem() Item {
 		Fonts:         u.Fonts,
 		Trailers:      u.Trailers,
 		Roles:         u.Roles,
+		Collections:   u.Collections,
 
 		Certification:        u.Certification,
 		CertificationCountry: u.CertificationCountry,
@@ -610,8 +618,20 @@ func (c *Client) GetItem(ctx context.Context, bearer, id string) (*Item, error) 
 // off the unified items table. A katalog-api that knows no extras ignores
 // the token, and the item has none.
 func (c *Client) GetItemDetail(ctx context.Context, bearer, id string) (*Item, error) {
-	return c.getItem(ctx, bearer, id, "genres,cast,subtitles,trailers,extras,segments")
+	return c.getItem(ctx, bearer, id, detailIncludes)
 }
+
+// GetTitleDetail is GetItemDetail with the collections the title is in, what
+// the title's own route answers (L.C15). The others that read a title whole
+// (its subtitles, a cast session, a play session) have no use for them, and a
+// cast session opens none of them. A katalog-api that knows no collections
+// ignores the token, and the title is in none.
+func (c *Client) GetTitleDetail(ctx context.Context, bearer, id string) (*Item, error) {
+	return c.getItem(ctx, bearer, id, detailIncludes+",collections")
+}
+
+// detailIncludes are the associations a title is read whole with.
+const detailIncludes = "genres,cast,subtitles,trailers,extras,segments"
 
 func (c *Client) getItem(ctx context.Context, bearer, id, include string) (*Item, error) {
 	var q url.Values
