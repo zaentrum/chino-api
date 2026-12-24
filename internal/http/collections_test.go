@@ -253,6 +253,28 @@ func TestLC15ACollectionIsItsTitlesAsAListHasThem(t *testing.T) {
 	}
 }
 
+// An answer of the catalog's for one collection that is none, {}, is no
+// collection: 404, as for one there is not, and not an empty one.
+func TestLC15AnAnswerThatIsNoCollectionIs404(t *testing.T) {
+	is := newIssuer(t)
+	kat := newUpstreamOf(t, func(w http.ResponseWriter, r *http.Request) {
+		saysHeld(w, r)
+		jsonBody(w, `{}`)
+	})
+	h := collectionsRouter(t, is, nil, kat.URL, "http://katalog-manager.invalid")
+	for name, person := range map[string]http.Header{
+		"no limits": bearerWith(t, is, "person-1", nil),
+		"libraries": limitedTo(t, is, "kid-1", []string{"kids"}),
+	} {
+		w := do(h, "GET", "/api/v1/collections/c-1", person)
+		if w.Code != http.StatusNotFound || w.Body.String() != "not found\n" ||
+			!strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
+			t.Errorf("%s: %d %q %q, want 404 not found", name, w.Code, w.Header().Get("Content-Type"), w.Body)
+		}
+		kat.one(t)
+	}
+}
+
 // A title of a collection says when the person watched it.
 func TestLC15ACollectionsTitlesSayWhenTheyWereWatched(t *testing.T) {
 	st := testStore(t)

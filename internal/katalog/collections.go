@@ -122,15 +122,16 @@ func (c *Client) ListCollections(ctx context.Context, bearer string, limit, offs
 }
 
 // GetCollection is the collection id with its titles, as a list's titles are.
-// (nil, nil) for one the viewer of ctx is not given, as for an id of none, and
-// of a katalog-api without collections.
+// (nil, nil) for one the viewer of ctx is not given, as for an id of none, for
+// an answer that is no collection, and of a katalog-api without collections.
 func (c *Client) GetCollection(ctx context.Context, bearer, id string) (*CollectionDetail, error) {
 	var raw struct {
 		CollectionDetail
 		Items []upstreamItem `json:"items"`
 	}
 	found, err := c.getJSON(ctx, bearer, "/api/v1/collections/"+url.PathEscape(id), nil, "collection", &raw)
-	if err != nil || !found {
+	// An answer without an id, {}, is no collection.
+	if err != nil || !found || raw.ID == "" {
 		return nil, err
 	}
 	out := raw.CollectionDetail
