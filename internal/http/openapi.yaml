@@ -507,7 +507,9 @@ paths:
         The settings that go with the account to every device it signs in
         on, in one store, kept by the account's subject and deleted with its
         data (DELETE /api/v1/me). It answers the fields it keeps, each at its
-        first value while nothing is set.
+        first value while nothing is set; audio_language, subtitle_language,
+        auto_skip_intro, auto_play_next and countdown_seconds are null while
+        nothing is chosen.
       security: [{ bearerAuth: [] }]
       responses:
         "200":
@@ -521,7 +523,7 @@ paths:
       summary: Change settings of the signed-in person's account
       description: >-
         Sets each field the body names and leaves the others as they are;
-        null puts a field back to its first value. A request that is refused
+        null puts a field back to its first value, or clears the choice. A request that is refused
         changes nothing: a field beside the refused one is not saved either.
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -546,7 +548,16 @@ paths:
             home_rows_hidden_invalid: a value of home_rows_hidden that is
             not an object of add and remove, each a list of ids of home's rows (a
             plain list and null are of another shape), an id that is no row, or an
-            id in both lists. A body
+            id in both lists. audio_language_invalid: a value of audio_language
+            that is neither original, null nor a BCP 47 tag of at most 35
+            characters; off and orig are refused. subtitle_language_invalid:
+            a value of subtitle_language that is neither off, null nor such a
+            tag; original and orig are refused. The words are taken as written:
+            in other capitals they are refused too. auto_skip_intro_invalid and
+            auto_play_next_invalid: a value that is neither true, false nor
+            null. countdown_seconds_invalid: a value of countdown_seconds that
+            is neither null nor a whole number from 1 to 15, written without a
+            fraction or an exponent (3, not 3.0); nothing is clamped. A body
             that is no JSON object, names a field twice, has more than white
             space after the object, or is longer than 4096 bytes is answered
             "bad json", as plain text.
@@ -562,6 +573,16 @@ paths:
                   value: { error: watchlist_by_kind_invalid, detail: "watchlist_by_kind takes true, false or null" }
                 home_rows_hidden_invalid:
                   value: { error: home_rows_hidden_invalid, detail: "home_rows_hidden takes {\"add\": [home row ids], \"remove\": [home row ids]}" }
+                audio_language_invalid:
+                  value: { error: audio_language_invalid, detail: "audio_language takes original, a language tag of at most 35 characters, or null" }
+                subtitle_language_invalid:
+                  value: { error: subtitle_language_invalid, detail: "subtitle_language takes off, a language tag of at most 35 characters, or null" }
+                auto_skip_intro_invalid:
+                  value: { error: auto_skip_intro_invalid, detail: "auto_skip_intro takes true, false or null" }
+                auto_play_next_invalid:
+                  value: { error: auto_play_next_invalid, detail: "auto_play_next takes true, false or null" }
+                countdown_seconds_invalid:
+                  value: { error: countdown_seconds_invalid, detail: "countdown_seconds takes a whole number from 1 to 15, or null" }
             text/plain:
               schema: { type: string, example: bad json }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -3436,7 +3457,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, extensions, history_most_watched]
+          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched]
           properties:
             browse_filters:
               type: boolean
@@ -3494,6 +3515,14 @@ components:
                 /api/v1/me/settings, language): true on a server with a database
                 and sign-in on. False, or absent on an older server, an app keeps
                 the choice on the device.
+            playback_settings:
+              type: boolean
+              description: >-
+                The account keeps audio_language, subtitle_language,
+                auto_skip_intro, auto_play_next and countdown_seconds (GET and
+                PATCH /api/v1/me/settings): true on a server with a database and
+                sign-in on. False, or absent on an older server, an app sends
+                none of them and keeps them on the device.
             extensions:
               type: boolean
               description: >-
@@ -4001,7 +4030,7 @@ components:
             series: { type: integer, description: series, episodes and every other kind, example: 3 }
     Settings:
       type: object
-      required: [language, watchlist_by_kind, home_rows_hidden]
+      required: [language, watchlist_by_kind, home_rows_hidden, audio_language, subtitle_language, auto_skip_intro, auto_play_next, countdown_seconds]
       properties:
         language:
           type: string
@@ -4019,6 +4048,37 @@ components:
             The rows of home the person switched off, each once, in the order home
             shows them; home leaves them out. Empty, which it is while nothing is
             set, shows every row.
+        audio_language:
+          type: string
+          nullable: true
+          maxLength: 35
+          description: >-
+            original, or the BCP 47 tag of the language of the audio; null while
+            nothing is chosen
+          example: original
+        subtitle_language:
+          type: string
+          nullable: true
+          maxLength: 35
+          description: >-
+            off, or the BCP 47 tag of the language of the subtitles; null while
+            nothing is chosen
+          example: "off"
+        auto_skip_intro:
+          type: boolean
+          nullable: true
+          description: Whether intros are skipped by themselves; null while nothing is chosen
+        auto_play_next:
+          type: boolean
+          nullable: true
+          description: Whether the next episode starts by itself; null while nothing is chosen
+        countdown_seconds:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 15
+          description: The seconds of the countdown; null while nothing is chosen
+          example: 3
     SettingsChange:
       type: object
       additionalProperties: false
@@ -4051,6 +4111,34 @@ components:
               type: array
               items: { $ref: "#/components/schemas/HomeRowId" }
               description: Rows the device switched on again; a row already on stays on
+        audio_language:
+          type: string
+          nullable: true
+          maxLength: 35
+          description: >-
+            original, or a BCP 47 tag, kept as sent; off and orig are refused;
+            null clears the choice
+        subtitle_language:
+          type: string
+          nullable: true
+          maxLength: 35
+          description: >-
+            off, or a BCP 47 tag, kept as sent; original and orig are refused;
+            null clears the choice
+        auto_skip_intro:
+          type: boolean
+          nullable: true
+          description: null clears the choice
+        auto_play_next:
+          type: boolean
+          nullable: true
+          description: null clears the choice
+        countdown_seconds:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 15
+          description: Nothing is clamped; null clears the choice
     HomeRowId:
       type: string
       enum: [continue-watching, next-up, recently-added-movies, recently-added-shows, top-rated]
@@ -4063,7 +4151,7 @@ components:
         a line of English for the log and for details, never a sentence for
         a person. A code that needs no values sends no values.
       properties:
-        error: { type: string, enum: [setting_unknown, language_invalid, watchlist_by_kind_invalid, home_rows_hidden_invalid] }
+        error: { type: string, enum: [setting_unknown, language_invalid, watchlist_by_kind_invalid, home_rows_hidden_invalid, audio_language_invalid, subtitle_language_invalid, auto_skip_intro_invalid, auto_play_next_invalid, countdown_seconds_invalid] }
         values:
           type: object
           description: setting_unknown alone; the other codes send none

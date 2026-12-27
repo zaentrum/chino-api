@@ -16,7 +16,7 @@ const languageInvalid = `{"error":"language_invalid","detail":"language takes a 
 // spoken is the settings as the store answers them with language, as JSON
 // text, and everything else at its first value.
 func spoken(language string) string {
-	return `{"language":` + language + `,"watchlist_by_kind":false,"home_rows_hidden":[]}` + "\n"
+	return `{"language":` + language + `,"watchlist_by_kind":false,"home_rows_hidden":[]` + noPlayback + "}\n"
 }
 
 // What is no language tag is refused, whether or not a database keeps
@@ -71,7 +71,7 @@ func Test16C24TheAccountKeepsTheAppsLanguage(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
 	h := filesRouter(t, is, "http://katalog-api.invalid", st)
-	de := `{"language":"de-CH","watchlist_by_kind":true,"home_rows_hidden":["next-up"]}` + "\n"
+	de := `{"language":"de-CH","watchlist_by_kind":true,"home_rows_hidden":["next-up"]` + noPlayback + "}\n"
 	checkSettings(t, h, bearerWith(t, is, "viewer-1", nil), []settingsCase{
 		{"at first", http.MethodGet, ``, http.StatusOK, spoken(`null`)},
 		{"cleared before anything is chosen", http.MethodPatch, `{"language":null}`, http.StatusOK, spoken(`null`)},
@@ -85,9 +85,9 @@ func Test16C24TheAccountKeepsTheAppsLanguage(t *testing.T) {
 		{"an app that knows no language", http.MethodPatch, `{"watchlist_by_kind":true}`, http.StatusOK, de},
 		{"still kept", http.MethodGet, ``, http.StatusOK, de},
 		{"cleared", http.MethodPatch, `{"language":null}`, http.StatusOK,
-			`{"language":null,"watchlist_by_kind":true,"home_rows_hidden":["next-up"]}` + "\n"},
+			`{"language":null,"watchlist_by_kind":true,"home_rows_hidden":["next-up"]` + noPlayback + "}\n"},
 		{"chosen again", http.MethodPatch, `{"language":"ja"}`, http.StatusOK,
-			`{"language":"ja","watchlist_by_kind":true,"home_rows_hidden":["next-up"]}` + "\n"},
+			`{"language":"ja","watchlist_by_kind":true,"home_rows_hidden":["next-up"]` + noPlayback + "}\n"},
 	})
 	checkSettings(t, h, bearerWith(t, is, "viewer-2", nil), []settingsCase{
 		{"another person's", http.MethodGet, ``, http.StatusOK, spoken(`null`)},
@@ -139,7 +139,7 @@ func Test16C24AppConfigSaysWhetherTheAccountKeepsTheLanguage(t *testing.T) {
 // openapi.yaml lists the field and the code of its refusal.
 func Test16C24OpenAPIListsTheLanguage(t *testing.T) {
 	doc := string(openapi)
-	if s := yamlBlock(doc, "    Settings:"); !strings.Contains(s, "required: [language, watchlist_by_kind, home_rows_hidden]") {
+	if s := yamlBlock(doc, "    Settings:"); !strings.Contains(s, "required: [language, watchlist_by_kind, home_rows_hidden,") {
 		t.Errorf("Settings has no language:\n%s", s)
 	}
 	if s := yamlBlock(doc, "    SettingsChange:"); !strings.Contains(s, "        language:") {

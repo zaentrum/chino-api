@@ -21,7 +21,8 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 	kept := map[string][]string{
 		"account_lock_tries": {"device", "tried_at", "tries", "user_id"},
 		"account_locks":      {"code_hash", "locked_until", "set_at", "user_id"},
-		"account_settings":   {"home_rows_hidden", "language", "updated_at", "user_id", "watchlist_by_kind"},
+		"account_settings": {"audio_language", "auto_play_next", "auto_skip_intro", "countdown_seconds", "home_rows_hidden",
+			"language", "subtitle_language", "updated_at", "user_id", "watchlist_by_kind"},
 		"cast_passes": {"answers", "bitmap_subtitle_ids", "created_at", "file_ids", "font_ids", "item_id", "marks",
 			"pass_hash", "subtitle_ids", "used_at", "user_id"},
 		"cast_sessions": {"answers", "bitmap_subtitle_ids", "created_at", "ended_at", "expires_at", "file_ids",

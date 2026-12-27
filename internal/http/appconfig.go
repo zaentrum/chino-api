@@ -60,7 +60,11 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 			// switched off (home_rows_hidden, change 16.C28), true where the
 			// settings store is kept, as for watchlist_kinds. language: the account
 			// keeps the language chosen for the apps (language, change 16.C24),
-			// true where the settings store is kept. extensions: the platform serves what
+			// true where the settings store is kept. playback_settings: the
+			// account keeps audio_language, subtitle_language, auto_skip_intro,
+			// auto_play_next and countdown_seconds (change 16.C33), true where
+			// the settings store is kept; an app sends none of them where it is
+			// false or missing. extensions: the platform serves what
 			// its addons add to the apps, at
 			// /api/portal/contributions/chino (EXTENSIONS_ENABLED); a client
 			// asks nothing of a server where it is false. browse_filters:
@@ -86,6 +90,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 				"watchlist_kinds":      keepsSettings && cfg.OIDCEnabled,
 				"home_rows":            keepsSettings && cfg.OIDCEnabled,
 				"language":             keepsSettings && cfg.OIDCEnabled,
+				"playback_settings":    keepsSettings && cfg.OIDCEnabled,
 				"extensions":           cfg.ExtensionsEnabled,
 			},
 		}

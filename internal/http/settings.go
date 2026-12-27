@@ -2,12 +2,14 @@ package http
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/store"
@@ -21,7 +23,10 @@ import (
 // 16.C24); watchlist_by_kind, whether every list shows
 // its movies and its shows apart (the lists by kind, watchlists.go), and
 // home_rows_hidden, the ids of the home rows the person switched off (change
-// 16.C28; store.HomeRows names the ids).
+// 16.C28; store.HomeRows names the ids); and the playback settings (change
+// 16.C33), each null while nothing is chosen: audio_language and
+// subtitle_language, auto_skip_intro and auto_play_next, and
+// countdown_seconds.
 //
 // A PATCH sets each field its body names. A field the store does not keep,
 // or a value a field does not take, refuses the request in the form of
@@ -49,11 +54,73 @@ var languageTag = regexp.MustCompile(`^(?:` +
 	`(?:-[Xx](?:-[A-Za-z0-9]{1,8})+)?` +
 	`|[Xx](?:-[A-Za-z0-9]{1,8})+)$`)
 
+// The words of audio_language and subtitle_language that are no language,
+// although each has the form of a tag. originalShort is what apps kept on the
+// device for the original audio; neither field takes it.
+const (
+	audioOriginal = "original"
+	subtitlesOff  = "off"
+	originalShort = "orig"
+)
+
+// The countdown's bounds, in seconds.
+const (
+	minCountdown = 1
+	maxCountdown = 15
+)
+
+// isLanguageTag is whether s is a language tag that is kept.
+func isLanguageTag(s string) bool {
+	return len(s) <= maxLanguageTag && languageTag.MatchString(s)
+}
+
+// languageChoice is what raw chooses of a field that takes the word own or a
+// language: "" for null, which clears the choice. False for anything else,
+// the words of the two fields that are not own among them, and any of them in
+// another spelling: a tag's letters have no case, so "OFF" is "off".
+func languageChoice(raw json.RawMessage, own string) (*string, bool) {
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, false
+	}
+	if value == nil {
+		return new(string), true
+	}
+	if *value == own {
+		return value, true
+	}
+	for _, word := range []string{audioOriginal, subtitlesOff, originalShort} {
+		if strings.EqualFold(*value, word) {
+			return nil, false
+		}
+	}
+	return value, isLanguageTag(*value)
+}
+
+// choice is what raw chooses of a field that takes a T or null; false for
+// anything else.
+func choice[T any](raw json.RawMessage) (*sql.Null[T], bool) {
+	var value *T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, false
+	}
+	if value == nil {
+		return &sql.Null[T]{}, true
+	}
+	return &sql.Null[T]{V: *value, Valid: true}, true
+}
+
 // settingsJSON is the settings as the store answers them.
 type settingsJSON struct {
 	Language        *string  `json:"language"`
 	WatchlistByKind bool     `json:"watchlist_by_kind"`
 	HomeRowsHidden  []string `json:"home_rows_hidden"`
+	// null while nothing is chosen.
+	AudioLanguage    *string `json:"audio_language"`
+	SubtitleLanguage *string `json:"subtitle_language"`
+	AutoSkipIntro    *bool   `json:"auto_skip_intro"`
+	AutoPlayNext     *bool   `json:"auto_play_next"`
+	CountdownSeconds *int    `json:"countdown_seconds"`
 }
 
 func toSettingsJSON(s store.Settings) settingsJSON {
@@ -61,7 +128,9 @@ func toSettingsJSON(s store.Settings) settingsJSON {
 	if hidden == nil {
 		hidden = []string{}
 	}
-	out := settingsJSON{WatchlistByKind: s.WatchlistByKind, HomeRowsHidden: hidden}
+	out := settingsJSON{WatchlistByKind: s.WatchlistByKind, HomeRowsHidden: hidden,
+		AudioLanguage: s.AudioLanguage, SubtitleLanguage: s.SubtitleLanguage,
+		AutoSkipIntro: s.AutoSkipIntro, AutoPlayNext: s.AutoPlayNext, CountdownSeconds: s.CountdownSeconds}
 	if s.Language != "" {
 		out.Language = &s.Language
 	}
@@ -100,7 +169,10 @@ func getSettings(st *store.Store) http.HandlerFunc {
 
 // patchSettings -> PATCH /me/settings {"language": tag|null,
 // "watchlist_by_kind": true|false|null,
-// "home_rows_hidden": {"add": [row ids], "remove": [row ids]}}.
+// "home_rows_hidden": {"add": [row ids], "remove": [row ids]},
+// "audio_language": "original"|tag|null, "subtitle_language": "off"|tag|null,
+// "auto_skip_intro": true|false|null, "auto_play_next": true|false|null,
+// "countdown_seconds": 1 to 15|null}.
 // 200 with the settings as kept. Without a database, where nothing is kept,
 // a change the store takes is answered as creating, renaming or deleting a
 // list is then (listError of store.ErrListNotFound).
@@ -181,7 +253,7 @@ func settingsChange(body map[string]json.RawMessage) (store.SettingsChange, *cod
 		case "language":
 			var tag *string
 			if err := json.Unmarshal(body[name], &tag); err != nil ||
-				tag != nil && (len(*tag) > maxLanguageTag || !languageTag.MatchString(*tag)) {
+				tag != nil && !isLanguageTag(*tag) {
 				return store.SettingsChange{}, &codeAnswer{Error: "language_invalid",
 					Detail: "language takes a language tag of at most 35 characters, or null"}
 			}
@@ -206,6 +278,43 @@ func settingsChange(body map[string]json.RawMessage) (store.SettingsChange, *cod
 					Detail: `home_rows_hidden takes {"add": [home row ids], "remove": [home row ids]}`}
 			}
 			change.HomeRows = &rows
+		case "audio_language":
+			value, ok := languageChoice(body[name], audioOriginal)
+			if !ok {
+				return store.SettingsChange{}, &codeAnswer{Error: "audio_language_invalid",
+					Detail: "audio_language takes original, a language tag of at most 35 characters, or null"}
+			}
+			change.AudioLanguage = value
+		case "subtitle_language":
+			value, ok := languageChoice(body[name], subtitlesOff)
+			if !ok {
+				return store.SettingsChange{}, &codeAnswer{Error: "subtitle_language_invalid",
+					Detail: "subtitle_language takes off, a language tag of at most 35 characters, or null"}
+			}
+			change.SubtitleLanguage = value
+		case "auto_skip_intro":
+			value, ok := choice[bool](body[name])
+			if !ok {
+				return store.SettingsChange{}, &codeAnswer{Error: "auto_skip_intro_invalid",
+					Detail: "auto_skip_intro takes true, false or null"}
+			}
+			change.AutoSkipIntro = value
+		case "auto_play_next":
+			value, ok := choice[bool](body[name])
+			if !ok {
+				return store.SettingsChange{}, &codeAnswer{Error: "auto_play_next_invalid",
+					Detail: "auto_play_next takes true, false or null"}
+			}
+			change.AutoPlayNext = value
+		case "countdown_seconds":
+			// An int takes a number without a fraction and an exponent: 3, not
+			// 3.0. null leaves it not Valid, which clears the choice.
+			value, ok := choice[int](body[name])
+			if !ok || value.Valid && (value.V < minCountdown || value.V > maxCountdown) {
+				return store.SettingsChange{}, &codeAnswer{Error: "countdown_seconds_invalid",
+					Detail: "countdown_seconds takes a whole number from 1 to 15, or null"}
+			}
+			change.CountdownSeconds = value
 		default:
 			return store.SettingsChange{}, &codeAnswer{Error: "setting_unknown",
 				Values: map[string]any{"name": name}, Detail: "the settings store keeps no such field"}

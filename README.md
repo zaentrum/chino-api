@@ -534,12 +534,29 @@ signed in to a deleted account elsewhere signs it out on `401`
 ### The account's settings
 
 `GET /api/v1/me/settings` answers the settings the account keeps, the same on
-every device it signs in on: `{"language": null, "watchlist_by_kind": false, "home_rows_hidden": []}`:
+every device it signs in on: `{"language": null, "watchlist_by_kind": false, "home_rows_hidden": [],
+"audio_language": null, "subtitle_language": null, "auto_skip_intro": null, "auto_play_next": null,
+"countdown_seconds": null}`:
 the language chosen for the apps (change 16.C24), `null` while nothing is
 chosen; whether every list shows its movies and its shows apart, `false` while nothing
 is set, and the rows of home the person switched off (change 16.C28), by id:
 `continue-watching`, `next-up`, `recently-added-movies`, `recently-added-shows`,
-`top-rated`; empty, which it is while nothing is set, shows every row.
+`top-rated`; empty, which it is while nothing is set, shows every row. The last
+five are the playback settings (change 16.C33), each `null` while nothing is
+chosen, so that a choice is told from an app's first value:
+
+| Field | Values |
+|---|---|
+| `audio_language` | `original`, or a language tag |
+| `subtitle_language` | `off`, or a language tag |
+| `auto_skip_intro` | `true`, `false` |
+| `auto_play_next` | `true`, `false` |
+| `countdown_seconds` | a whole number from 1 to 15, without a fraction or an exponent (`3`, not `3.0`) |
+
+A `PATCH` sets the fields its body names and no others, and `null` clears one.
+A language tag is kept as sent, at most 35 characters; `orig` is refused in
+both languages, `off` as an audio language and `original` as a subtitle
+language, in any capitals, and the words themselves are written as above.
 `PATCH /api/v1/me/settings` with `{"language": "de-CH"}` keeps any BCP 47 tag of
 at most 35 characters, also one no app has yet, and `null` clears it. With
 `{"watchlist_by_kind": true}` it sets that and
@@ -550,7 +567,7 @@ another device from an older copy is kept; the list stays each row once, in the
 order of home. Either key may be left out, a row already off stays off on `add`
 and a row already on stays on on `remove`, and one id in both lists is refused.
 They are kept by
-the account's subject (migration 006, `account_settings`) and deleted with
+the account's subject (migrations 006 and 020, `account_settings`) and deleted with
 its data. A request that is refused changes nothing, the fields beside the
 refused one neither, and answers `400` with a code, the values it needs, and a
 line for the log; a code that needs no values sends no `values`:
@@ -561,15 +578,18 @@ line for the log; a code that needs no values sends no `values`:
 | `{"error": "language_invalid", "detail": "…"}` | a value of `language` that is neither `null` nor a language tag of at most 35 characters |
 | `{"error": "watchlist_by_kind_invalid", "detail": "…"}` | a value of `watchlist_by_kind` that is neither `true`, `false` nor `null` |
 | `{"error": "home_rows_hidden_invalid", "detail": "…"}` | a value of `home_rows_hidden` that is not an object of `add` and `remove`, each a list of the ids above (a plain list and `null` are not), or an id in both |
+| `{"error": "audio_language_invalid", "detail": "…"}`, and the same of `subtitle_language` | a value the language field does not take |
+| `{"error": "auto_skip_intro_invalid", "detail": "…"}`, and the same of `auto_play_next` | a value that is neither `true`, `false` nor `null` |
+| `{"error": "countdown_seconds_invalid", "detail": "…"}` | a value that is neither `null` nor a whole number from 1 to 15; nothing is clamped |
 | `bad json`, as plain text | a body that is no JSON object: one that names a field twice, has more than white space after the object, or is longer than 4096 bytes, too |
 
 Without a database nothing is kept: the settings answer their first values, a
 `PATCH` the store takes answers `404` `list not found`, as creating, renaming
 or deleting a list answers without one, and `GET /api/config` says
-`features.watchlist_kinds`, `features.home_rows` and `features.language` as
-`false`, so the apps leave the settings out or keep them on the device. With
+`features.watchlist_kinds`, `features.home_rows`, `features.language` and
+`features.playback_settings` as `false`, so the apps leave the settings out or keep them on the device. With
 sign-in off (`OIDC_ENABLED=false`) a request has no account: the routes
-answer `401`, and those three features are `false`
+answer `401`, and those four features are `false`
 as well. The apps offer the home group of settings where `features.home_rows` is true.
 
 ### The account lock
