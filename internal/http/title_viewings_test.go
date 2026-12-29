@@ -72,8 +72,8 @@ func Test6C27AMovieSaysItsViewingsInTheViewersZone(t *testing.T) {
 	user := bearerWith(t, is, "v1", nil)
 
 	for query, want := range map[string]string{
-		"m1/viewings?tz=UTC":                 `{"count":3,"days":["2026-12-03","2026-12-03","2026-10-31"]}`,
-		"m1/viewings?" + tz("Europe/Zurich"): `{"count":3,"days":["2026-12-03","2026-12-03","2026-11-01"]}`,
+		"m1/viewings?tz=UTC":                 `{"count":3,"days":["2026-12-03","2026-12-03","2026-10-31"],"all_accounts":4}`,
+		"m1/viewings?" + tz("Europe/Zurich"): `{"count":3,"days":["2026-12-03","2026-12-03","2026-11-01"],"all_accounts":4}`,
 		"m2/viewings?tz=UTC":                 `{"count":0,"days":[]}`,
 	} {
 		w := do(h, http.MethodGet, "/api/v1/me/items/"+query, user)
@@ -117,7 +117,7 @@ func Test6C27AShowCountsFullRunThroughs(t *testing.T) {
 		{"e2", "2025-03-02T10:00:00Z"},
 	})
 	// Episode three is not watched yet.
-	get("s1", `{"count":0,"days":[],"episodes":{"e1":{"count":1,"days":["2025-03-01"]},"e2":{"count":1,"days":["2025-03-02"]}}}`)
+	get("s1", `{"count":0,"days":[],"episodes":{"e1":{"count":1,"days":["2025-03-01"]},"e2":{"count":1,"days":["2025-03-02"]}},"all_accounts":0.7,"episodes_all_accounts":{"e1":1,"e2":1}}`)
 	viewAt(t, dsn, "v1", [][2]string{
 		{"e3", "2025-03-05T10:00:00Z"},
 		{"e1", "2025-04-01T10:00:00Z"}, // a second time, before e3's first
@@ -129,11 +129,12 @@ func Test6C27AShowCountsFullRunThroughs(t *testing.T) {
 	episodes := `"e1":{"count":3,"days":["2025-04-02","2025-04-01","2025-03-01"]},` +
 		`"e2":{"count":2,"days":["2025-06-01","2025-03-02"]},` +
 		`"e3":{"count":2,"days":["2025-05-01","2025-03-05"]},` +
-		`"sp":{"count":1,"days":["2025-07-01"]}}}`
-	get("s1", `{"count":2,"days":["2025-06-01","2025-03-05"],"episodes":{`+episodes)
+		`"sp":{"count":1,"days":["2025-07-01"]}},`
+	totals := `"episodes_all_accounts":{"e1":3,"e2":2,"e3":2,"sp":1}}`
+	get("s1", `{"count":2,"days":["2025-06-01","2025-03-05"],"episodes":{`+episodes+`"all_accounts":2.3,`+totals)
 	// Episodes of 2026 and 2027 come out: the runs of 2025 stand.
 	grown.Store(true)
-	get("s1", `{"count":2,"days":["2025-06-01","2025-03-05"],"episodes":{`+episodes)
+	get("s1", `{"count":2,"days":["2025-06-01","2025-03-05"],"episodes":{`+episodes+`"all_accounts":1.4,`+totals)
 	// A third run, in 2026: the episode of 2026 counts for it and has to
 	// have been watched three times, the one of 2027 does not count.
 	viewAt(t, dsn, "v1", [][2]string{
@@ -154,7 +155,7 @@ func Test6C27AShowCountsFullRunThroughs(t *testing.T) {
 
 	// A show of specials alone has no run.
 	viewAt(t, dsn, "v1", [][2]string{{"x1", "2025-03-01T10:00:00Z"}})
-	get("s2", `{"count":0,"days":[],"episodes":{"x1":{"count":1,"days":["2025-03-01"]}}}`)
+	get("s2", `{"count":0,"days":[],"episodes":{"x1":{"count":1,"days":["2025-03-01"]}},"episodes_all_accounts":{"x1":1}}`)
 }
 
 // 6.C27: an episode the viewer's limits leave out is neither listed nor asked
@@ -173,8 +174,8 @@ func Test6C27ALimitedViewersRunsLeaveHiddenEpisodesOut(t *testing.T) {
 		claim any
 		want  string
 	}{
-		{nil, `{"count":1,"days":["2025-03-05"],"episodes":{` + seen + `,"e3":{"count":1,"days":["2025-03-05"]}}}`},
-		{12, `{"count":1,"days":["2025-03-02"],"episodes":{` + seen + `}}`},
+		{nil, `{"count":1,"days":["2025-03-05"],"episodes":{` + seen + `,"e3":{"count":1,"days":["2025-03-05"]}},"all_accounts":1,"episodes_all_accounts":{"e1":1,"e2":1,"e3":1}}`},
+		{12, `{"count":1,"days":["2025-03-02"],"episodes":{` + seen + `},"all_accounts":1,"episodes_all_accounts":{"e1":1,"e2":1}}`},
 	} {
 		w := do(h, http.MethodGet, "/api/v1/me/items/s1/viewings?tz=UTC", bearerWith(t, is, "v1", tc.claim))
 		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != tc.want {
@@ -210,7 +211,7 @@ func Test6C27ARunsYearIsTheViewersZones(t *testing.T) {
 }
 
 // 6.C27: an episode says its own viewings, a show counts none of another
-// account's, and a show whose episodes the catalog does not list is 404.
+// account's as this account's, and a show whose episodes the catalog does not list is 404.
 func Test6C27AnEpisodeAnotherAccountAndAShowWithoutAList(t *testing.T) {
 	st, dsn := testStoreAt(t)
 	is := newIssuer(t)
@@ -225,9 +226,9 @@ func Test6C27AnEpisodeAnotherAccountAndAShowWithoutAList(t *testing.T) {
 		code     int
 		want     string
 	}{
-		{"v2", "e1", http.StatusOK, `{"count":1,"days":["2025-03-01"]}`},
-		{"v1", "e1", http.StatusOK, `{"count":0,"days":[]}`},
-		{"v1", "s1", http.StatusOK, `{"count":0,"days":[],"episodes":{}}`},
+		{"v2", "e1", http.StatusOK, `{"count":1,"days":["2025-03-01"],"all_accounts":1}`},
+		{"v1", "e1", http.StatusOK, `{"count":0,"days":[],"all_accounts":1}`},
+		{"v1", "s1", http.StatusOK, `{"count":0,"days":[],"episodes":{},"all_accounts":1,"episodes_all_accounts":{"e1":1,"e2":1,"e3":1}}`},
 		{"v1", "s4", http.StatusNotFound, "not found"},
 	} {
 		w := do(h, http.MethodGet, "/api/v1/me/items/"+tc.id+"/viewings?tz=UTC", bearerWith(t, is, tc.user, nil))
