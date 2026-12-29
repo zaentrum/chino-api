@@ -52,6 +52,9 @@ var accountTables = []accountTable{
 	{name: "cast_passes", at: "GREATEST(r.created_at, r.used_at)"},
 	{name: "cast_sessions", at: "r.created_at"},
 	{name: "play_sessions", at: "GREATEST(r.started_at, r.last_beat_at)"},
+	// The devices that are there (devices.go): one deleted loses its
+	// connection.
+	{name: "devices", at: "r.refreshed_at"},
 	// The account's code and the counts of its wrong tries (lock.go), and what
 	// is kept of the person's own deletion (own_deletions.go). Deleted counts
 	// none of them: it says nothing of a code.

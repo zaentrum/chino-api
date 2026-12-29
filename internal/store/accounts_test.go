@@ -27,12 +27,13 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 			"pass_hash", "subtitle_ids", "used_at", "user_id"},
 		"cast_sessions": {"answers", "bitmap_subtitle_ids", "created_at", "ended_at", "expires_at", "file_ids",
 			"font_ids", "id", "item_id", "marks", "session_hash", "subtitle_ids", "user_id"},
+		"devices":       {"can", "client", "closed_at", "conn", "device_id", "instance", "kind", "name", "refreshed_at", "shown", "since", "user_id"},
 		"likes":         {"item_id", "liked_at", "user_id"},
 		"own_deletions": {"begun_at", "deletion", "try_after", "user_id"},
 		// ended_by_name is a name, of whoever stopped a play: no id.
-		"play_sessions": {"client", "device_id", "device_kind", "device_name", "ended_at", "ended_by", "ended_by_name",
-			"expires_at", "extra_id", "height", "id", "item_id", "kind", "last_beat_at", "max_height", "position_sec",
-			"started_at", "state", "user_id", "user_name"},
+		"play_sessions": {"client", "device_id", "device_kind", "device_name", "device_shown", "ended_at", "ended_by", "ended_by_name",
+			"expires_at", "extra_id", "height", "id", "item_id", "kind", "last_beat_at", "max_height", "position_at", "position_sec",
+			"said", "started_at", "state", "user_id", "user_name"},
 		"playback_progress": {"duration_sec", "item_id", "position_sec", "updated_at", "user_id"},
 		"viewings":          {"id", "item_id", "user_id", "watched_at"},
 		"watched_history":   {"item_id", "show_asked", "show_asked_at", "user_id", "watched_at"},
@@ -135,6 +136,8 @@ func TestAccountsWithData(t *testing.T) {
 			VALUES (` + hash + `, $1, 'm', '{}', '{}', '{}', '', $2, '2099-01-01')`,
 		"play_sessions": `INSERT INTO play_sessions (id, user_id, user_name, kind, item_id, device_id, device_name, device_kind, client, started_at, last_beat_at, expires_at)
 			VALUES ('p', $1, 'n', 'play', 'm', 'd', 'n', 'tv', 'c', '2025-01-01', $2, '2099-01-01')`,
+		"devices": `INSERT INTO devices (user_id, device_id, name, kind, client, shown, can, instance, conn, since, refreshed_at)
+			VALUES ($1, 'd', 'n', 'tv', 'c', true, '{}', 'i', 'c', '2025-01-01', $2)`,
 		"account_lock_tries": `INSERT INTO account_lock_tries (user_id, device, tries, tried_at) VALUES ($1, 'd', 1, $2)`,
 		"account_locks":      `INSERT INTO account_locks (user_id, code_hash, set_at) VALUES ($1, 'h', $2)`,
 		"own_deletions":      `INSERT INTO own_deletions (user_id, deletion, begun_at, try_after) VALUES ($1, 'x', $2, '2099-01-01')`,

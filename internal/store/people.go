@@ -104,6 +104,11 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, gone bool) (*
 			*table.deleted(&d.Deleted) = tag.RowsAffected()
 		}
 	}
+	// The connections of the account's devices end once this commits.
+	if _, err := tx.Exec(ctx, `SELECT `+tellAccount(`$1::text`), userID); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
 	return d, nil
 }
 

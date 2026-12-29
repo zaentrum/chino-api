@@ -59,6 +59,11 @@ const (
 	PlayEndedByTimeout = "timeout"
 )
 
+// PlayStateLoading is the state of a player that has a title and does not
+// play it yet (14.C11). The person's own devices are told of it; the lists of
+// streams, which knew playing and paused before it, say no state then.
+const PlayStateLoading = "loading"
+
 // ErrPlayNoDatabase: play sessions are kept in the database, and there is
 // none.
 var ErrPlayNoDatabase = errors.New("play sessions need the database")
@@ -105,7 +110,8 @@ type PlaySession struct {
 	DeviceKind string
 	Client     string
 	// State and Height are what the last beat that said one said: playing or
-	// paused, and the height playing; nil before one.
+	// paused, and the height playing; nil before one, and State while the
+	// player loads.
 	State  *string
 	Height *int
 	// StartedAt is when the session was asked for.
@@ -114,7 +120,7 @@ type PlaySession struct {
 
 // selectPlaySessions reads PlaySessions; the condition follows it.
 const selectPlaySessions = `SELECT id, user_id, user_name, kind, item_id, extra_id,
-	device_name, device_kind, client, state, height, started_at FROM play_sessions `
+	device_name, device_kind, client, NULLIF(state, '` + PlayStateLoading + `'), height, started_at FROM play_sessions `
 
 // playSessions are the sessions the condition where takes, newest first.
 func playSessions(ctx context.Context, q interface {
@@ -148,13 +154,24 @@ func (*TooManyStreams) Error() string {
 // PlayBeat is what a beat says of its session; a field that is nil was not
 // said. A beat that names a title names its extra too, or none; a download's
 // session keeps the title it was opened for, which its pass is for alone.
+//
+// With another title, what was said of the one before is said no more: its
+// position, length, tracks and part. The speed and the level are the
+// player's, and stay.
 type PlayBeat struct {
 	State       *string
 	ItemID      *string
 	ExtraID     *string
 	PositionSec *int
 	Height      *int
+	// Said are the other fields the beat said (PlaySaid), by their names
+	// there, a null among them: a beat says so that there are no subtitles.
+	Said map[string]any
 }
+
+// playChanged is whether a beat names another title ($4, $5) than its
+// session had.
+const playChanged = `($4::text IS NOT NULL AND kind <> '` + PlayKindDownload + `' AND (item_id, extra_id) IS DISTINCT FROM ($4::text, $5::text))`
 
 // PlayEnd is how a session ended: by whom, and an admin's name where it is
 // known.
@@ -238,8 +255,9 @@ func (s *Store) StopPlaySession(ctx context.Context, id, name string) (*PlayEnd,
 		return nil, err
 	}
 	tag, err := s.p.Exec(ctx,
-		`UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedByAdmin+`', ended_by_name = NULLIF($2, '')
-		 WHERE id = $1 AND ended_at IS NULL`, id, name)
+		`WITH ended AS (UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedByAdmin+`', ended_by_name = NULLIF($2, '')
+		 WHERE id = $1 AND ended_at IS NULL RETURNING user_id)
+		 SELECT `+tellAccount(`user_id`)+` FROM ended`, id, name)
 	if err != nil || tag.RowsAffected() == 1 {
 		return nil, err
 	}
@@ -355,13 +373,18 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 			userID, o.DeviceID, o.Kind == PlayKindDownload); err != nil {
 			return err
 		}
+		// The person's other devices are told of it and of the end above. A
+		// device that is there says whether it is shown; a cast is by the
+		// phone it is of.
 		return tx.QueryRow(ctx,
-			`INSERT INTO play_sessions (id, user_id, user_name, kind, item_id, extra_id,
-			   device_id, device_name, device_kind, client, max_height, expires_at, started_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 second', $13)
-			 RETURNING expires_at`,
+			`WITH opened AS (INSERT INTO play_sessions (id, user_id, user_name, kind, item_id, extra_id,
+			   device_id, device_name, device_kind, client, max_height, expires_at, started_at, device_shown)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 second', $13,
+			   (SELECT shown FROM devices WHERE user_id = $2 AND device_id = split_part($7::varchar, '/', 1)))
+			 RETURNING user_id, expires_at)
+			 SELECT expires_at, `+tellAccount(`user_id`)+`::text FROM opened`,
 			id, userID, o.Name, o.Kind, o.ItemID, o.ExtraID,
-			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds(), asked).Scan(&expires)
+			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds(), asked).Scan(&expires, nil)
 	})
 	if err == nil && full != nil {
 		err = full
@@ -383,15 +406,24 @@ func (s *Store) BeatPlaySession(ctx context.Context, userID, id string, b PlayBe
 	}
 	var end *PlayEnd
 	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
+		said := b.Said
+		if said == nil {
+			said = map[string]any{}
+		}
+		// One statement, the other devices told in it.
 		tag, err := tx.Exec(ctx,
-			`UPDATE play_sessions SET last_beat_at = now(),
+			`WITH beat AS (UPDATE play_sessions SET last_beat_at = now(),
 			   state = COALESCE($3, state),
 			   item_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN item_id ELSE $4 END,
 			   extra_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN extra_id ELSE $5 END,
-			   position_sec = COALESCE($6, position_sec),
+			   position_sec = CASE WHEN $6::int IS NOT NULL THEN $6::int WHEN `+playChanged+` THEN NULL ELSE position_sec END,
+			   position_at = CASE WHEN $6::int IS NOT NULL THEN now() WHEN `+playChanged+` THEN NULL ELSE position_at END,
+			   said = CASE WHEN `+playChanged+` THEN said - ARRAY['durationSec', 'audio', 'subtitle', 'part'] ELSE said END || $8::jsonb,
 			   height = COALESCE($7, height)
-			 WHERE id = $1 AND user_id = $2 AND `+playAlive,
-			id, userID, b.State, b.ItemID, b.ExtraID, b.PositionSec, b.Height)
+			 WHERE id = $1 AND user_id = $2 AND `+playAlive+`
+			 RETURNING user_id, kind)
+			 SELECT CASE WHEN kind = '`+PlayKindPlay+`' THEN `+tellAccount(`user_id`)+`::text END FROM beat`,
+			id, userID, b.State, b.ItemID, b.ExtraID, b.PositionSec, b.Height, said)
 		if err != nil || tag.RowsAffected() == 1 {
 			return err
 		}
@@ -422,8 +454,9 @@ func (s *Store) EndPlaySession(ctx context.Context, userID, id string) error {
 			return err
 		}
 		_, err := tx.Exec(ctx,
-			`UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedBySelf+`'
-			 WHERE id = $1 AND user_id = $2 AND ended_at IS NULL`, id, userID)
+			`WITH ended AS (UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedBySelf+`'
+			 WHERE id = $1 AND user_id = $2 AND ended_at IS NULL RETURNING user_id)
+			 SELECT `+tellAccount(`user_id`)+` FROM ended`, id, userID)
 		return err
 	})
 }
