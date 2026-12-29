@@ -36,6 +36,10 @@ const (
 	deviceComment = 20 * time.Second
 	// deviceWrite is how long one write to an app may take.
 	deviceWrite = 10 * time.Second
+	// devicePeer is how long what was sent may stay unacknowledged: an app
+	// that vanished without closing its connection is given up within a minute,
+	// by the first comment it does not acknowledge.
+	devicePeer = 40 * time.Second
 	// deviceTitles is how long an event waits for the catalog to name its
 	// titles: it goes out without those it has not named by then, and again
 	// once it has.
@@ -339,6 +343,7 @@ func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, ev
 				return c.Send(devices.Event{Name: "catalog", Data: func() any { return json.RawMessage(payload) }})
 			})
 		}()
+		giveUpPeer(r, devicePeer)
 		writeDevices(ctx, w, c)
 	}
 }

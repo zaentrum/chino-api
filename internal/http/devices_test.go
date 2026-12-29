@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +53,9 @@ type instance struct {
 	*httptest.Server
 	events *eventsse.Broker
 	stop   context.CancelFunc
+	// conns are the server's own ends of its connections, which mu guards.
+	mu    sync.Mutex
+	conns []*net.TCPConn
 }
 
 // starts is an instance that listens at listenURL, "" for the database's own
@@ -76,6 +81,13 @@ func (dw *deviceWorld) starts(t *testing.T, listenURL string) *instance {
 	// As cmd/server has it, but shorter: it is for the request, and ends no
 	// stream.
 	in.Config.ReadTimeout, in.Config.IdleTimeout = time.Second, time.Minute
+	served := NewServer("", nil).ConnContext
+	in.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		in.conns = append(in.conns, c.(*net.TCPConn))
+		return served(ctx, c)
+	}
 	in.Start()
 	t.Cleanup(func() {
 		cancel()

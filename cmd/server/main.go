@@ -52,22 +52,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           router,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		// WriteTimeout=0 → no per-response deadline. The 30s default
-		// was killing /play streams mid-transcode: chino-api stopped
-		// writing to the client after 30s of wall time, which cancels
-		// the upstream proxy's context, which SIGKILLs ffmpeg. Player
-		// saw a truncated empty_moov duration, fired `ended`, and
-		// reconnected ~every 20s. Long-lived video responses need no
-		// write deadline; the upstream's own context cancel (client
-		// disconnect, server shutdown) still terminates the request.
-		WriteTimeout: 0,
-		IdleTimeout:  120 * time.Second,
-	}
+	srv := chinohttp.NewServer(cfg.Addr, router)
 
 	go events.Run(ctx, cfg.KafkaBrokers, cfg.KafkaCertDir, cfg.KafkaTopicPrefix)
 	go sweepCast(ctx, st)

@@ -1381,6 +1381,16 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
   seconds.
 - **A slow app** holds up nobody: 64 events wait for it, a write takes 10
   seconds at most, and then its connection is closed.
+- **An app that vanished** without closing its connection, as a TV that lost
+  its power or a phone its network, is given up within about 60 seconds: a
+  comment goes out every 20, and what is not acknowledged for 40 ends the
+  connection. The device leaves 10 seconds later. That holds on Linux and where
+  chino-api has the app's connection itself. Behind a proxy it is the proxy
+  that acknowledges, and the proxy's own time counts, for an end that
+  acknowledges nothing or takes nothing; at the latest the connection ends with
+  the bearer it was opened with. An app that is only held still by its system
+  is there until then too: the system goes on acknowledging. An ask to such a
+  device ends in its time, with `device_no_answer`.
 - **What is kept** is a row of `devices` for each device that is there. Its
   instance refreshes all of its own in one statement every 20 seconds, and a
   row nobody has refreshed for 45 is deleted. The metric

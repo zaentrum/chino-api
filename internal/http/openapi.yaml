@@ -2684,14 +2684,17 @@ paths:
         device, one of them whole, for each that comes or changes; gone, with
         the ref of one that left; ask, what another device asks of this one
         (DeviceAsked), which it answers at /v1/me/devices/asks/{askId}; and
-        catalog, what GET /v1/events sends. A device is told of those that are there, and of those that play a
-        title (a session of the kind play), there or not; never of one that
-        is left out (shown false), of zap or of a download. A cast is a
+        catalog, what GET /v1/events sends. A device is told of those that are
+        there, and of those that play a title (a session of the kind play),
+        there or not; never of one that is left out (shown false), of zap or
+        of a download. A cast is a
         device of its own, with the screen's name, there by the phone that
         casts. A device leaves when its connection has been closed for 10
         seconds; one that plays stays, with connected false, until its
         session ends. A comment comes every 20 seconds: an app that hears
-        nothing for 45 connects again. The stream ends when the bearer it was
+        nothing for 45 connects again. An app that vanishes without closing
+        is given up within about 60 seconds, or, behind a proxy, once the
+        proxy gives it up. The stream ends when the bearer it was
         opened with runs out, when the app does not keep up, when the
         server ends or loses sight of the other instances, and with the
         account; the app connects again and has a whole list. It ends too when
