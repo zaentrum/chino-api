@@ -58,13 +58,19 @@ type playTitles struct {
 	ctx   context.Context
 	kc    *katalog.Client
 	items map[string]*katalog.Item
-	// failed is that a failure of the catalog's has been logged for this list.
+	// failed is that a failure of the catalog's has been logged for this list:
+	// a title of it may have no name for that alone.
 	failed bool
 }
 
 // newPlayTitles is the titles of r's list, and the end of their time.
 func newPlayTitles(r *http.Request, kc *katalog.Client) (*playTitles, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(r.Context(), playTitleLimit)
+	return newPlayTitlesWithin(r, kc, playTitleLimit)
+}
+
+// newPlayTitlesWithin is newPlayTitles with the time limit.
+func newPlayTitlesWithin(r *http.Request, kc *katalog.Client, limit time.Duration) (*playTitles, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	return &playTitles{r: r, ctx: ctx, kc: kc, items: map[string]*katalog.Item{}}, cancel
 }
 

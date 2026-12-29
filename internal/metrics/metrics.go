@@ -84,6 +84,12 @@ var (
 		Help: "A cast session's upstream answers the upstream pass was taken out of, by route and where.",
 	}, []string{"route", "where"})
 
+	// The connections of people's devices open at this instance (14.C11).
+	DevicesConnected = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "chino_api_devices_connected",
+		Help: "Open connections of people's devices.",
+	})
+
 	HTTPDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "chino_api_http_request_duration_seconds",
 		Help:    "End-to-end HTTP request latency.",

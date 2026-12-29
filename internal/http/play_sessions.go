@@ -24,8 +24,9 @@ import (
 //
 //   - POST /api/v1/play/sessions opens one for the bearer's account, before
 //     the player asks for a stream, and answers its pass;
-//   - POST /api/v1/play/sessions/{sessionId}/beat says every 30 seconds that it is
-//     alive, and what it plays: 204, or 410 session_ended;
+//   - POST /api/v1/play/sessions/{sessionId}/beat says every 30 seconds, and
+//     at every change (14.C11), that it is alive, and what it plays: 204, or
+//     410 session_ended. The person's other devices are told (devices.go);
 //   - DELETE /api/v1/play/sessions/{sessionId} ends one of the bearer's own: 204.
 //
 // The three take the bearer in the Authorization header alone
@@ -86,7 +87,8 @@ const (
 	errPlayKind     = "kind is play, zap or download"
 	errPlayDevice   = "device is id (32 hex digits, or those and /cast), name, and kind: tv, phone, tablet or computer"
 	errPlayTitle    = "itemId and extraId are ids of the catalog's"
-	errPlayBeat     = "state is playing or paused; positionSec and height are whole numbers from 0 up"
+	errPlayBeat     = "state is playing, paused or loading; positionSec, height and durationSec are whole numbers from 0 up"
+	errPlaySaid     = "rate is a number over 0 and up to 16; volume a whole number from 0 to 100; audio and subtitle name a track; part is intro, recap or credits"
 	errNoPlayStores = "no database: this server keeps no play sessions"
 )
 
@@ -121,6 +123,77 @@ type playBeat struct {
 	ExtraID     *string `json:"extraId"`
 	PositionSec *int    `json:"positionSec"`
 	Height      *int    `json:"height"`
+
+	// What the person's other devices are told besides (14.C11). A subtitle
+	// and a part that are null are none; one left out leaves what was said.
+	DurationSec *int          `json:"durationSec"`
+	Rate        *float64      `json:"rate"`
+	Audio       *string       `json:"audio"`
+	Subtitle    given[string] `json:"subtitle"`
+	Volume      *int          `json:"volume"`
+	Muted       *bool         `json:"muted"`
+	Part        given[string] `json:"part"`
+}
+
+// given is a field of a body that tells null from left out: named is that the
+// body has it, and value is nil for null.
+type given[T any] struct {
+	named bool
+	value *T
+}
+
+func (g *given[T]) UnmarshalJSON(b []byte) error {
+	g.named = true
+	return json.Unmarshal(b, &g.value)
+}
+
+// playTrack is what the players name an audio track or a subtitle by.
+var playTrack = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,64}$`)
+
+// playPart reports whether part is one of a title's that can be skipped.
+func playPart(part string) bool { return part == "intro" || part == "recap" || part == "credits" }
+
+// said are the fields of b that a session keeps in one (store.PlaySaid);
+// false where one is not what the route takes.
+func (b playBeat) said() (map[string]any, bool) {
+	said := map[string]any{}
+	if b.DurationSec != nil {
+		said["durationSec"] = *b.DurationSec
+	}
+	if b.Rate != nil {
+		if !(*b.Rate > 0 && *b.Rate <= 16) {
+			return nil, false
+		}
+		said["rate"] = *b.Rate
+	}
+	if b.Audio != nil {
+		if !playTrack.MatchString(*b.Audio) {
+			return nil, false
+		}
+		said["audio"] = *b.Audio
+	}
+	if b.Subtitle.named {
+		if b.Subtitle.value != nil && !playTrack.MatchString(*b.Subtitle.value) {
+			return nil, false
+		}
+		said["subtitle"] = b.Subtitle.value
+	}
+	if b.Volume != nil {
+		if *b.Volume < 0 || *b.Volume > 100 {
+			return nil, false
+		}
+		said["volume"] = *b.Volume
+	}
+	if b.Muted != nil {
+		said["muted"] = *b.Muted
+	}
+	if b.Part.named {
+		if b.Part.value != nil && !playPart(*b.Part.value) {
+			return nil, false
+		}
+		said["part"] = b.Part.value
+	}
+	return said, true
 }
 
 // playText is s as a session keeps it: without control characters or bytes
@@ -307,12 +380,17 @@ func postPlayBeat(st *store.Store) http.HandlerFunc {
 		}
 		number := func(n *int) bool { return n == nil || *n >= 0 && *n <= math.MaxInt32 }
 		switch {
-		case body.State != nil && *body.State != "playing" && *body.State != "paused",
-			!number(body.PositionSec), !number(body.Height):
+		case body.State != nil && *body.State != "playing" && *body.State != "paused" && *body.State != store.PlayStateLoading,
+			!number(body.PositionSec), !number(body.Height), !number(body.DurationSec):
 			http.Error(w, errPlayBeat, http.StatusBadRequest)
 			return
 		case body.ItemID != nil && !playIDs(*body.ItemID, body.ExtraID), body.ItemID == nil && body.ExtraID != nil:
 			http.Error(w, errPlayTitle, http.StatusBadRequest)
+			return
+		}
+		said, ok := body.said()
+		if !ok {
+			http.Error(w, errPlaySaid, http.StatusBadRequest)
 			return
 		}
 		if st == nil {
@@ -326,7 +404,8 @@ func postPlayBeat(st *store.Store) http.HandlerFunc {
 			auth.WriteSessionEnded(w, store.PlayEndedByTimeout, "")
 			return
 		}
-		end, err := st.BeatPlaySession(r.Context(), userID, id, store.PlayBeat(body))
+		end, err := st.BeatPlaySession(r.Context(), userID, id, store.PlayBeat{State: body.State, ItemID: body.ItemID, ExtraID: body.ExtraID,
+			PositionSec: body.PositionSec, Height: body.Height, Said: said})
 		if err != nil {
 			storeFailed(w, r, err)
 			return

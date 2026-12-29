@@ -19,6 +19,7 @@ import (
 
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/config"
+	"github.com/zaentrum/chino-api/internal/devices"
 	"github.com/zaentrum/chino-api/internal/eventsse"
 	"github.com/zaentrum/chino-api/internal/katalog"
 	"github.com/zaentrum/chino-api/internal/logline"
@@ -28,22 +29,33 @@ import (
 )
 
 func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
-	return newRouter(cfg, st, events, katalog.New(cfg.KatalogBaseURL))
+	return newRouter(cfg, st, events, katalog.New(cfg.KatalogBaseURL), nil)
 }
 
 // StartRouter is NewRouter for a server that starts: it has katalog-api
 // asked for its features at once, in the background, and again until ctx ends
 // (katalog.Client.KeepFeatures), so that /api/config knows them before the
-// first client asks it, also where katalog-api comes up after this server.
+// first client asks it, also where katalog-api comes up after this server. And
+// it hears, until ctx ends, what the instances tell each other of people's
+// devices; then the devices' connections end at once.
 func StartRouter(ctx context.Context, cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
 	catalog := katalog.New(cfg.KatalogBaseURL)
 	go catalog.KeepFeatures(ctx)
-	return newRouter(cfg, st, events, catalog)
+	var hub *devices.Hub
+	if st != nil && cfg.OIDCEnabled {
+		hub = devices.New(st, cfg.PgListenURL)
+	}
+	h, err := newRouter(cfg, st, events, catalog, hub)
+	if err == nil {
+		go hub.Run(ctx)
+	}
+	return h, err
 }
 
 // newRouter is the server's router; catalog is the client whose answer of
-// katalog-api's features /api/config says.
-func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, catalog *katalog.Client) (http.Handler, error) {
+// katalog-api's features /api/config says, and hub holds the connections of
+// people's devices, nil for a server that takes none.
+func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, catalog *katalog.Client, hub *devices.Hub) (http.Handler, error) {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -328,6 +340,15 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 		r.Group(func(r chi.Router) {
 			r.Use(verifier.StreamMiddleware)
 			r.With(untilRunsOut(verifier)).Get("/events", events.Handler(g.notes))
+		})
+
+		// The person's own devices (devices.go): a device is there while this
+		// request is open, and is told of the others. Outside the default
+		// group's timeout as /events is, and ended with its sign-in as that is;
+		// with the bearer in the header alone.
+		r.Group(func(r chi.Router) {
+			r.Use(verifier.Middleware)
+			r.With(bearerInHeader, untilRunsOut(verifier)).Post("/me/devices/connect", connectDevice(hub, kc, signer, events, g.notes))
 		})
 
 		// Telemetry sink. The player batches events (play / pause / seek

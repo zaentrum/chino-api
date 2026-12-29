@@ -37,6 +37,12 @@ type Config struct {
 	// When empty, progress + telemetry endpoints respond gracefully but
 	// don't persist — keeps local dev simple.
 	PgURL string
+	// PgListenURL is a direct address of the same database, for the one
+	// connection that hears what the instances of chino-api tell each other
+	// of a person's devices (PG_LISTEN_URL). It is needed only where PgURL is
+	// a pooler's that hands a connection out for each transaction, on which
+	// listening does not work; empty, PgURL is listened on.
+	PgListenURL string
 
 	// KatalogManagerURL is the in-cluster URL of katalog-manager, the
 	// catalog's writer. The admin packaging routes forward to it with the
@@ -192,6 +198,7 @@ func Load() Config {
 		AdminRole:          envDefault("ADMIN_ROLE", DefaultAdminRole),
 		AdminSubjects:      splitCSV(envDefault("ADMIN_SUBJECTS", "")),
 		PgURL:              envDefault("PG_URL", ""),
+		PgListenURL:        envDefault("PG_LISTEN_URL", envDefault("PG_URL", "")),
 		StreamSigningKey:   envDefault("STREAM_SIGNING_KEY", ""),
 		OIDCClientIDTV:     envDefault("OIDC_CLIENT_ID_TV", "chino"),
 		OIDCClientIDMobile: envDefault("OIDC_CLIENT_ID_MOBILE", "chino"),

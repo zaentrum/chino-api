@@ -79,8 +79,11 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 			// history_most_watched: GET /api/v1/me/viewings/most-watched
 			// ranks the watch history (change 16.C32), true where
 			// most_watched is, as it counts by the same ranking; a client
-			// offers the choice most watched only then. An older server has
-			// no such field.
+			// offers the choice most watched only then. devices: the server
+			// tells a person's devices of each other and carries what one
+			// asks of another (people.md, A person's own devices), and takes
+			// what a beat says for that; false until it does both. An older
+			// server has no such field.
 			"features": map[string]bool{
 				"browse_filters":       browseFilters != nil && browseFilters(),
 				"most_watched":         keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
@@ -92,6 +95,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 				"language":             keepsSettings && cfg.OIDCEnabled,
 				"playback_settings":    keepsSettings && cfg.OIDCEnabled,
 				"extensions":           cfg.ExtensionsEnabled,
+				"devices":              false,
 			},
 		}
 		// The redirect URIs registered for the phone app's client (3.C21): an

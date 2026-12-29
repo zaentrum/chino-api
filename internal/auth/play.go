@@ -2,6 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -123,6 +126,22 @@ func (s *Signer) ReadPass(token string) (Pass, error) {
 	one := 1
 	p.Rights.FromPass, p.Rights.NoDownloads, p.Rights.MaxStreams = true, true, &one
 	return p, nil
+}
+
+// DeviceRef is what stands for the device whose app has the installation id
+// device among the devices of the account userID (14.C11): "d_" and 128 bits
+// of an HMAC, in base64url, of both, with a key derived for this alone from
+// the stream key. It says nothing of the installation id, is another one for
+// another account on the same device, and is the same at every instance and
+// after a restart, for as long as STREAM_SIGNING_KEY is. Where that is not
+// set the key is the process's own: a device then has another ref after a
+// restart and at another instance.
+func (s *Signer) DeviceRef(userID, device string) string {
+	derive := hmac.New(sha256.New, s.key)
+	derive.Write([]byte("chino-api device ref"))
+	mac := hmac.New(sha256.New, derive.Sum(nil))
+	mac.Write([]byte(userID + "\x00" + device))
+	return "d_" + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
 }
 
 // play is what the play routes ask of a request's credential.

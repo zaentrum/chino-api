@@ -2582,9 +2582,15 @@ paths:
       summary: The player says it is alive, and what it plays
       description: >-
         Every 30 seconds (beatSeconds), and as the player goes on to the next
-        episode or the next zap card. The session is alive for another
+        episode or the next zap card; and, on a server that says
+        features.devices, at every change: a start, a pause, a seek, another
+        track, speed or level. The person's other devices are told
+        (/v1/me/devices/connect). The session is alive for another
         90 seconds, and not past its 6 hours. A field left out or null leaves
-        what the session said before; extraId goes with itemId. A download's
+        what the session said before, but for subtitle and part, where null
+        is none; extraId goes with itemId. With another title, the position,
+        length, tracks and part of the one before are gone, unless the beat
+        says them. A download's
         session keeps the title it was opened for, whichever a beat names. A
         beat that comes after the end changes nothing.
       security: [{ bearerAuth: [] }]
@@ -2637,6 +2643,83 @@ paths:
         "503":
           description: "\"account busy\" (Retry-After), or a server without a database, as plain text"
           content:
+            text/plain:
+              schema: { type: string, example: account busy }
+  /v1/me/devices/connect:
+    post:
+      summary: The device is there while this stays open, and is told of the person's others
+      description: >-
+        Answers a stream of events. The first is hello, with this device's
+        own ref and the account's other devices, each whole (Device); then
+        device, one of them whole, for each that comes or changes; gone, with
+        the ref of one that left; and catalog, what GET /v1/events sends. A
+        device is told of those that are there, and of those that play a
+        title (a session of the kind play), there or not; never of one that
+        is left out (shown false), of zap or of a download. A cast is a
+        device of its own, with the screen's name, there by the phone that
+        casts. A device leaves when its connection has been closed for 10
+        seconds; one that plays stays, with connected false, until its
+        session ends. A comment comes every 20 seconds: an app that hears
+        nothing for 45 connects again. The stream ends when the bearer it was
+        opened with runs out, when the app does not keep up, when the
+        server ends or loses sight of the other instances, and with the
+        account; the app connects again and has a whole list. It ends too when
+        the same device connects again, which takes its place: the comment
+        before that end is ": replaced", and the app that reads it leaves the
+        place to the other. The bearer goes in the Authorization header alone.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceConnecting" }
+      responses:
+        "200":
+          description: The events
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                event: hello
+                data: {"ref":"d_7QmX0q3v1x2b8m4k6n9pZg","devices":[]}
+
+                event: gone
+                data: {"ref":"d_x81c0q3v1x2b8m4k6n9pZg"}
+        "400":
+          description: '"bad json", more than 4 KB, or a device that is none, as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: >-
+            devices_off, this server can't tell devices of each other: it has
+            no database or no sign-in, or what it sends itself through the
+            database does not arrive. A 404 without this code is of an older
+            server
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "429":
+          description: too_many_devices, 32 others of the account are connected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "500":
+          description: '"database error", as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "503":
+          description: >-
+            devices_not_now, the server does not hear of the other instances
+            just now, or ends; or, as plain text, "account busy". With
+            Retry-After
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
             text/plain:
               schema: { type: string, example: account busy }
   /v1/notices:
@@ -3460,7 +3543,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched]
+          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched, devices]
           properties:
             browse_filters:
               type: boolean
@@ -3533,6 +3616,14 @@ components:
                 GET /api/portal/contributions/chino and the routes under it
                 (EXTENSIONS_ENABLED, true unless it is false, 0, no or off).
                 False, a client asks nothing of them.
+            devices:
+              type: boolean
+              description: >-
+                The server tells a person's devices of each other and carries
+                what one asks of another. False for now: it tells
+                (/v1/me/devices/connect), and carries nothing yet. False or
+                missing, a client connects no device, and sends no beat with
+                the state loading or the fields after height.
     Notice:
       type: object
       required: [id, addon, addonTitle, title, body, link, itemId, open, createdAt, readAt]
@@ -4490,11 +4581,83 @@ components:
     PlayBeat:
       type: object
       properties:
-        state: { type: string, nullable: true, enum: [playing, paused, null] }
+        state: { type: string, nullable: true, enum: [playing, paused, loading, null], description: "loading, the player has the title and does not play it yet: the lists of streams say no state then" }
         itemId: { type: string, nullable: true, description: "The title played now, a lower-case UUID" }
         extraId: { type: string, nullable: true, description: "The extra of itemId played now; null or left out for the title itself" }
         positionSec: { type: integer, nullable: true, minimum: 0 }
         height: { type: integer, nullable: true, minimum: 0, description: "The height the quality played now is named by (chapter 11, section 11.9): a picture of 1920 × 818 is 1080" }
+        durationSec: { type: integer, nullable: true, minimum: 0, description: "The title's length" }
+        rate: { type: number, nullable: true, exclusiveMinimum: true, minimum: 0, maximum: 16, description: The speed }
+        audio: { type: string, nullable: true, pattern: "^[A-Za-z0-9._:/-]{1,64}$", description: "The audio track, as the title's tracks are named to the players" }
+        subtitle: { type: string, nullable: true, pattern: "^[A-Za-z0-9._:/-]{1,64}$", description: "The subtitle, named so; null for none" }
+        volume: { type: integer, nullable: true, minimum: 0, maximum: 100, description: "The player's own level" }
+        muted: { type: boolean, nullable: true }
+        part: { type: string, nullable: true, enum: [intro, recap, credits, null], description: "The part of the title that plays; null for none" }
+    DeviceConnecting:
+      type: object
+      required: [device]
+      properties:
+        device:
+          type: object
+          required: [id, name, kind]
+          properties:
+            id: { type: string, pattern: "^[0-9a-fA-F]{32}$", description: "The app's installation id. No other device is told it" }
+            name: { type: string, description: "What the device calls itself, cut to 128 characters" }
+            kind: { type: string, enum: [tv, phone, tablet, computer] }
+        client: { type: string, example: chino-androidtv 1.9.0 }
+        shown: { type: boolean, default: true, description: "The device's switch, Show on my other devices" }
+        can:
+          type: array
+          items: { type: string, enum: [play, pause, back, forward, next, previous, stop, seek, skip, audio, subtitles, volume, start] }
+          description: The asks the app can do. One the server does not know is left out
+    Device:
+      type: object
+      required: [ref, name, kind, connected, can, playing]
+      description: >-
+        One of the account's other devices, the data of the event device and
+        an entry of hello's devices
+      properties:
+        ref: { type: string, pattern: "^d_[A-Za-z0-9_-]{22}$", description: "Stands for the device: the same at every connection, and another for another account. Where the server has no STREAM_SIGNING_KEY it changes as the server starts" }
+        name: { type: string }
+        kind: { type: string, enum: [tv, phone, tablet, computer] }
+        connected: { type: boolean, description: "False for a device that plays and is not there. Still true in the 10 seconds after its connection closed" }
+        can: { type: array, items: { type: string }, description: "Empty for a device that is not there" }
+        playing:
+          type: object
+          nullable: true
+          required: [session, itemId, extraId, title, code, state, positionSec, ageMs, durationSec, rate, audio, subtitle, volume, muted, part, startedAt]
+          description: >-
+            What it plays; null for nothing. Every field is there, null where
+            no beat has said it
+          properties:
+            session: { type: string, pattern: "^[0-9a-f]{32}$" }
+            itemId: { type: string, nullable: true, description: "Null, with extraId, title and code, for a title the catalog does not give the person" }
+            extraId: { type: string, nullable: true }
+            title: { type: string, nullable: true, example: Pioneer One, description: "A film's name; an episode's series; an extra's with its own, \"Sintel · trailer\". Null, with the ids there, while the catalog does not answer: the device is told again once it does" }
+            code: { type: string, nullable: true, example: S01E03, description: "An episode's" }
+            state: { type: string, nullable: true, enum: [playing, paused, loading, null] }
+            positionSec: { type: integer, nullable: true }
+            ageMs: { type: integer, nullable: true, description: "How old the position is by the server's clock, as the event is sent" }
+            durationSec: { type: integer, nullable: true }
+            rate: { type: number, nullable: true }
+            audio: { type: string, nullable: true }
+            subtitle: { type: string, nullable: true }
+            volume: { type: integer, nullable: true }
+            muted: { type: boolean, nullable: true }
+            part: { type: string, nullable: true, enum: [intro, recap, credits, null] }
+            startedAt: { type: string, format: date-time, description: When its session began }
+    DevicesRefusal:
+      type: object
+      required: [error, detail]
+      description: ADR-0023, part 4
+      properties:
+        error: { type: string, enum: [devices_off, devices_not_now, too_many_devices] }
+        values:
+          type: object
+          description: With too_many_devices, maxDevices
+          properties:
+            maxDevices: { type: integer, enum: [32] }
+        detail: { type: string }
     PlaySessionEnded:
       type: object
       required: [error, by, detail]

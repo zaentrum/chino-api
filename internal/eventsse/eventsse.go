@@ -249,6 +249,27 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, visible Visible) 
 	}
 }
 
+// Tell calls tell with the payload of each note a client held to visible may
+// hear, as Handler sends it, until ctx ends, tell says that there is no more
+// to tell (false), or the client does not keep up with the notes.
+func (b *Broker) Tell(ctx context.Context, visible Visible, tell func(payload []byte) bool) {
+	ch := b.subscribe()
+	defer b.unsubscribe(ch)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case s, ok := <-ch:
+			if !ok {
+				return
+			}
+			if payload, ok := heldTo(ctx, s, visible); ok && !tell(payload) {
+				return
+			}
+		}
+	}
+}
+
 // Run consumes the catalog topics into the broker until ctx is cancelled.
 // brokers empty => logged no-op. The group is unique per pod so every replica
 // sees every event (each fans out only to its own connected clients).

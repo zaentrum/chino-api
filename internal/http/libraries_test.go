@@ -32,6 +32,7 @@ const (
 	byOpening = "the opening"            // TestAPlaySessionIsHeldToTheLibraries
 	byEvents  = "the notes' filter"      // TestTheLiveNotesNameNoTitleOfAnotherLibrary
 	byManager = "katalog-manager's own"  // TestLC15ACollectionsPicturesAreAskedForAsThePerson
+	byNaming  = "the catalog's naming"   // Test14C11ATitleThePersonMayNotSeeIsNotNamed
 )
 
 // libraryRoute is how one route is held to the libraries (held, one of the
@@ -71,6 +72,7 @@ var libraryRoutes = map[string]libraryRoute{
 	"POST /api/v1/me/stream-token": {
 		open: "mints the pass that carries the libraries (TestTheStreamPassCarriesTheLibraries)"},
 	"DELETE /api/v1/me/cast-sessions": {open: noTitle},
+	"POST /api/v1/me/devices/connect": {held: byNaming},
 
 	"POST /api/v1/play/sessions": {held: byOpening},
 	"POST /api/v1/play/sessions/{sessionId}/beat": {
