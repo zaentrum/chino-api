@@ -1518,7 +1518,7 @@ paths:
         "503": { $ref: "#/components/responses/AccountBusy" }
   /v1/me/items/{id}/viewings:
     get:
-      summary: How many times a title was watched, and when
+      summary: How many times a title was watched, and when, and by all accounts how often
       description: >-
         This account's viewings of one title (6.C27), with the days in the
         viewer's time zone tz. For a movie or an episode count is its number
@@ -1537,6 +1537,14 @@ paths:
         decides, and so it does for a run in which an episode that counts was
         added after the run's end. Episodes are those the catalog lists
         for this viewer. A mark on the series itself counts for nothing.
+
+        all_accounts is how often all accounts watched the title (6.C29), this
+        account's viewings among them: the number sort=watched_here of GET
+        /v1/items ranks it by. It is absent where there is nothing to say. For
+        a series, episodes_all_accounts has the same of each episode, also of
+        one this account never watched; episodes stays this account's alone.
+        No name, no date and no number of accounts of another account is said.
+        A server from before 6.C29 sends neither field.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -1568,7 +1576,29 @@ paths:
                         days:
                           type: array
                           items: { type: string, format: date }
-              example: { count: 1, days: ["2026-11-05"], episodes: { "episode-1": { count: 2, days: ["2026-12-01", "2026-11-04"] }, "episode-2": { count: 1, days: ["2026-11-05"] } } }
+                  all_accounts:
+                    type: number
+                    description: >-
+                      The viewings of all accounts (6.C29). A movie or an
+                      episode: their number, a whole number from 1 up. A
+                      series: its episodes' viewings divided by its number of
+                      episodes, the specials left out of both, over the
+                      episodes the viewer may see, to one decimal, a half
+                      rounded up; 0 where there are viewings and they round to
+                      nothing. An app shows a series' with one decimal always
+                      (1 as 1.0, 0 as 0.0). Absent where no viewing counts.
+                  episodes_all_accounts:
+                    type: object
+                    description: >-
+                      A series alone: the number of viewings of all accounts
+                      of each episode that has any, by episode id, specials
+                      among them. Absent where no episode has one
+                    additionalProperties: { type: integer, minimum: 1 }
+              examples:
+                movie:
+                  value: { count: 1, days: ["2026-11-05"], all_accounts: 5 }
+                series:
+                  value: { count: 1, days: ["2026-11-05"], episodes: { "episode-1": { count: 2, days: ["2026-12-01", "2026-11-04"] }, "episode-2": { count: 1, days: ["2026-11-05"] } }, all_accounts: 2.5, episodes_all_accounts: { "episode-1": 3, "episode-2": 2 } }
         "400":
           description: A tz that is missing, no zone or given twice (plain text)
         "401": { $ref: "#/components/responses/Unauthorized" }
