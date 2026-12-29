@@ -73,6 +73,9 @@ var libraryRoutes = map[string]libraryRoute{
 		open: "mints the pass that carries the libraries (TestTheStreamPassCarriesTheLibraries)"},
 	"DELETE /api/v1/me/cast-sessions": {open: noTitle},
 	"POST /api/v1/me/devices/connect": {held: byNaming},
+	"POST /api/v1/me/devices/{ref}/ask": {
+		open: "carries what one device of the person's asks of another, which opens a title as any player does, and " + noTitle},
+	"POST /api/v1/me/devices/asks/{askId}": {open: noTitle},
 
 	"POST /api/v1/play/sessions": {held: byOpening},
 	"POST /api/v1/play/sessions/{sessionId}/beat": {

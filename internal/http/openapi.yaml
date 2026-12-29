@@ -2682,8 +2682,9 @@ paths:
         Answers a stream of events. The first is hello, with this device's
         own ref and the account's other devices, each whole (Device); then
         device, one of them whole, for each that comes or changes; gone, with
-        the ref of one that left; and catalog, what GET /v1/events sends. A
-        device is told of those that are there, and of those that play a
+        the ref of one that left; ask, what another device asks of this one
+        (DeviceAsked), which it answers at /v1/me/devices/asks/{askId}; and
+        catalog, what GET /v1/events sends. A device is told of those that are there, and of those that play a
         title (a session of the kind play), there or not; never of one that
         is left out (shown false), of zap or of a download. A cast is a
         device of its own, with the screen's name, there by the phone that
@@ -2752,6 +2753,115 @@ paths:
               schema: { $ref: "#/components/schemas/DevicesRefusal" }
             text/plain:
               schema: { type: string, example: account busy }
+  /v1/me/devices/{ref}/ask:
+    post:
+      summary: Ask one of the bearer's own devices for one thing
+      description: >-
+        Answers when that device has. The device is one of hello's, by its
+        ref; a cast's ref asks the phone that casts. An ask that has not
+        reached the device 3 seconds after it was sent is dropped. The bearer
+        goes in the Authorization header alone.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: ref, in: path, required: true, schema: { type: string }, description: The device that is asked }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceAsk" }
+            example: { do: seek, positionSec: 1200, by: d_7QmX0q3v1x2b8m4k6n9pZg }
+      responses:
+        "200":
+          description: The device did it; its state after it, null where it did not say
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, positionSec]
+                properties:
+                  state: { type: string, nullable: true, enum: [playing, paused, loading, null] }
+                  positionSec: { type: integer, nullable: true }
+        "400":
+          description: 'ask_unknown, not on the list or a value it does not take; "bad json", or more than 4 KB, as plain text'
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: >-
+            device_gone, the account has no such device that is connected and
+            shown: another account's, one left out, one whose connection has
+            closed and a guessed ref answer the same; or devices_off, as
+            /v1/me/devices/connect has it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "409":
+          description: device_refused, the device can't, or did not say that it can
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "429":
+          description: too_many_asks, more than 10 in a second of one device. With Retry-After
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "500":
+          description: '"database error", as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "503":
+          description: devices_not_now, the server does not hear of the other instances just now. With Retry-After
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "504":
+          description: device_no_answer, nothing within 3 seconds, for start within 20
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+  /v1/me/devices/asks/{askId}:
+    post:
+      summary: The asked device's answer
+      description: >-
+        204 too where nobody waits for it any more, and where there is no such
+        ask. The bearer goes in the Authorization header alone.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: askId, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" }, description: The id of the event ask }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [done]
+              properties:
+                done: { type: boolean }
+                state: { type: string, nullable: true, enum: [playing, paused, loading, null], description: The device's state after it }
+                positionSec: { type: integer, nullable: true, minimum: 0 }
+                reason: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$", description: "Needed where done is false: cannot_play, needs_click, not_now, or the code its session was refused with" }
+      responses:
+        "204": { description: Taken }
+        "400":
+          description: '"bad json", or what the answer has to be, as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: devices_off, as /v1/me/devices/connect has it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "500":
+          description: '"database error", as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
   /v1/notices:
     get:
       summary: The signed-in person's notices — what addons told them — newest first
@@ -3650,9 +3760,10 @@ components:
               type: boolean
               description: >-
                 The server tells a person's devices of each other and carries
-                what one asks of another. False for now: it tells
-                (/v1/me/devices/connect), and carries nothing yet. False or
-                missing, a client connects no device, and sends no beat with
+                what one asks of another (/v1/me/devices/connect,
+                /v1/me/devices/{ref}/ask). True where it has a database and a
+                sign-in, once a message it sent itself through the database
+                has arrived, a moment after its start. False or missing, a client connects no device, and sends no beat with
                 the state loading or the fields after height.
     Notice:
       type: object
@@ -4680,12 +4791,44 @@ components:
             muted: { type: boolean, nullable: true }
             part: { type: string, nullable: true, enum: [intro, recap, credits, null] }
             startedAt: { type: string, format: date-time, description: When its session began }
+    DeviceAsk:
+      type: object
+      required: [do]
+      description: >-
+        One thing, with what it takes and nothing else. play, pause, back,
+        forward, next, previous and stop take nothing; seek takes positionSec;
+        skip part; audio and subtitles track; volume level or muted, one of
+        the two; start itemId, and as wanted extraId, positionSec, audio,
+        subtitle and paused
+      properties:
+        do: { type: string, enum: [play, pause, back, forward, next, previous, stop, seek, skip, audio, subtitles, volume, start] }
+        by: { type: string, description: "The ref of the device that asks, its own of hello. The asked device is told its name, and it has the limit of asks for itself; left out, or no device of the account that is there, nobody is named, and the account's asks without a name are counted together" }
+        positionSec: { type: integer, minimum: 0 }
+        part: { type: string, enum: [intro, recap, credits] }
+        track: { type: string, nullable: true, pattern: "^[A-Za-z0-9._:/-]{1,64}$", description: "As the title's tracks are named to the players; null, with subtitles alone, for none" }
+        level: { type: integer, minimum: 0, maximum: 100 }
+        muted: { type: boolean }
+        itemId: { type: string, description: "A lower-case UUID" }
+        extraId: { type: string, nullable: true }
+        audio: { type: string, nullable: true }
+        subtitle: { type: string, nullable: true }
+        paused: { type: boolean, nullable: true }
+    DeviceAsked:
+      type: object
+      required: [id, from, do]
+      description: The data of the event ask. Beside these, the values of the ask as they were sent (DeviceAsk)
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$", description: "Names the ask in its answer" }
+        from: { type: string, nullable: true, example: Alex's phone, description: "The name of the device that asks; null where that is not known, and for one that is left out" }
+        do: { type: string }
+        cast: { type: boolean, description: "True where the ask is for what this phone casts, and not for what it plays itself; missing otherwise" }
     DevicesRefusal:
       type: object
       required: [error, detail]
       description: ADR-0023, part 4
       properties:
-        error: { type: string, enum: [devices_off, devices_not_now, too_many_devices] }
+        error: { type: string, enum: [devices_off, devices_not_now, too_many_devices, ask_unknown, device_gone, device_refused, too_many_asks, device_no_answer] }
+        reason: { type: string, description: "With device_refused: cannot_play, needs_click, not_now, or the code the device's session was refused with" }
         values:
           type: object
           description: With too_many_devices, maxDevices

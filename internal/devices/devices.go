@@ -82,9 +82,13 @@ type Hub struct {
 	// heard is when it last heard one of its own.
 	heard atomic.Pointer[time.Time]
 
+	clock dbClock
+
 	mu        sync.Mutex
 	listening bool
 	accounts  map[string]*account
+	// waits are the asks that wait here for their answers, by their ids.
+	waits map[string]*waiting
 }
 
 // account is an account with connections here.
@@ -95,13 +99,17 @@ type account struct {
 	// busy, that somebody is at it (work).
 	changed bool
 	busy    bool
+	// asks are the asks for its connections, in the order they came, and last
+	// is what was last read, where the device that asks has its name.
+	asks []store.DeviceMessage
+	last *List
 	// wake reads the account again when what was read runs out by itself.
 	wake *time.Timer
 }
 
 // New is the hub of an instance on st, which listens at listenURL.
 func New(st *store.Store, listenURL string) *Hub {
-	return &Hub{st: st, listenURL: listenURL, every: store.DeviceRefreshEvery, late: pulseLate, ID: newID(), accounts: map[string]*account{}}
+	return &Hub{st: st, listenURL: listenURL, every: store.DeviceRefreshEvery, late: pulseLate, ID: newID(), accounts: map[string]*account{}, waits: map[string]*waiting{}}
 }
 
 // newID is 16 random bytes in hex.
@@ -154,6 +162,8 @@ type List struct {
 type Event struct {
 	Name string
 	Data func() any
+	// Until is when it is no longer written; zero for one that always is.
+	Until time.Time
 }
 
 // Join opens a connection for userID's device d, whose Instance and Conn it
@@ -343,6 +353,10 @@ func (h *Hub) listen(ctx context.Context) (heard bool, err error) {
 				}
 			case m.K == store.DeviceChanged:
 				h.change(ctx, m.A)
+			case m.K == store.DeviceAsked:
+				h.asked(ctx, m)
+			case m.K == store.DeviceAnswered:
+				h.answered(m)
 			}
 		}
 	}()
@@ -357,9 +371,12 @@ func (h *Hub) listen(ctx context.Context) (heard bool, err error) {
 
 	proving, cancel := context.WithTimeout(ctx, proofLimit)
 	defer cancel()
-	if err := h.st.PulseDevices(proving, h.ID); err != nil {
+	before := time.Now()
+	at, err := h.st.PulseDevices(proving, h.ID)
+	if err != nil {
 		return false, err
 	}
+	h.clock.say(before, time.Now(), at)
 	select {
 	case <-pulses:
 	case err := <-lost:
@@ -418,8 +435,11 @@ func (h *Hub) refresh(ctx context.Context) error {
 	h.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, dbLimit)
 	defer cancel()
-	have, err := h.st.RefreshDevices(ctx, h.ID, ids)
-	if err != nil {
+	before := time.Now()
+	have, at, err := h.st.RefreshDevices(ctx, h.ID, ids)
+	if err == nil {
+		h.clock.say(before, time.Now(), at)
+	} else {
 		if ctx.Err() == nil {
 			slog.Warn("devices: the refresh failed", "err", logline.Quote(err.Error()))
 		}
@@ -447,6 +467,7 @@ func (h *Hub) closeAll() {
 	var conns []*Conn
 	h.mu.Lock()
 	h.listening = false
+	h.dropWaits()
 	for _, a := range h.accounts {
 		for c := range a.conns {
 			conns, ids = append(conns, c), append(ids, c.ID)
@@ -486,16 +507,19 @@ func (h *Hub) change(ctx context.Context, id string) {
 	}
 }
 
-// work reads the account a until nothing has changed since it began to.
+// work reads the account a until nothing has changed since it began to, and
+// sends the asks for its connections on, each behind what was read after it
+// came: the device that asks is known by then.
 func (h *Hub) work(ctx context.Context, a *account) {
 	for {
 		h.mu.Lock()
-		if !a.changed || len(a.conns) == 0 || ctx.Err() != nil {
+		changed, asks := a.changed && len(a.conns) > 0, a.asks
+		if !changed && len(asks) == 0 || ctx.Err() != nil {
 			a.busy = false
 			h.mu.Unlock()
 			return
 		}
-		a.changed = false
+		a.changed, a.asks = false, nil
 		// Those the database had there before it is read: of the others, what
 		// is read says nothing.
 		there := map[*Conn]bool{}
@@ -505,7 +529,10 @@ func (h *Hub) work(ctx context.Context, a *account) {
 			}
 		}
 		h.mu.Unlock()
-		h.read(ctx, a, there)
+		if changed {
+			h.read(ctx, a, there)
+		}
+		h.deliver(ctx, a, asks)
 	}
 }
 
@@ -549,6 +576,7 @@ func (h *Hub) read(ctx context.Context, a *account, there map[*Conn]bool) {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	a.last = l
 	if a.wake != nil {
 		a.wake.Stop()
 		a.wake = nil

@@ -20,8 +20,8 @@ import (
 // account, and it keeps them for nobody. browseFilters is whether the
 // catalog's lists take the filter bar's filters, as last heard, and it does
 // not wait; nil is that they do not. mostWatched is the same of the most
-// watched sorts.
-func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched func() bool) http.HandlerFunc {
+// watched sorts, and devices of telling a person's devices of each other.
+func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched, devices func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Non-secret, so open CORS, and a cache of a minute: it changes when
 		// the deployment is reconfigured, and browse_filters also when
@@ -82,8 +82,9 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 			// offers the choice most watched only then. devices: the server
 			// tells a person's devices of each other and carries what one
 			// asks of another (people.md, A person's own devices), and takes
-			// what a beat says for that; false until it does both. An older
-			// server has no such field.
+			// what a beat says for that; true once a message it sent itself
+			// through the database has arrived. An older server has no such
+			// field.
 			"features": map[string]bool{
 				"browse_filters":       browseFilters != nil && browseFilters(),
 				"most_watched":         keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
@@ -95,7 +96,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 				"language":             keepsSettings && cfg.OIDCEnabled,
 				"playback_settings":    keepsSettings && cfg.OIDCEnabled,
 				"extensions":           cfg.ExtensionsEnabled,
-				"devices":              false,
+				"devices":              devices != nil && devices(),
 			},
 		}
 		// The redirect URIs registered for the phone app's client (3.C21): an

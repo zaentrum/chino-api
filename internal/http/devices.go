@@ -438,6 +438,9 @@ func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn) {
 				return
 			}
 		case e := <-c.Events():
+			if !e.Until.IsZero() && !time.Now().Before(e.Until) {
+				continue
+			}
 			data, err := json.Marshal(e.Data())
 			if err != nil || !write(fmt.Sprintf("event: %s\ndata: %s\n\n", e.Name, data)) {
 				return

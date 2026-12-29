@@ -83,7 +83,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 	// features.watchlist_kinds holds with a database and sign-in on, where
 	// the account keeps its settings.
 	// features.browse_filters is katalog-api's to say (katalog.BrowseFilters).
-	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters, catalog.MostWatched))
+	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters, catalog.MostWatched, hub.Proven))
 
 	// What an admin does here from a terminal, declared to the zae command
 	// line: metadata, read in the cluster without a sign-in (capability.go).
@@ -180,6 +180,11 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			r.With(bearerInHeader).Post("/play/sessions", postPlaySession(st, kc, signer))
 			r.With(bearerInHeader).Post("/play/sessions/{sessionId}/beat", postPlayBeat(st))
 			r.With(bearerInHeader).Delete("/play/sessions/{sessionId}", deletePlaySession(st))
+
+			// What one of the person's devices asks of another, and the
+			// other's answer (device_asks.go).
+			r.With(bearerInHeader).Post("/me/devices/{ref}/ask", askDevice(hub, st, signer))
+			r.With(bearerInHeader).Post("/me/devices/asks/{askId}", answerAsk(hub))
 			// Which of the titles a client keeps the viewer may watch now,
 			// in one request: the phone deletes the downloads of the others
 			// (available.go).

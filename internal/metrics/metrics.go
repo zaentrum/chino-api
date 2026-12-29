@@ -90,6 +90,15 @@ var (
 		Help: "Open connections of people's devices.",
 	})
 
+	// What one of a person's devices asked of another (14.C12), counted where
+	// it asked. outcome: done, refused (by the device, or as it can't), gone,
+	// no_answer, too_many, unknown (not on the list), left (the app that asked
+	// went away) or failed.
+	DeviceAsks = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "chino_api_device_asks_total",
+		Help: "Asks of one of a person's devices to another, by outcome.",
+	}, []string{"outcome"})
+
 	HTTPDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "chino_api_http_request_duration_seconds",
 		Help:    "End-to-end HTTP request latency.",

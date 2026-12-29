@@ -438,7 +438,7 @@ func Test14C11ADeviceLeavesTenSecondsAfterItsConnection(t *testing.T) {
 		t.Errorf("the TV plays on: %v", e)
 	}
 	// Its row goes with the refresh, and it is told of still.
-	if _, err := dw.st.RefreshDevices(context.Background(), "another", nil); err != nil {
+	if _, _, err := dw.st.RefreshDevices(context.Background(), "another", nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := dw.count(t, `SELECT count(*) FROM devices WHERE device_id = $1`, playTV); n != 0 {
@@ -715,7 +715,7 @@ func Test14C11ARowIsItsConnections(t *testing.T) {
 	connect(playPhone, "phone")
 	closes("first", 0)
 	cw.exec(t, `UPDATE devices SET refreshed_at = now() - interval '40 seconds'`)
-	there, err := cw.st.RefreshDevices(ctx, "i", []string{"first", "second"})
+	there, _, err := cw.st.RefreshDevices(ctx, "i", []string{"first", "second"})
 	if err != nil || len(there) != 1 || there[0] != "second" {
 		t.Errorf("the refresh finds %v there (%v), want the second connection alone", there, err)
 	}
@@ -870,7 +870,7 @@ func Test14C11AServerThatDoesNotHearClosesItsConnections(t *testing.T) {
 	again.next(t, "the phone's coming")
 
 	dw.exec(t, `UPDATE devices SET refreshed_at = now() - interval '46 seconds' WHERE device_id = $1`, playTV)
-	if _, err := dw.st.RefreshDevices(context.Background(), "another", nil); err != nil {
+	if _, _, err := dw.st.RefreshDevices(context.Background(), "another", nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := phone.next(t, "a device nobody refreshed"); e.name != "gone" {
@@ -979,7 +979,7 @@ func Test14C11NothingStaysOfAConnection(t *testing.T) {
 		return runtime.NumGoroutine() <= before+3
 	})
 	dw.exec(t, `UPDATE devices SET closed_at = closed_at - interval '11 seconds'`)
-	if _, err := dw.st.RefreshDevices(context.Background(), "another", nil); err != nil {
+	if _, _, err := dw.st.RefreshDevices(context.Background(), "another", nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := dw.count(t, `SELECT count(*) FROM devices`); n != 1 {

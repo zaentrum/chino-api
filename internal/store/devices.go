@@ -55,6 +55,10 @@ const (
 	DeviceChanged = "c"
 	// DevicePulse: the instance I is told that it hears.
 	DevicePulse = "p"
+	// DeviceAsked: the connection To, at the instance I, is asked for V.
+	DeviceAsked = "q"
+	// DeviceAnswered: the ask Q has the answer R.
+	DeviceAnswered = "r"
 )
 
 // DeviceMessage is what the instances send each other: ids, and nothing that
@@ -63,6 +67,15 @@ type DeviceMessage struct {
 	K string `json:"k"`
 	A string `json:"a,omitempty"`
 	I string `json:"i,omitempty"`
+	// Q is an ask's id, From the connection of the device that asks, "" where
+	// that is not known, and At when it was sent, in milliseconds by the
+	// database's clock.
+	Q    string          `json:"q,omitempty"`
+	To   string          `json:"to,omitempty"`
+	From string          `json:"from,omitempty"`
+	At   int64           `json:"at,omitempty"`
+	V    json.RawMessage `json:"v,omitempty"`
+	R    *DeviceAnswer   `json:"r,omitempty"`
 }
 
 var (
@@ -158,13 +171,13 @@ func (s *Store) CloseDevices(ctx context.Context, conns []string) error {
 // gone go, and their accounts are told where the device went without a word;
 // and the instance is sent a DevicePulse, so that it knows that it hears. It
 // answers those of conns that have a row: one without has been taken for
-// gone, or its account is deleted.
+// gone, or its account is deleted. at is the time by the database's clock.
 //
 // It waits for no row another transaction holds, as an account's deletion
 // does for as long as it is open.
-func (s *Store) RefreshDevices(ctx context.Context, instance string, conns []string) (there []string, err error) {
+func (s *Store) RefreshDevices(ctx context.Context, instance string, conns []string) (there []string, at time.Time, err error) {
 	if s == nil || s.p == nil {
-		return nil, ErrPlayNoDatabase
+		return nil, at, ErrPlayNoDatabase
 	}
 	if conns == nil {
 		conns = []string{}
@@ -181,21 +194,21 @@ func (s *Store) RefreshDevices(ctx context.Context, instance string, conns []str
 		 told AS (
 		   SELECT `+tellAccount(`user_id`)+` FROM (SELECT DISTINCT user_id FROM gone WHERE closed_at IS NULL) accounts)
 		 SELECT ARRAY(SELECT conn::text FROM devices WHERE conn = ANY($2) AND closed_at IS NULL),
-		   (SELECT count(*) FROM told),
+		   now(), (SELECT count(*) FROM told),
 		   pg_notify(`+devicesChannel+`, json_build_object('k', '`+DevicePulse+`', 'i', $1::text)::text)::text`,
-		instance, conns).Scan(&there, nil, nil)
-	return there, err
+		instance, conns).Scan(&there, &at, nil, nil)
+	return there, at, err
 }
 
 // PulseDevices sends instance a DevicePulse, on a connection of the pool's:
 // what the instance does not hear on the connection it listens with, it would
-// not hear of another's either.
-func (s *Store) PulseDevices(ctx context.Context, instance string) error {
+// not hear of another's either. It answers the time by the database's clock.
+func (s *Store) PulseDevices(ctx context.Context, instance string) (at time.Time, err error) {
 	if s == nil || s.p == nil {
-		return ErrPlayNoDatabase
+		return at, ErrPlayNoDatabase
 	}
-	_, err := s.p.Exec(ctx, `SELECT pg_notify(`+devicesChannel+`, json_build_object('k', '`+DevicePulse+`', 'i', $1::text)::text)`, instance)
-	return err
+	err = s.p.QueryRow(ctx, `SELECT now(), pg_notify(`+devicesChannel+`, json_build_object('k', '`+DevicePulse+`', 'i', $1::text)::text)::text`, instance).Scan(&at, nil)
+	return at, err
 }
 
 // DeviceHere is a device of the account's that is there.

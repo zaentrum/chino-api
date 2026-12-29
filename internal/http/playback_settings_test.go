@@ -274,7 +274,7 @@ func Test16C33AppConfigSaysWhetherThePlaybackSettingsAreKept(t *testing.T) {
 	for _, keeps := range []bool{true, false} {
 		for _, signIn := range []bool{true, false} {
 			w := httptest.NewRecorder()
-			appConfig(config.Config{OIDCEnabled: signIn}, keeps, nil, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+			appConfig(config.Config{OIDCEnabled: signIn}, keeps, nil, nil, nil)(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 			if got, ok := featuresOf(t, w)["playback_settings"]; !ok || got != (keeps && signIn) {
 				t.Errorf("keeps settings %v, sign-in %v: features.playback_settings = %v (present %v)", keeps, signIn, got, ok)
 			}
