@@ -45,7 +45,8 @@ passes and sessions, play sessions, streams at once, an admin's streams, the
 count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
-collections, a list's number without the titles that are gone: 310 of the 619)
+collections, a list's number without the titles that are gone, a person's own
+devices: 323 of the 633)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -156,6 +157,12 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   chino-stream was checked with its own verifier out of this tree; here it is
   a copy of it. No player that opens a session is tested here, and none that
   lists the streams of a refusal and ends one.
+- A person's own devices (`Test14C11…`): the instances are servers of one
+  process on one database, and the test of the 10 seconds after a connection
+  waits them; every other time is moved in the database. A pooler is played by
+  a connection that listens elsewhere: no test runs a real one. No proxy
+  stands between an app and the server, and no app that vanishes without
+  closing its connection is tested.
 - The most watched sorts (`Test5C23…`): katalog-api is a fake that takes the
   POST or answers it 405; no test runs a real one behind chino-api, and none
   times a ranking.

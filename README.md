@@ -55,6 +55,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `DELETE /api/v1/me/cast-sessions` | bearer JWT | the phone stops casting: every cast session of the person's ends, or with `?item={id}` those of one title ([below](#casting-to-the-tv-app)) |
 | `POST /api/v1/cast/session` | a cast pass, in the body | the TV's session of the sender's for that title alone; the routes under `/api/v1/cast/` take it ([below](#casting-to-the-tv-app)) |
 | `POST /api/v1/play/sessions` · `POST /api/v1/play/sessions/{sessionId}/beat` · `DELETE /api/v1/play/sessions/{sessionId}` | bearer JWT (in the header) | a play session: opened before a player asks for a stream, which answers its pass; its beat; its end ([below](#play-sessions)) |
+| `POST /api/v1/me/devices/connect` | bearer JWT (in the header) | the device is there while the request is open, and is told of the person's others (SSE, [below](#a-persons-own-devices)) |
 | `GET /api/v1/events` | bearer JWT or stream token | live catalog notifications (SSE) |
 | `GET /api/v1/notices` | bearer JWT | what addons told the signed-in person, from portal-api — best effort ([below](#notices)) |
 | `POST /api/v1/notices/{noticeId}/read` · `POST /api/v1/notices/read-all` · `DELETE /api/v1/notices/{noticeId}` | bearer JWT | one notice read, all read, one deleted — forwarded to portal-api |
@@ -334,7 +335,7 @@ bearer, in the `Authorization` header (a `?token=` bearer is refused: a link
 someone could be sent). chino-api deletes what it keeps of them — playback
 progress, watch history, named watchlists and their items, likes, the legacy
 watchlist rows, the settings their account keeps, their account's code and the
-counts of its wrong tries, their play sessions — once portal-api, asked with the person's bearer and the
+counts of its wrong tries, their play sessions and devices — once portal-api, asked with the person's bearer and the
 account deletion token (`ACCOUNT_DELETION_TOKEN`, sent as
 `X-Account-Deletion-Token`), has deleted their account in the platform's realm
 (`DELETE /api/portal/me`), or found it gone already. Until then nothing of
@@ -1242,7 +1243,10 @@ The three take the bearer in the `Authorization` header alone, and hold a
 session to its own person: another person's is as one there is not. The body
 of the opening is `kind` (`play`, `zap` or `download`), `itemId`, `extraId`,
 `device` (`id`, `name`, `kind`) and `client`; a beat's is `state`, `itemId`,
-`extraId`, `positionSec` and `height`, what the player plays now.
+`extraId`, `positionSec` and `height`, what the player plays now, and what the
+person's [other devices](#a-persons-own-devices) are told besides:
+`durationSec`, `rate`, `audio`, `subtitle`, `volume`, `muted`, `part`, and the
+state `loading`. With another title, what was said of the one before is gone.
 
 - **Alive.** A session is alive for 90 seconds after its opening and after
   each beat, and a `download` without beats; none for longer than 6 hours.
@@ -1302,6 +1306,54 @@ The database keeps what the opening and the beats said, and never the pass
 (migration 016, `play_sessions`); a server without a database answers the
 three routes `503`. A chino-api from before the sessions refuses their passes
 with `401`, so an app plays with one only where every replica knows them.
+
+### A person's own devices
+
+A device on which an app is open is told what the same account's other devices
+play ([a person's own
+devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-persons-own-devices)).
+`GET /api/config` says `features.devices`: `false` for now, as nothing carries
+what one device asks of another yet.
+
+`POST /api/v1/me/devices/connect` takes `device` (`id`, `name`, `kind`),
+`client`, `shown` and `can`, and stays open:
+
+| Event | Data |
+|---|---|
+| `hello`, the first | `ref`, this device's own, and `devices`, the others |
+| `device` | one that came or changed, whole: `ref`, `name`, `kind`, `connected`, `can` and `playing`, `null` or what it plays |
+| `gone` | the `ref` of one that left |
+| `catalog` | what `GET /api/v1/events` sends |
+
+- **Who is told of whom.** The account's devices alone, but those that are left
+  out (`shown` `false`) and what they play. `ref` is an HMAC over the account
+  and the installation id with a key derived from `STREAM_SIGNING_KEY`; the
+  installation id is never sent. Without that key it is made anew at each
+  start: a single instance works, and its devices have other refs after a
+  restart; two instances would each have their own.
+- **There or not.** A device leaves 10 seconds after its connection closed. One
+  that plays stays, `connected` `false`, until its session ends. A device has
+  one connection, the last; an account has 32 (`429` `too_many_devices`).
+- **What is told** is always what the database holds: a change says only whose
+  it is, and each instance with a connection of that account's reads its
+  devices again. A title is named by the catalog's answer to the connection's
+  own bearer.
+- **Several instances** tell each other through PostgreSQL's `LISTEN` and
+  `NOTIFY`, in the transaction of the change; no Kafka and no setting are
+  needed. Each has one connection beside the pool that listens, to
+  `PG_LISTEN_URL` where `PG_URL` is a pooler's that hands connections out by
+  transaction. At its start a server sends itself a message through the pool:
+  until it arrives the route is `404` `devices_off`. It sends one every 20
+  seconds; when it no longer hears, it closes the apps' connections, answers
+  `503` `devices_not_now`, and listens again after 1, 2, 4 and at most 30
+  seconds.
+- **A slow app** holds up nobody: 64 events wait for it, a write takes 10
+  seconds at most, and then its connection is closed.
+- **What is kept** is a row of `devices` for each device that is there. Its
+  instance refreshes all of its own in one statement every 20 seconds, and a
+  row nobody has refreshed for 45 is deleted. The metric
+  `chino_api_devices_connected` counts an instance's open connections. The
+  log names no device.
 
 ### Streams at once
 
@@ -1805,6 +1857,7 @@ An upstream's base address (`KATALOG_BASE_URL`, `STREAM_BASE_URL`,
 | `ARTWORK_BASE_URL` | katalog-manager, for artwork |
 | `KATALOG_MANAGER_URL` | katalog-manager, where the admin packaging routes go with the admin's bearer and the subtitle languages are asked for with the viewer's (default `http://katalog-manager-api`; `ANALYZER_BASE_URL`, its former name, is read when it is unset) |
 | `PG_URL` | Postgres URL for user-state (optional) |
+| `PG_LISTEN_URL` | a direct address of the same database, where `PG_URL` is a pooler's that hands connections out by transaction ([a person's own devices](#a-persons-own-devices); default `PG_URL`) |
 | `ADMIN_ROLE` | the realm role (`realm_access.roles` of the access token) that opens `/api/v1/admin/*` (default `zaentrum-admin`, as katalog-manager and the portal) |
 | `ADMIN_SUBJECTS` | deprecated: comma-separated OIDC `sub` values let through `/api/v1/admin/*` besides the role; empty by default, and it goes in a coming release |
 | `OPENPROJECT_URL` / `OPENPROJECT_TOKEN` / `OPENPROJECT_PROJECT_ID` / `OPENPROJECT_BUG_TYPE_ID` | feedback pipeline (optional); the URL and the token are the GitLab's too, with `FEEDBACK_KIND` `gitlab` |
