@@ -4,6 +4,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"runtime"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -14,13 +15,26 @@ import (
 // redactingLogFormatter is chi's DefaultLogFormatter logging the request URI
 // through redact.Text, so ?token= / ?stream= values never reach the log.
 // Which one a client used stays visible: ?token=REDACTED is a client still
-// sending its bearer in a URL.
+// sending its bearer in a URL. Nor does the line name a person's device, or an
+// ask (device_asks.go).
 type redactingLogFormatter struct {
 	middleware.DefaultLogFormatter
 }
 
+// A device's ref and an ask's id in an address.
+var (
+	refInURI = regexp.MustCompile(`(/me/devices/)[^/?#]+(/ask)`)
+	askInURI = regexp.MustCompile(`(/me/devices/asks/)[^/?#]+`)
+)
+
+// loggedURI is uri as the request log has it.
+func loggedURI(uri string) string {
+	uri = refInURI.ReplaceAllString(redact.Text(uri), "${1}"+redact.Redacted+"${2}")
+	return askInURI.ReplaceAllString(uri, "${1}"+redact.Redacted)
+}
+
 func (f *redactingLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
-	if red := redact.Text(r.RequestURI); red != r.RequestURI {
+	if red := loggedURI(r.RequestURI); red != r.RequestURI {
 		// A copy for the log line only: the handlers keep the real URI.
 		r = r.WithContext(r.Context())
 		r.RequestURI = red
