@@ -1,24 +1,23 @@
 package http
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/config"
-	"github.com/zaentrum/chino-api/internal/devices"
 	"github.com/zaentrum/chino-api/internal/eventsse"
 	"github.com/zaentrum/chino-api/internal/store"
 )
@@ -415,70 +414,34 @@ func Test14C12AnAskHoldsFromItsArrival(t *testing.T) {
 	}
 }
 
-// hello and each comment have the server's time as they are written, by which
-// an app knows whether an ask it reads still holds.
-func Test14C12AnAppIsToldTheServersTime(t *testing.T) {
+// hello says when the request of the connection arrived, and not when it is
+// written: a catalog that is slow to name what is played comes between
+// (connects looks at the time of every hello).
+func Test14C12HelloSaysWhenItsRequestArrived(t *testing.T) {
 	dw := newDeviceWorld(t)
-	hub := devices.New(dw.st, dw.dsn)
-	ctx, cancel := context.WithCancel(context.Background())
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		hub.Run(ctx)
-	}()
-	defer func() { cancel(); <-ended }()
-	var c *devices.Conn
-	eventually(t, "the hub takes a connection", func() (is bool) {
-		var err error
-		c, err = hub.Join(ctx, "kid-1", store.Device{ID: playTV, Name: "TV", Kind: "tv", Shown: true})
-		return err == nil
-	})
-	defer hub.Leave(c)
-	signer, err := auth.NewSigner(signingKey)
+	named, err := url.Parse(dw.catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go tellDevices(ctx, c, signer, "kid-1", playTV, &deviceNames{known: map[string]knownTitle{}})
-	eventually(t, "hello waits to be written", func() bool { return len(c.Events()) == 1 })
-	time.Sleep(200 * time.Millisecond)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeDevices(r.Context(), w, c, 20*time.Millisecond)
+	var slow atomic.Bool
+	pass := httputil.NewSingleHostReverseProxy(named)
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slow.Load() {
+			time.Sleep(700 * time.Millisecond)
+		}
+		pass.ServeHTTP(w, r)
 	}))
-	defer srv.Close()
-	last := time.Now().UnixMilli()
-	resp, err := http.Get(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	later := func(what string, ms int64) {
-		t.Helper()
-		if now := time.Now().UnixMilli(); ms < last || ms > now {
-			t.Errorf("%s says %d, want what the server's clock said as it was written, from %d to %d", what, ms, last, now)
-		}
-		last = ms
-	}
-	comments, first, lines := 0, int64(0), bufio.NewScanner(resp.Body)
-	for comments < 3 && lines.Scan() {
-		if data, is := strings.CutPrefix(lines.Text(), "data: "); is {
-			var hello struct{ Now int64 }
-			if err := json.Unmarshal([]byte(data), &hello); err != nil {
-				t.Fatal(err)
-			}
-			later("hello", hello.Now)
-		} else if at, is := strings.CutPrefix(lines.Text(), ": hb"); is {
-			ms, err := strconv.ParseInt(strings.TrimPrefix(at, " "), 10, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if later("a comment", ms); comments > 0 && ms < first+10 {
-				t.Errorf("the comments say the same time, %d", ms)
-			}
-			first, comments = ms, comments+1
-		}
-	}
-	if comments != 3 {
-		t.Errorf("%d comments with a time, want 3", comments)
+	t.Cleanup(catalog.Close)
+	dw.catalog = catalog.URL
+	in := dw.instance(t)
+	mia := bearerWith(t, dw.is, "kid-1", nil)
+	in.connects(t, mia, playTV, "Living Room TV", nil)
+	in.opens(t, mia, "play", castFilm, playTV)
+	slow.Store(true)
+	from := time.Now()
+	_, others := in.connects(t, mia, playPhone, "Phone", nil)
+	if took := time.Since(from); took < 700*time.Millisecond || len(others) != 1 {
+		t.Errorf("hello has %d devices after %s, want one the catalog was slow to name", len(others), took)
 	}
 }
 

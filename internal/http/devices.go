@@ -278,6 +278,7 @@ func (n *deviceNames) name(seen []deviceSeen) (all bool) {
 // devices_not_now, with Retry-After.
 func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, events *eventsse.Broker, notes func(*http.Request) eventsse.Visible) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		arrived := time.Now()
 		w.Header().Set("Cache-Control", "no-store")
 		userID, _ := auth.SubjectFromContext(r.Context())
 		if userID == "" {
@@ -332,7 +333,7 @@ func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, ev
 		telling.Add(2)
 		go func() {
 			defer telling.Done()
-			tellDevices(ctx, c, signer, userID, own, &deviceNames{r: r, kc: kc, known: map[string]knownTitle{}})
+			tellDevices(ctx, c, signer, userID, own, arrived, &deviceNames{r: r, kc: kc, known: map[string]knownTitle{}})
 		}()
 		go func() {
 			defer telling.Done()
@@ -344,13 +345,15 @@ func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, ev
 			})
 		}()
 		giveUpPeer(r, devicePeer)
-		writeDevices(ctx, w, c, deviceComment)
+		writeDevices(ctx, w, c)
 	}
 }
 
 // tellDevices sends c what its lists say that it has not been told: the first
-// whole, as hello, and of each later one what is new.
-func tellDevices(ctx context.Context, c *devices.Conn, signer *auth.Signer, userID, own string, names *deviceNames) {
+// whole, as hello, and of each later one what is new. hello has the time
+// arrived, when the connection's request did: by it the app knows the server's
+// clock, and so until when an ask holds.
+func tellDevices(ctx context.Context, c *devices.Conn, signer *auth.Signer, userID, own string, arrived time.Time, names *deviceNames) {
 	var (
 		told  map[string]string
 		last  *devices.List
@@ -384,9 +387,7 @@ func tellDevices(ctx context.Context, c *devices.Conn, signer *auth.Signer, user
 				for i, d := range seen {
 					all[i] = d.told()
 				}
-				// The server's time as this is written: an ask holds until a
-				// moment of it.
-				return map[string]any{"now": time.Now().UnixMilli(), "ref": signer.DeviceRef(userID, own), "devices": all}
+				return map[string]any{"arrived": arrived.UnixMilli(), "ref": signer.DeviceRef(userID, own), "devices": all}
 			}})
 			told = now
 			continue
@@ -405,10 +406,10 @@ func tellDevices(ctx context.Context, c *devices.Conn, signer *auth.Signer, user
 	}
 }
 
-// writeDevices writes c's events as they come, and every so often a comment
-// with the server's time, until ctx or c ends. A write that takes longer than
+// writeDevices writes c's events as they come, and a comment every
+// deviceComment, until ctx or c ends. A write that takes longer than
 // deviceWrite ends it.
-func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn, every time.Duration) {
+func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn) {
 	out := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -427,7 +428,7 @@ func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn, e
 	if !write(": connected\n\n") {
 		return
 	}
-	comment := time.NewTicker(every)
+	comment := time.NewTicker(deviceComment)
 	defer comment.Stop()
 	for {
 		select {
@@ -441,7 +442,7 @@ func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn, e
 			}
 			return
 		case <-comment.C:
-			if !write(fmt.Sprintf(": hb %d\n\n", time.Now().UnixMilli())) {
+			if !write(": hb\n\n") {
 				return
 			}
 		case e := <-c.Events():

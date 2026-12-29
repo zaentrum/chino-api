@@ -1348,7 +1348,7 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
 
 | Event | Data |
 |---|---|
-| `hello`, the first | `now`, the server's time in milliseconds, `ref`, this device's own, and `devices`, the others |
+| `hello`, the first | `arrived`, when this connection's request did, in milliseconds by the server's clock, `ref`, this device's own, and `devices`, the others |
 | `device` | one that came or changed, whole: `ref`, `name`, `kind`, `connected`, `can` and `playing`, `null` or what it plays |
 | `gone` | the `ref` of one that left |
 | `ask` | what another device asks of this one: `id`, `from`, the other's name, `until`, when it no longer holds, `do` and its values |
@@ -1430,12 +1430,13 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
   request, counted by the database's clock: the server drops it after that, and
   so does the app, which may read it later than it was sent, as after its
   system held it still. The app compares with `until`, in milliseconds by the
-  server's clock. That clock it works out from `now` in `hello` and from the
-  comment every 20 seconds, `: hb <the server's time>`, against a clock of its
-  own that goes on while the device sleeps: the largest difference, the
-  server's less its own, that it has seen on this connection counts, because a
-  value that is read late only makes it smaller. An ask past its `until` is
-  neither carried out nor answered.
+  server's clock. As it sends the request of its connection, it notes its own
+  clock, one that goes on while the device sleeps: `arrived` in `hello` less
+  that note is how far the server's clock is ahead of its own. That is too much
+  by the time the request was on its way, so an ask counts as older than it is,
+  never as younger, however late the app reads. An ask past its `until` is
+  neither carried out nor answered. Where the app's clock was set meanwhile, it
+  connects anew.
 - **In order, one after the other.** A device has its asks in the order the
   server sent them. Asks sent at the same moment have none: of ten seeks at
   once the last was most often not the last to arrive. An app sends the next

@@ -180,10 +180,12 @@ func (in *instance) connects(t *testing.T, header http.Header, id, name string, 
 		t.Fatal(err)
 	}
 	req.Header = header.Clone()
+	sent := time.Now().UnixMilli()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	answered := time.Now().UnixMilli()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -208,6 +210,9 @@ func (in *instance) connects(t *testing.T, header http.Header, id, name string, 
 	hello := a.next(t, name+"'s first event")
 	if hello.name != "hello" {
 		t.Fatalf("the first event of %s: %v, want hello", name, hello)
+	}
+	if arrived, _ := hello.data["arrived"].(float64); int64(arrived) < sent || int64(arrived) > answered {
+		t.Errorf("the request of %s arrived at %v, want between its sending, %d, and its answer, %d", name, hello.data["arrived"], sent, answered)
 	}
 	a.ref, _ = hello.data["ref"].(string)
 	others, is := hello.data["devices"].([]any)
