@@ -72,6 +72,8 @@ const (
 type Hub struct {
 	st        *store.Store
 	listenURL string
+	// every is store.DeviceRefreshEvery and late pulseLate, but in a test.
+	every, late time.Duration
 	// ID is the instance's, new with each start.
 	ID string
 
@@ -99,7 +101,7 @@ type account struct {
 
 // New is the hub of an instance on st, which listens at listenURL.
 func New(st *store.Store, listenURL string) *Hub {
-	return &Hub{st: st, listenURL: listenURL, ID: newID(), accounts: map[string]*account{}}
+	return &Hub{st: st, listenURL: listenURL, every: store.DeviceRefreshEvery, late: pulseLate, ID: newID(), accounts: map[string]*account{}}
 }
 
 // newID is 16 random bytes in hex.
@@ -377,7 +379,7 @@ func (h *Hub) listen(ctx context.Context) (heard bool, err error) {
 	h.mu.Unlock()
 
 	refreshed := time.Now()
-	refresh := time.NewTicker(store.DeviceRefreshEvery)
+	refresh := time.NewTicker(h.every)
 	defer refresh.Stop()
 	for {
 		if h.refresh(ctx) == nil {
@@ -393,7 +395,7 @@ func (h *Hub) listen(ctx context.Context) (heard bool, err error) {
 			ended = true
 			return true, err
 		case <-refresh.C:
-			if time.Since(*h.heard.Load()) > pulseLate {
+			if time.Since(*h.heard.Load()) > h.late {
 				return true, errNotHeard
 			}
 		}
@@ -437,7 +439,7 @@ func (h *Hub) refresh(ctx context.Context) error {
 }
 
 // closeAll closes every connection, and says so in the database in one
-// statement, which their Leave waits for.
+// statement, which the Leave of those that are there waits for.
 func (h *Hub) closeAll() {
 	saved := make(chan struct{})
 	defer close(saved)
@@ -447,8 +449,12 @@ func (h *Hub) closeAll() {
 	h.listening = false
 	for _, a := range h.accounts {
 		for c := range a.conns {
-			c.saved = saved
 			conns, ids = append(conns, c), append(ids, c.ID)
+			// The row of one that is only just connecting may be written after
+			// this: it closes its own (Leave).
+			if c.there {
+				c.saved = saved
+			}
 		}
 	}
 	h.mu.Unlock()
