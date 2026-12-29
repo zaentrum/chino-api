@@ -56,6 +56,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `POST /api/v1/cast/session` | a cast pass, in the body | the TV's session of the sender's for that title alone; the routes under `/api/v1/cast/` take it ([below](#casting-to-the-tv-app)) |
 | `POST /api/v1/play/sessions` · `POST /api/v1/play/sessions/{sessionId}/beat` · `DELETE /api/v1/play/sessions/{sessionId}` | bearer JWT (in the header) | a play session: opened before a player asks for a stream, which answers its pass; its beat; its end ([below](#play-sessions)) |
 | `POST /api/v1/me/devices/connect` | bearer JWT (in the header) | the device is there while the request is open, and is told of the person's others (SSE, [below](#a-persons-own-devices)) |
+| `POST /api/v1/me/devices/{ref}/ask` · `POST /api/v1/me/devices/asks/{askId}` | bearer JWT (in the header) | what one of the person's devices asks of another, and the other's answer ([below](#a-persons-own-devices)) |
 | `GET /api/v1/events` | bearer JWT or stream token | live catalog notifications (SSE) |
 | `GET /api/v1/notices` | bearer JWT | what addons told the signed-in person, from portal-api — best effort ([below](#notices)) |
 | `POST /api/v1/notices/{noticeId}/read` · `POST /api/v1/notices/read-all` · `DELETE /api/v1/notices/{noticeId}` | bearer JWT | one notice read, all read, one deleted — forwarded to portal-api |
@@ -1338,10 +1339,9 @@ with `401`, so an app plays with one only where every replica knows them.
 ### A person's own devices
 
 A device on which an app is open is told what the same account's other devices
-play ([a person's own
+play, and asks one of them for something ([a person's own
 devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-persons-own-devices)).
-`GET /api/config` says `features.devices`: `false` for now, as nothing carries
-what one device asks of another yet.
+`GET /api/config` says so in `features.devices`.
 
 `POST /api/v1/me/devices/connect` takes `device` (`id`, `name`, `kind`),
 `client`, `shown` and `can`, and stays open:
@@ -1351,6 +1351,7 @@ what one device asks of another yet.
 | `hello`, the first | `ref`, this device's own, and `devices`, the others |
 | `device` | one that came or changed, whole: `ref`, `name`, `kind`, `connected`, `can` and `playing`, `null` or what it plays |
 | `gone` | the `ref` of one that left |
+| `ask` | what another device asks of this one: `id`, `from`, the other's name, `do` and its values |
 | `catalog` | what `GET /api/v1/events` sends |
 
 - **Who is told of whom.** The account's devices alone, but those that are left
@@ -1373,7 +1374,8 @@ what one device asks of another yet.
   needed. Each has one connection beside the pool that listens, to
   `PG_LISTEN_URL` where `PG_URL` is a pooler's that hands connections out by
   transaction. At its start a server sends itself a message through the pool:
-  until it arrives the route is `404` `devices_off`. It sends one every 20
+  until it arrives `features.devices` is `false` and the routes are `404`
+  `devices_off`. It sends one every 20
   seconds; when it no longer hears, it closes the apps' connections, answers
   `503` `devices_not_now`, and listens again after 1, 2, 4 and at most 30
   seconds.
@@ -1382,8 +1384,41 @@ what one device asks of another yet.
 - **What is kept** is a row of `devices` for each device that is there. Its
   instance refreshes all of its own in one statement every 20 seconds, and a
   row nobody has refreshed for 45 is deleted. The metric
-  `chino_api_devices_connected` counts an instance's open connections. The
-  log names no device.
+  `chino_api_devices_connected` counts an instance's open connections, and
+  `chino_api_device_asks_total` the asks by `outcome`. The log names no device
+  but by the `ref` in the address of an ask.
+
+**An ask.** `POST /api/v1/me/devices/{ref}/ask` with `{"do": "seek",
+"positionSec": 1200}` asks the device `ref`, which answers
+`POST /api/v1/me/devices/asks/{askId}` with `{"done": true, "state":
+"playing", "positionSec": 1200}` or `{"done": false, "reason": "not_now"}`:
+
+| `do` | With |
+|---|---|
+| `play`, `pause`, `back`, `forward`, `next`, `previous`, `stop` | nothing |
+| `seek` | `positionSec` |
+| `skip` | `part`: `intro`, `recap` or `credits` |
+| `audio`, `subtitles` | `track`; `null` for no subtitles |
+| `volume` | `level`, 0 to 100, or `muted` |
+| `start` | `itemId`, and as wanted `extraId`, `positionSec`, `audio`, `subtitle`, `paused`; `from`, a session to take over, is not taken yet |
+
+- **Who asks** says so with `by`, its own `ref`: the asked device is told its
+  name (`from`), and it has 10 asks a second for itself (`429`
+  `too_many_asks`, counted by each instance). Without `by`, or with one that
+  is no device of the account's that is there, the asks of the account are
+  counted together, and `from` is `null`, as it is for a device that is left
+  out.
+- **Answers.** `200` with `state` and `positionSec`; `400` `ask_unknown` for
+  anything not in the table; `409` `device_refused` with `reason`, also where
+  the device's `can` lacks the ask; `504` `device_no_answer` after 3 seconds,
+  for `start` after 20. Another account's device, one left out, one whose
+  connection has closed and a guessed `ref` are the same `404` `device_gone`.
+- **Never late.** The ask goes in the message between the instances, with ids
+  alone, and is in no table. Its age is counted by the database's clock: 3
+  seconds old, it is dropped. A device has its asks in the order they were
+  sent.
+- **A cast** is asked by its own `ref`; the phone that casts has the event,
+  with `cast` `true`.
 
 ### Streams at once
 
