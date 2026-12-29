@@ -31,8 +31,8 @@ import (
 // and says that it can. Every other device, another account's among them, is
 // answered as one there is not, after the same read of the bearer's own
 // devices. The ask travels in the message between the instances and is kept
-// nowhere; one that has not gone out to the device within devices.AskFresh is
-// dropped.
+// nowhere; one that has not gone out to the device within devices.AskFresh of
+// its arrival is dropped, and the device is told until when it holds.
 
 const (
 	// askWait is how long an ask waits for its answer, and askStartWait one
@@ -271,7 +271,7 @@ func askDevice(hub *devices.Hub, st *store.Store, signer *auth.Signer) http.Hand
 		if do == "start" {
 			wait = askStartWait
 		}
-		answer, err := hub.Ask(r.Context(), userID, target.Device, from, values, wait-time.Since(arrived))
+		answer, err := hub.Ask(r.Context(), userID, target.Device, from, values, arrived, wait)
 		switch {
 		case errors.Is(err, devices.ErrGone):
 			counted("gone")

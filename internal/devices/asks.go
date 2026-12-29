@@ -18,8 +18,9 @@ import (
 // of a device arrive in the order they were sent.
 
 const (
-	// AskFresh is how old an ask may be when it goes out to its device: a later
-	// one is dropped, and never carried out late.
+	// AskFresh is how old an ask may be when it goes out to its device, and
+	// when that carries it out, counted from the arrival of the request for it:
+	// a later one is dropped.
 	AskFresh = 3 * time.Second
 	// clockRound is how long a statement may take that says how far the
 	// database's clock is from this machine's.
@@ -35,19 +36,22 @@ var (
 )
 
 // dbClock is how far this machine's clock is ahead of the database's, by
-// which every instance counts an ask's age.
+// which every instance counts an ask's age: at least and at most, as it is not
+// known when within a statement the database looked at its own. So an ask may
+// count as older than it is, by as long as that statement took, and never as
+// younger.
 type dbClock struct {
-	mu    sync.Mutex
-	set   bool
-	ahead time.Duration
+	mu          sync.Mutex
+	set         bool
+	least, most time.Duration
 }
 
 // say takes db, what the database's clock said between before and after.
 func (c *dbClock) say(before, after, db time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if round := after.Sub(before); !c.set || round <= clockRound {
-		c.set, c.ahead = true, before.Add(round/2).Round(0).Sub(db)
+	if !c.set || after.Sub(before) <= clockRound {
+		c.set, c.least, c.most = true, before.Round(0).Sub(db), after.Round(0).Sub(db)
 	}
 }
 
@@ -56,7 +60,15 @@ func (c *dbClock) say(before, after, db time.Time) {
 func (c *dbClock) local(ms int64) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return time.UnixMilli(ms).Add(c.ahead)
+	return time.UnixMilli(ms).Add(c.least)
+}
+
+// db is the time t of this machine's clock by the database's, in
+// milliseconds.
+func (c *dbClock) db(t time.Time) int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return t.Add(-c.most).UnixMilli()
 }
 
 // waiting is an ask that waits here for its answer.
@@ -66,16 +78,20 @@ type waiting struct {
 }
 
 // Ask sends userID's device to the ask values, and answers what it answers
-// within wait. from is the connection of the device that asks, "" where that
-// is not known. The caller has looked that the device takes the ask.
-func (h *Hub) Ask(ctx context.Context, userID string, to store.Device, from string, values map[string]any, wait time.Duration) (store.DeviceAnswer, error) {
+// within wait of arrived, when the request for it came. from is the connection
+// of the device that asks, "" where that is not known. The caller has looked
+// that the device takes the ask.
+func (h *Hub) Ask(ctx context.Context, userID string, to store.Device, from string, values map[string]any, arrived time.Time, wait time.Duration) (store.DeviceAnswer, error) {
 	none := store.DeviceAnswer{}
 	v, err := json.Marshal(values)
 	if err != nil {
 		return none, err
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, wait, ErrNoAnswer)
+	ctx, cancel := context.WithDeadlineCause(ctx, arrived.Add(wait), ErrNoAnswer)
 	defer cancel()
+	// Sent later it would be dropped.
+	sending, sent := context.WithDeadlineCause(ctx, arrived.Add(AskFresh), ErrNoAnswer)
+	defer sent()
 	id, w := newID(), &waiting{account: userID, answer: make(chan store.DeviceAnswer, 1)}
 	h.mu.Lock()
 	if !h.listening {
@@ -89,8 +105,8 @@ func (h *Hub) Ask(ctx context.Context, userID string, to store.Device, from stri
 		delete(h.waits, id)
 		h.mu.Unlock()
 	}()
-	if err := h.st.SendDeviceAsk(ctx, store.DeviceMessage{A: userID, I: to.Instance, Q: id, To: to.Conn, From: from, V: v}); err != nil {
-		if errors.Is(context.Cause(ctx), ErrNoAnswer) {
+	if err := h.st.SendDeviceAsk(sending, store.DeviceMessage{A: userID, I: to.Instance, Q: id, To: to.Conn, From: from, At: h.clock.db(arrived), V: v}); err != nil {
+		if errors.Is(context.Cause(sending), ErrNoAnswer) {
 			return none, ErrNoAnswer
 		}
 		return none, err
@@ -168,7 +184,8 @@ func (h *Hub) gone(ctx context.Context, m store.DeviceMessage) {
 }
 
 // deliver puts the asks into the queues of the connections they are for. An
-// ask that is too old when its turn there comes is dropped (Event.Until).
+// ask that is too old when its turn there comes is dropped (Event.Until); the
+// app is told until when it holds, as it may read it later.
 func (h *Hub) deliver(ctx context.Context, a *account, asks []store.DeviceMessage) {
 	for _, m := range asks {
 		until := h.clock.local(m.At).Add(AskFresh)
@@ -177,7 +194,7 @@ func (h *Hub) deliver(ctx context.Context, a *account, asks []store.DeviceMessag
 			continue
 		}
 		var to *Conn
-		event := map[string]any{"id": m.Q, "from": nil}
+		event := map[string]any{"id": m.Q, "from": nil, "until": until.UnixMilli()}
 		h.mu.Lock()
 		for c := range a.conns {
 			if c.ID == m.To {

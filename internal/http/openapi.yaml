@@ -2679,8 +2679,8 @@ paths:
     post:
       summary: The device is there while this stays open, and is told of the person's others
       description: >-
-        Answers a stream of events. The first is hello, with this device's
-        own ref and the account's other devices, each whole (Device); then
+        Answers a stream of events. The first is hello, with now, the
+        server's time in milliseconds, this device's own ref and the account's other devices, each whole (Device); then
         device, one of them whole, for each that comes or changes; gone, with
         the ref of one that left; ask, what another device asks of this one
         (DeviceAsked), which it answers at /v1/me/devices/asks/{askId}; and
@@ -2691,8 +2691,14 @@ paths:
         device of its own, with the screen's name, there by the phone that
         casts. A device leaves when its connection has been closed for 10
         seconds; one that plays stays, with connected false, until its
-        session ends. A comment comes every 20 seconds: an app that hears
-        nothing for 45 connects again. An app that vanishes without closing
+        session ends. A comment comes every 20 seconds, ": hb" and the
+        server's time in milliseconds as it was written: an app that hears
+        nothing for 45 connects again. By now and the comments the app knows
+        the server's clock, and so whether an ask still holds (until): against
+        a clock of its own that goes on while the device sleeps, the largest
+        difference, the server's less its own, that it has seen on this
+        connection counts, because a value that is read late only makes it
+        smaller. An app that vanishes without closing
         is given up within about 60 seconds, or, behind a proxy, once the
         proxy gives it up. The stream ends when the bearer it was
         opened with runs out, when the app does not keep up, when the
@@ -2717,7 +2723,7 @@ paths:
               schema: { type: string }
               example: |
                 event: hello
-                data: {"ref":"d_7QmX0q3v1x2b8m4k6n9pZg","devices":[]}
+                data: {"now":1796500000000,"ref":"d_7QmX0q3v1x2b8m4k6n9pZg","devices":[]}
 
                 event: gone
                 data: {"ref":"d_x81c0q3v1x2b8m4k6n9pZg"}
@@ -2761,9 +2767,12 @@ paths:
       summary: Ask one of the bearer's own devices for one thing
       description: >-
         Answers when that device has. The device is one of hello's, by its
-        ref; a cast's ref asks the phone that casts. An ask that has not
-        reached the device 3 seconds after it was sent is dropped. The bearer
-        goes in the Authorization header alone.
+        ref; a cast's ref asks the phone that casts. An ask holds for 3
+        seconds from its arrival here: after that it no longer goes out, and
+        the device neither carries it out nor answers it. Asks sent at the
+        same moment have no order: an app sends the next when it has the
+        answer to the one before. The bearer goes in the Authorization header
+        alone.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: ref, in: path, required: true, schema: { type: string }, description: The device that is asked }
@@ -4818,11 +4827,12 @@ components:
         paused: { type: boolean, nullable: true }
     DeviceAsked:
       type: object
-      required: [id, from, do]
+      required: [id, from, until, do]
       description: The data of the event ask. Beside these, the values of the ask as they were sent (DeviceAsk)
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$", description: "Names the ask in its answer" }
         from: { type: string, nullable: true, example: Alex's phone, description: "The name of the device that asks; null where that is not known, and for one that is left out" }
+        until: { type: integer, format: int64, description: "When the ask no longer holds, in milliseconds by the server's clock (now in hello, and the comments): from then on it is neither carried out nor answered" }
         do: { type: string }
         cast: { type: boolean, description: "True where the ask is for what this phone casts, and not for what it plays itself; missing otherwise" }
     DevicesRefusal:

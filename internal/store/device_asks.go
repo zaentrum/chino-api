@@ -18,16 +18,15 @@ type DeviceAnswer struct {
 	PositionSec *int    `json:"positionSec,omitempty"`
 }
 
-// SendDeviceAsk sends the ask m to the instance m.I, with the time by the
-// database's clock.
+// SendDeviceAsk sends the ask m to the instance m.I.
 func (s *Store) SendDeviceAsk(ctx context.Context, m DeviceMessage) error {
 	if s == nil || s.p == nil {
 		return ErrPlayNoDatabase
 	}
 	_, err := s.p.Exec(ctx,
 		`SELECT pg_notify(`+devicesChannel+`, json_build_object('k', '`+DeviceAsked+`', 'a', $1::text, 'i', $2::text, 'q', $3::text,
-		   'to', $4::text, 'from', $5::text, 'at', (extract(epoch FROM clock_timestamp()) * 1000)::bigint, 'v', $6::json)::text)`,
-		m.A, m.I, m.Q, m.To, m.From, m.V)
+		   'to', $4::text, 'from', $5::text, 'at', $6::bigint, 'v', $7::json)::text)`,
+		m.A, m.I, m.Q, m.To, m.From, m.At, m.V)
 	return err
 }
 

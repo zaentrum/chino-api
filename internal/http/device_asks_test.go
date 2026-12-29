@@ -1,16 +1,25 @@
 package http
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/zaentrum/chino-api/internal/auth"
+	"github.com/zaentrum/chino-api/internal/config"
+	"github.com/zaentrum/chino-api/internal/devices"
+	"github.com/zaentrum/chino-api/internal/eventsse"
 	"github.com/zaentrum/chino-api/internal/store"
 )
 
@@ -81,6 +90,7 @@ func Test14C12AnAskReachesTheDeviceAndItsAnswerComesBack(t *testing.T) {
 		}
 		delete(e.data, "id")
 		delete(e.data, "from")
+		delete(e.data, "until") // AnAskHoldsFromItsArrival
 		if b, _ := json.Marshal(e.data); string(b) != want {
 			t.Errorf("%s reaches the TV as %s", ask, b)
 		}
@@ -290,6 +300,40 @@ func Test14C12ADeviceAsksTenTimesASecond(t *testing.T) {
 	if a := ask(phone.ref); a.code != http.StatusConflict {
 		t.Errorf("an ask a second later: %d %s", a.code, a.text)
 	}
+
+	// Those without by, and with one that is no device of the account's, are
+	// counted together.
+	stranger, _ := in.connects(t, bearerWith(t, dw.is, "parent-1", nil), playPhone, "Another's", nil)
+	refused, from = 0, time.Now()
+	for n := range 15 {
+		by := []string{``, fmt.Sprintf(`,"by":"d_%022d"`, n), `,"by":"` + stranger.ref + `"`}[n%3]
+		if a := <-in.asks(t, mia, tablet.ref, `{"do":"play"`+by+`}`); a.code == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	if time.Since(from) < time.Second && refused != 5 {
+		t.Errorf("%d of 15 asks at once of nobody known are refused, want 5", refused)
+	}
+}
+
+// The ten are those of the second before, whenever it began.
+func Test14C12TheLimitIsOfASecond(t *testing.T) {
+	a, now := askRate{at: map[string][]time.Time{}}, time.Now()
+	for n := range 10 {
+		if !a.allow("k", now.Add(time.Duration(n)*50*time.Millisecond)) {
+			t.Fatalf("the ask %d is refused", n+1)
+		}
+	}
+	for _, c := range []struct {
+		key  string
+		at   time.Duration
+		want bool
+	}{{"k", 450 * time.Millisecond, false}, {"k", 999 * time.Millisecond, false}, {"other", 999 * time.Millisecond, true},
+		{"k", 1000 * time.Millisecond, true}, {"k", 1001 * time.Millisecond, false}, {"k", 1050 * time.Millisecond, true}} {
+		if got := a.allow(c.key, now.Add(c.at)); got != c.want {
+			t.Errorf("an ask of %s %s after the first: %v, want %v", c.key, c.at, got, c.want)
+		}
+	}
 }
 
 // What is asked of a cast goes to the phone that casts, which is told so.
@@ -298,7 +342,7 @@ func Test14C12ACastIsAskedOfItsPhone(t *testing.T) {
 	in := dw.instance(t)
 	mia := bearerWith(t, dw.is, "kid-1", nil)
 	phone, _ := in.connects(t, mia, playPhone, "Phone", nil)
-	in.opens(t, mia, "play", castFilm, playPhone+"/cast")
+	session := in.opens(t, mia, "play", castFilm, playPhone+"/cast")
 	cast := phone.next(t, "the cast").data["ref"].(string)
 	answer := in.asks(t, mia, cast, `{"do":"pause"}`)
 	e := phone.next(t, "the ask")
@@ -308,6 +352,179 @@ func Test14C12ACastIsAskedOfItsPhone(t *testing.T) {
 	in.answers(t, mia, e.data["id"], `{"done":true,"state":"paused"}`)
 	if a := <-answer; a.code != http.StatusOK || a.body["positionSec"] != nil {
 		t.Errorf("the cast's ask: %d %s", a.code, a.text)
+	}
+	// It is over: there is no such device any more, though the phone is there.
+	if code, text := in.ask(t, http.MethodDelete, playSessionsRoute+"/"+session, mia, ""); code != http.StatusNoContent {
+		t.Fatalf("the end of the cast: %d %s", code, text)
+	}
+	if a := <-in.asks(t, mia, cast, `{"do":"pause"}`); a.code != http.StatusNotFound || a.body["error"] != "device_gone" {
+		t.Errorf("an ask of a cast that is over: %d %s", a.code, a.text)
+	}
+	if e := phone.next(t, "the end of the cast"); e.name != "gone" || e.data["ref"] != cast {
+		t.Errorf("after the cast the phone is told %v", e)
+	}
+	phone.quiet(t, "a cast that is over")
+}
+
+// An ask holds for 3 seconds from the arrival of its request: a database that
+// holds it up takes of that time, and of the time its asker waits. The app is
+// told until when, by the server's clock.
+func Test14C12AnAskHoldsFromItsArrival(t *testing.T) {
+	dw := newDeviceWorld(t)
+	in := dw.instance(t)
+	mia := bearerWith(t, dw.is, "kid-1", nil)
+	tv, _ := in.connects(t, mia, playTV, "Living Room TV", everyAsk)
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, dw.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	held := func(body string, long time.Duration) (sent time.Time, answer <-chan askAnswer) {
+		t.Helper()
+		tx, err := c.Begin(ctx)
+		if err == nil {
+			_, err = tx.Exec(ctx, `LOCK TABLE play_sessions IN ACCESS EXCLUSIVE MODE`)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent, answer = time.Now(), in.asks(t, mia, tv.ref, body)
+		time.Sleep(long)
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return sent, answer
+	}
+	sent, answer := held(`{"do":"play"}`, 1500*time.Millisecond)
+	until, _ := tv.next(t, "the ask").data["until"].(float64)
+	if after := time.UnixMilli(int64(until)).Sub(sent.Round(0)); after < 2900*time.Millisecond || after > 3500*time.Millisecond {
+		t.Errorf("an ask held up for 1.5 s holds until %s after it was sent, want 3 s", after)
+	}
+	if a := <-answer; a.code != http.StatusGatewayTimeout || a.took < 2900*time.Millisecond || a.took > 3900*time.Millisecond {
+		t.Errorf("its answer: %d %s after %s, want 504 after 3 s", a.code, a.text, a.took)
+	}
+	// A start would wait longer for its answer, and does not for what is not
+	// sent any more.
+	for _, body := range []string{`{"do":"play"}`, `{"do":"start","itemId":"` + castFilm + `"}`} {
+		_, answer = held(body, 3200*time.Millisecond)
+		if a := <-answer; a.code != http.StatusGatewayTimeout || a.took > 5*time.Second {
+			t.Errorf("%s held up for 3.2 s: %d %s after %s, want 504 at once", body, a.code, a.text, a.took)
+		}
+		tv.quiet(t, body+" held up for 3.2 s")
+	}
+}
+
+// hello and each comment have the server's time as they are written, by which
+// an app knows whether an ask it reads still holds.
+func Test14C12AnAppIsToldTheServersTime(t *testing.T) {
+	dw := newDeviceWorld(t)
+	hub := devices.New(dw.st, dw.dsn)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		hub.Run(ctx)
+	}()
+	defer func() { cancel(); <-ended }()
+	var c *devices.Conn
+	eventually(t, "the hub takes a connection", func() (is bool) {
+		var err error
+		c, err = hub.Join(ctx, "kid-1", store.Device{ID: playTV, Name: "TV", Kind: "tv", Shown: true})
+		return err == nil
+	})
+	defer hub.Leave(c)
+	signer, err := auth.NewSigner(signingKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go tellDevices(ctx, c, signer, "kid-1", playTV, &deviceNames{known: map[string]knownTitle{}})
+	eventually(t, "hello waits to be written", func() bool { return len(c.Events()) == 1 })
+	time.Sleep(200 * time.Millisecond)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeDevices(r.Context(), w, c, 20*time.Millisecond)
+	}))
+	defer srv.Close()
+	last := time.Now().UnixMilli()
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	later := func(what string, ms int64) {
+		t.Helper()
+		if now := time.Now().UnixMilli(); ms < last || ms > now {
+			t.Errorf("%s says %d, want what the server's clock said as it was written, from %d to %d", what, ms, last, now)
+		}
+		last = ms
+	}
+	comments, first, lines := 0, int64(0), bufio.NewScanner(resp.Body)
+	for comments < 3 && lines.Scan() {
+		if data, is := strings.CutPrefix(lines.Text(), "data: "); is {
+			var hello struct{ Now int64 }
+			if err := json.Unmarshal([]byte(data), &hello); err != nil {
+				t.Fatal(err)
+			}
+			later("hello", hello.Now)
+		} else if at, is := strings.CutPrefix(lines.Text(), ": hb"); is {
+			ms, err := strconv.ParseInt(strings.TrimPrefix(at, " "), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if later("a comment", ms); comments > 0 && ms < first+10 {
+				t.Errorf("the comments say the same time, %d", ms)
+			}
+			first, comments = ms, comments+1
+		}
+	}
+	if comments != 3 {
+		t.Errorf("%d comments with a time, want 3", comments)
+	}
+}
+
+// A server that does not tell devices of each other carries no ask either.
+func Test14C12AServerThatCannotTellCarriesNoAsk(t *testing.T) {
+	dw := newDeviceWorld(t)
+	h, err := NewRouter(config.Config{OIDCIssuer: dw.is.URL, OIDCAudience: "chino", OIDCEnabled: true, KatalogBaseURL: dw.catalog,
+		StreamSigningKey: signingKey}, dw.st, eventsse.NewBroker())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mia := bearerWith(t, dw.is, "kid-1", nil)
+	for path, body := range map[string]string{"/api/v1/me/devices/d_AAAAAAAAAAAAAAAAAAAAAA/ask": `{"do":"play"}`,
+		"/api/v1/me/devices/asks/" + strings.Repeat("a", 32): `{"done":true}`} {
+		if w := send(h, http.MethodPost, path, mia, body); w.Code != http.StatusNotFound || answer(t, w)["error"] != "devices_off" {
+			t.Errorf("%s: %d %q", path, w.Code, w.Body)
+		}
+	}
+}
+
+// The request log names no device and no ask; the handlers have the address
+// as it came.
+func Test14C12TheRequestLogNamesNoDevice(t *testing.T) {
+	var logs bytes.Buffer
+	var seen string
+	r := chi.NewRouter()
+	r.Use(requestLogger(&logs))
+	see := func(_ http.ResponseWriter, r *http.Request) {
+		seen = chi.URLParam(r, "ref") + chi.URLParam(r, "askId")
+	}
+	r.Post("/api/v1/me/devices/{ref}/ask", see)
+	r.Post("/api/v1/me/devices/asks/{askId}", see)
+	r.Post(connectRoute, see)
+	ref, id := "d_7QmX0q3v1x2b8m4k6n9pZg", strings.Repeat("ab", 16)
+	for uri, want := range map[string]struct{ logged, seen string }{
+		"/api/v1/me/devices/" + ref + "/ask":     {"/api/v1/me/devices/REDACTED/ask", ref},
+		"/api/v1/me/devices/" + ref + "/ask?x=1": {"/api/v1/me/devices/REDACTED/ask?x=1", ref},
+		"/api/v1/me/devices/asks/" + id:          {"/api/v1/me/devices/asks/REDACTED", id},
+		"/api/v1/me/devices/asks/" + id + "?x=1": {"/api/v1/me/devices/asks/REDACTED?x=1", id},
+		connectRoute:                             {connectRoute, ""},
+	} {
+		logs.Reset()
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, uri, nil))
+		if !strings.Contains(logs.String(), want.logged+` HTTP/1.1"`) || seen != want.seen {
+			t.Errorf("%s: logged %q, and the handler saw %q", uri, logs.String(), seen)
+		}
 	}
 }
 

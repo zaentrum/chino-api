@@ -46,7 +46,7 @@ count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
 collections, a list's number without the titles that are gone, a person's own
-devices: 340 of the 651)
+devices: 345 of the 659)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -163,9 +163,11 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   is played by a connection that listens elsewhere: no test runs a real one. No
   proxy stands between an app and the server. Of an app that vanishes without
   closing its connection a test reads the time the system was given for it, on
-  Linux alone (`server_linux_test.go`); none pulls a plug. No test sets a
-  machine's clock beside the database's, waits the 20 seconds of a start, or
-  asks a real player.
+  Linux alone (`server_linux_test.go`); none pulls a plug. No app of the tests
+  keeps the server's clock and drops an ask by its `until`: they check the
+  times that are sent. That a machine's clock is not the database's is played
+  by telling the hub so (`internal/devices/asks_test.go`). No test waits the 20
+  seconds of a start or of a comment, or asks a real player.
 - The most watched sorts (`Test5C23…`): katalog-api is a fake that takes the
   POST or answers it 405; no test runs a real one behind chino-api, and none
   times a ranking.

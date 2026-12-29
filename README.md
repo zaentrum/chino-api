@@ -1348,10 +1348,10 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
 
 | Event | Data |
 |---|---|
-| `hello`, the first | `ref`, this device's own, and `devices`, the others |
+| `hello`, the first | `now`, the server's time in milliseconds, `ref`, this device's own, and `devices`, the others |
 | `device` | one that came or changed, whole: `ref`, `name`, `kind`, `connected`, `can` and `playing`, `null` or what it plays |
 | `gone` | the `ref` of one that left |
-| `ask` | what another device asks of this one: `id`, `from`, the other's name, `do` and its values |
+| `ask` | what another device asks of this one: `id`, `from`, the other's name, `until`, when it no longer holds, `do` and its values |
 | `catalog` | what `GET /api/v1/events` sends |
 
 - **Who is told of whom.** The account's devices alone, but those that are left
@@ -1395,8 +1395,9 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
   instance refreshes all of its own in one statement every 20 seconds, and a
   row nobody has refreshed for 45 is deleted. The metric
   `chino_api_devices_connected` counts an instance's open connections, and
-  `chino_api_device_asks_total` the asks by `outcome`. The log names no device
-  but by the `ref` in the address of an ask.
+  `chino_api_device_asks_total` the asks by `outcome`. The log names no
+  device and no ask: the request log has `REDACTED` in place of the `ref` and
+  the ask's id.
 
 **An ask.** `POST /api/v1/me/devices/{ref}/ask` with `{"do": "seek",
 "positionSec": 1200}` asks the device `ref`, which answers
@@ -1417,16 +1418,29 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
   `too_many_asks`, counted by each instance). Without `by`, or with one that
   is no device of the account's that is there, the asks of the account are
   counted together, and `from` is `null`, as it is for a device that is left
-  out.
+  out. `by` is not checked against a connection: a device that names another of
+  the same account's has that one's limit and is shown under its name.
 - **Answers.** `200` with `state` and `positionSec`; `400` `ask_unknown` for
   anything not in the table; `409` `device_refused` with `reason`, also where
   the device's `can` lacks the ask; `504` `device_no_answer` after 3 seconds,
   for `start` after 20. Another account's device, one left out, one whose
   connection has closed and a guessed `ref` are the same `404` `device_gone`.
 - **Never late.** The ask goes in the message between the instances, with ids
-  alone, and is in no table. Its age is counted by the database's clock: 3
-  seconds old, it is dropped. A device has its asks in the order they were
-  sent.
+  alone, and is in no table. It holds for 3 seconds from the arrival of its
+  request, counted by the database's clock: the server drops it after that, and
+  so does the app, which may read it later than it was sent, as after its
+  system held it still. The app compares with `until`, in milliseconds by the
+  server's clock. That clock it works out from `now` in `hello` and from the
+  comment every 20 seconds, `: hb <the server's time>`, against a clock of its
+  own that goes on while the device sleeps: the largest difference, the
+  server's less its own, that it has seen on this connection counts, because a
+  value that is read late only makes it smaller. An ask past its `until` is
+  neither carried out nor answered.
+- **In order, one after the other.** A device has its asks in the order the
+  server sent them. Asks sent at the same moment have none: of ten seeks at
+  once the last was most often not the last to arrive. An app sends the next
+  ask when it has the answer to the one before, and of a slider only the last
+  value.
 - **A cast** is asked by its own `ref`; the phone that casts has the event,
   with `cast` `true`.
 

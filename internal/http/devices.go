@@ -344,7 +344,7 @@ func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, ev
 			})
 		}()
 		giveUpPeer(r, devicePeer)
-		writeDevices(ctx, w, c)
+		writeDevices(ctx, w, c, deviceComment)
 	}
 }
 
@@ -384,7 +384,9 @@ func tellDevices(ctx context.Context, c *devices.Conn, signer *auth.Signer, user
 				for i, d := range seen {
 					all[i] = d.told()
 				}
-				return map[string]any{"ref": signer.DeviceRef(userID, own), "devices": all}
+				// The server's time as this is written: an ask holds until a
+				// moment of it.
+				return map[string]any{"now": time.Now().UnixMilli(), "ref": signer.DeviceRef(userID, own), "devices": all}
 			}})
 			told = now
 			continue
@@ -403,10 +405,10 @@ func tellDevices(ctx context.Context, c *devices.Conn, signer *auth.Signer, user
 	}
 }
 
-// writeDevices writes c's events as they come, and a comment every
-// deviceComment, until ctx or c ends. A write that takes longer than
+// writeDevices writes c's events as they come, and every so often a comment
+// with the server's time, until ctx or c ends. A write that takes longer than
 // deviceWrite ends it.
-func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn) {
+func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn, every time.Duration) {
 	out := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -425,7 +427,7 @@ func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn) {
 	if !write(": connected\n\n") {
 		return
 	}
-	comment := time.NewTicker(deviceComment)
+	comment := time.NewTicker(every)
 	defer comment.Stop()
 	for {
 		select {
@@ -439,7 +441,7 @@ func writeDevices(ctx context.Context, w http.ResponseWriter, c *devices.Conn) {
 			}
 			return
 		case <-comment.C:
-			if !write(": hb\n\n") {
+			if !write(fmt.Sprintf(": hb %d\n\n", time.Now().UnixMilli())) {
 				return
 			}
 		case e := <-c.Events():

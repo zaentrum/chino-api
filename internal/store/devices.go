@@ -68,8 +68,8 @@ type DeviceMessage struct {
 	A string `json:"a,omitempty"`
 	I string `json:"i,omitempty"`
 	// Q is an ask's id, From the connection of the device that asks, "" where
-	// that is not known, and At when it was sent, in milliseconds by the
-	// database's clock.
+	// that is not known, and At when the request for it arrived, in
+	// milliseconds by the database's clock.
 	Q    string          `json:"q,omitempty"`
 	To   string          `json:"to,omitempty"`
 	From string          `json:"from,omitempty"`
