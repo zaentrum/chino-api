@@ -1580,10 +1580,13 @@ paths:
     get:
       summary: List the caller's named watchlists
       description: >-
-        Default list first, then others by createdAt ascending. With
-        include=counts, each list has counts, its titles by kind, which add
-        up to its itemCount; the kinds are the catalog's, and a title whose
-        kind the catalog did not say for the request is counted under series.
+        Default list first, then others by createdAt ascending. itemCount is
+        the number of titles the list shows: not one the catalog has no title
+        of, though the list keeps it; a title the catalog cannot say this of
+        is counted. With include=counts, each list has counts, its titles by
+        kind, which add up to its itemCount; the kinds are the catalog's, and
+        a title whose kind the catalog did not say for the request is counted
+        under series.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: query

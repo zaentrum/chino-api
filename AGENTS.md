@@ -45,7 +45,7 @@ passes and sessions, play sessions, streams at once, an admin's streams, the
 count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
-collections: 309 of the 618)
+collections, a list's number without the titles that are gone: 310 of the 619)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.

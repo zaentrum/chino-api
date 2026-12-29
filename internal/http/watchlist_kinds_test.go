@@ -51,9 +51,9 @@ func countsOfLists(t *testing.T, body []byte) string {
 // Against Postgres (CHINO_API_TEST_DATABASE_URL): a list comes by kind, its
 // movies with kind=movie and everything else with kind=series (a series, an
 // episode, an id of no title), each newest first; the overview with
-// include=counts has each list's counts by kind, which add up to its count;
-// a capped viewer's leave out what its cap does not allow. A kind that is
-// neither is 400. The kinds are katalog-api's, asked once and kept.
+// include=counts has each list's counts by kind, which add up to its count and
+// leave out the id of no title; a capped viewer's leave out what its cap does
+// not allow. A kind that is neither is 400. The kinds are katalog-api's, asked once and kept.
 func Test8C18AListComesByKind(t *testing.T) {
 	st := testStore(t)
 	is := newIssuer(t)
@@ -121,10 +121,10 @@ func Test8C18AListComesByKind(t *testing.T) {
 		query string
 		want  string
 	}{
-		{"adult-2", nil, "", "Watchlist 5; Rainy days 1"},
-		{"adult-2", nil, "?include=counts", "Watchlist 5 movie 2 series 3; Rainy days 1 movie 1 series 0"},
-		{"adult-2", nil, "?include=extras,counts", "Watchlist 5 movie 2 series 3; Rainy days 1 movie 1 series 0"},
-		{"adult-2", nil, "?include=extras", "Watchlist 5; Rainy days 1"},
+		{"adult-2", nil, "", "Watchlist 4; Rainy days 1"},
+		{"adult-2", nil, "?include=counts", "Watchlist 4 movie 2 series 2; Rainy days 1 movie 1 series 0"},
+		{"adult-2", nil, "?include=extras,counts", "Watchlist 4 movie 2 series 2; Rainy days 1 movie 1 series 0"},
+		{"adult-2", nil, "?include=extras", "Watchlist 4; Rainy days 1"},
 		{"kid-2", 12, "", "Watchlist 3; Rainy days 0"},
 		{"kid-2", 12, "?include=counts", "Watchlist 3 movie 1 series 2; Rainy days 0 movie 0 series 0"},
 	} {
@@ -179,7 +179,7 @@ func Test8C18AListComesByKind(t *testing.T) {
 		}
 	}
 	w := do(h, http.MethodGet, "/api/v1/me/watchlists?include=counts", bearerWith(t, is, "adult-2", nil))
-	if got, want := countsOfLists(t, w.Body.Bytes()), "Watchlist 5 movie 1 series 4; Rainy days 1 movie 0 series 1"; w.Code != http.StatusOK || got != want {
+	if got, want := countsOfLists(t, w.Body.Bytes()), "Watchlist 4 movie 1 series 3; Rainy days 1 movie 0 series 1"; w.Code != http.StatusOK || got != want {
 		t.Errorf("one title failing, the lists: %d %q, want %q", w.Code, got, want)
 	}
 	asked := map[string]int{}
