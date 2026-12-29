@@ -40,6 +40,10 @@ const (
 	// titles: it goes out without those it has not named by then, and again
 	// once it has.
 	deviceTitles = 1500 * time.Millisecond
+	// deviceTitleKnown is how long the catalog's answer for a title is taken:
+	// one that was removed, or that the person may no longer see, is not named
+	// for as long as the connection lives.
+	deviceTitleKnown = time.Minute
 	// The pauses before the catalog is asked again for a title it could not
 	// say, doubled each time.
 	firstTitlePause, longestTitlePause = 5 * time.Second, time.Minute
@@ -85,8 +89,8 @@ type deviceTold struct {
 	Playing   *devicePlays `json:"playing"`
 }
 
-// devicePlays is what a device plays. A title the catalog does not give the
-// person is not named: it has no ids, no title and no code.
+// devicePlays is what a device plays. Of a title the catalog has not given the
+// person nothing is said (unnamed).
 type devicePlays struct {
 	Session     string  `json:"session"`
 	ItemID      *string `json:"itemId"`
@@ -101,6 +105,13 @@ type devicePlays struct {
 	StartedAt string `json:"startedAt"`
 }
 
+// unnamed takes everything out of p that says something of the title. That
+// the device plays stays, with the player's own speed and level.
+func (p *devicePlays) unnamed() {
+	p.ItemID, p.ExtraID, p.Title, p.Code, p.PositionSec = nil, nil, nil, nil, nil
+	p.DurationSec, p.Audio, p.Subtitle, p.Part = nil, nil, nil, nil
+}
+
 // deviceSeen is a device as it is told, and what its age is counted from.
 type deviceSeen struct {
 	deviceTold
@@ -111,7 +122,7 @@ type deviceSeen struct {
 
 // told is d with its position's age as of now.
 func (d deviceSeen) told() deviceTold {
-	if d.Playing == nil || d.play.PositionSec == nil {
+	if d.Playing == nil || d.Playing.PositionSec == nil {
 		return d.deviceTold
 	}
 	p, age := *d.Playing, (d.play.PositionAge + time.Since(d.at)).Milliseconds()
@@ -125,7 +136,7 @@ func (d deviceSeen) told() deviceTold {
 // need no event.
 func (d deviceSeen) same() string {
 	b, _ := json.Marshal(d.deviceTold)
-	if d.play != nil && d.play.PositionAt != nil {
+	if d.Playing != nil && d.Playing.PositionSec != nil && d.play.PositionAt != nil {
 		return string(b) + d.play.PositionAt.String()
 	}
 	return string(b)
@@ -182,16 +193,24 @@ func devicesSeen(signer *auth.Signer, userID, own string, l *devices.List) []dev
 }
 
 // deviceNames names the titles to one connection: each asked of the catalog
-// once, with the connection's bearer, and again where the catalog could not
-// say.
+// with the connection's bearer, again where the catalog could not say, and
+// again deviceTitleKnown later, when there is something to tell.
 type deviceNames struct {
 	r     *http.Request
 	kc    *katalog.Client
-	known map[string]*playTitle
+	known map[string]knownTitle
 }
 
-// name names what the devices of seen play. It is false where the catalog
-// could not say of one: that one keeps its ids, and has no title.
+// knownTitle is what the catalog said of a title, nil where the person has
+// none such, and until when that is taken.
+type knownTitle struct {
+	title *playTitle
+	until time.Time
+}
+
+// name names what the devices of seen play. Of a title the catalog does not
+// give the person nothing is told, and nothing of one it could not say of,
+// which is false.
 func (n *deviceNames) name(seen []deviceSeen) (all bool) {
 	all = true
 	var titles *playTitles
@@ -203,26 +222,33 @@ func (n *deviceNames) name(seen []deviceSeen) (all bool) {
 		if d.play.ExtraID != nil {
 			key += "/" + *d.play.ExtraID
 		}
-		t, known := n.known[key]
-		if !known {
+		k := n.known[key]
+		if !time.Now().Before(k.until) {
 			if titles == nil {
 				var done context.CancelFunc
 				titles, done = newPlayTitlesWithin(n.r, n.kc, deviceTitles)
 				defer done()
 			}
 			titles.failed = false
-			t = titles.of(d.play.ItemID, d.play.ExtraID)
+			k = knownTitle{title: titles.of(d.play.ItemID, d.play.ExtraID), until: time.Now().Add(deviceTitleKnown)}
+			if x := d.play.ExtraID; k.title != nil && x != nil &&
+				!slices.ContainsFunc(titles.item(d.play.ItemID, true).Extras, func(e katalog.Extra) bool { return e.ID == *x }) {
+				k.title = nil // no extra of the title's
+			}
 			if titles.failed {
 				// What it kept as none may be the failure: the next is asked
 				// afresh, within the same time.
 				clear(titles.items)
 				all = false
-				continue
+				k = knownTitle{}
+				delete(n.known, key)
+			} else {
+				n.known[key] = k
 			}
-			n.known[key] = t
 		}
+		t := k.title
 		if t == nil {
-			d.Playing.ItemID, d.Playing.ExtraID = nil, nil
+			d.Playing.unnamed()
 			continue
 		}
 		title := t.Name
@@ -302,7 +328,7 @@ func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, ev
 		telling.Add(2)
 		go func() {
 			defer telling.Done()
-			tellDevices(ctx, c, signer, userID, own, &deviceNames{r: r, kc: kc, known: map[string]*playTitle{}})
+			tellDevices(ctx, c, signer, userID, own, &deviceNames{r: r, kc: kc, known: map[string]knownTitle{}})
 		}()
 		go func() {
 			defer telling.Done()

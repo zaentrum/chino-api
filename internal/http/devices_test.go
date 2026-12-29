@@ -11,15 +11,22 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/config"
+	"github.com/zaentrum/chino-api/internal/devices"
 	"github.com/zaentrum/chino-api/internal/eventsse"
+	"github.com/zaentrum/chino-api/internal/katalog"
 	"github.com/zaentrum/chino-api/internal/store"
 )
 
@@ -68,7 +75,7 @@ func (dw *deviceWorld) starts(t *testing.T, listenURL string) *instance {
 	in.Server = httptest.NewUnstartedServer(h)
 	// As cmd/server has it, but shorter: it is for the request, and ends no
 	// stream.
-	in.Config.ReadTimeout = time.Second
+	in.Config.ReadTimeout, in.Config.IdleTimeout = time.Second, time.Minute
 	in.Start()
 	t.Cleanup(func() {
 		cancel()
@@ -249,6 +256,22 @@ func (a *app) quiet(t *testing.T, what string) {
 		t.Errorf("%s: told %v, open %v, want nothing", what, e, open)
 	case <-time.After(400 * time.Millisecond):
 	}
+}
+
+// saysNothing reports whether p, what a device plays, says that it plays and
+// nothing of the title.
+func saysNothing(p map[string]any) bool {
+	for _, of := range []string{"itemId", "extraId", "title", "code", "positionSec", "ageMs", "durationSec", "audio", "subtitle", "part"} {
+		if v, there := p[of]; !there || v != nil {
+			return false
+		}
+	}
+	return p["session"] != nil && p["startedAt"] != nil && p["state"] != nil && p["volume"] != nil
+}
+
+// everything is a beat that says all there is to say of item.
+func everything(item, extra string, at int) string {
+	return fmt.Sprintf(`{"state":"playing","itemId":%q,"extraId":%s,"positionSec":%d,"durationSec":600,"audio":"a0","subtitle":"s1","part":"intro","volume":30}`, item, extra, at)
 }
 
 // playing is what the device event e says is played.
@@ -504,50 +527,241 @@ func Test14C11ADeviceIsThereOnce(t *testing.T) {
 	again.close()
 }
 
-// A title the person may not see is not named to their devices, by none of
-// its ids.
+// Of a title the person may not see their devices are told nothing, but that
+// something plays; and a note of the catalog's for one is not sent either.
 func Test14C11ATitleThePersonMayNotSeeIsNotNamed(t *testing.T) {
 	dw := newDeviceWorld(t)
 	dw.catalog = dw.kat.URL
 	in := dw.instance(t)
 	free, capped := bearerWith(t, dw.is, "kid-1", nil), bearerWith(t, dw.is, "kid-1", 12)
 	in.connects(t, free, playTV, "Living Room TV", nil)
-	in.opens(t, free, "play", castAdult, playTV)
-	_, others := in.connects(t, capped, playPhone, "Phone", nil)
-	p := others[0].(map[string]any)["playing"].(map[string]any)
-	if p["itemId"] != nil || p["title"] != nil || p["code"] != nil || p["startedAt"] == nil {
+	session := in.opens(t, free, "play", castAdult, playTV)
+	in.beats(t, free, session, everything(castAdult, `"`+castExtra+`"`, 60))
+	phone, others := in.connects(t, capped, playPhone, "Phone", nil)
+	if p, _ := others[0].(map[string]any)["playing"].(map[string]any); !saysNothing(p) {
 		t.Errorf("a title above the cap is told as %v", p)
 	}
-	_, others = in.connects(t, free, deviceN(1), "Tablet", nil)
+	in.beats(t, free, session, `{"positionSec":61}`)
+	phone.quiet(t, "another position of a title above the cap")
+	tablet, others := in.connects(t, free, deviceN(1), "Tablet", nil)
 	for _, d := range others {
-		if p, _ := d.(map[string]any)["playing"].(map[string]any); p != nil && (p["title"] != "Title "+castAdult || p["itemId"] != castAdult) {
+		if p, _ := d.(map[string]any)["playing"].(map[string]any); p != nil && (p["title"] != "Title "+castAdult+" · Trailer" || p["itemId"] != castAdult ||
+			p["extraId"] != castExtra || p["positionSec"] != 61.0 || p["subtitle"] != "s1") {
 			t.Errorf("without a cap it is told as %v", p)
 		}
 	}
+	// An extra the title does not have is none of the catalog's.
+	in.beats(t, free, session, everything(castFilm, `"`+castNone+`"`, 62))
+	if p := playing(tablet.next(t, "an extra there is not")); !saysNothing(p) {
+		t.Errorf("an extra there is not is told as %v", p)
+	}
+	phone.until(t, "the tablet's coming", func(e appEvent) bool { return e.data["name"] == "Tablet" })
+	in.beats(t, free, session, everything(castAdult, "null", 63))
+	phone.quiet(t, "one title that is not theirs after another")
+
+	in.events.Publish(eventsse.Note{ItemID: castAdult, Phase: "packaged"})
+	in.events.Publish(eventsse.Note{ItemID: castOther, Phase: "packaged"})
+	if e := phone.next(t, "a note"); e.name != "catalog" || e.data["itemId"] != castOther {
+		t.Errorf("a note for a title above the cap: %v", e)
+	}
 }
 
-// While the catalog does not answer for a title, every device that plays it
-// keeps its ids and has no title, and the others have theirs.
-func Test14C11ATitleTheCatalogCannotSayKeepsItsIDs(t *testing.T) {
+// While the catalog does not answer for a title, nothing is told of it on any
+// device that plays it, and the others have theirs; it is told once the
+// catalog answers.
+func Test14C11ATitleTheCatalogCannotSayIsToldOnceItCan(t *testing.T) {
 	dw := newDeviceWorld(t)
+	named, err := url.Parse(dw.catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var away atomic.Bool
+	pass := httputil.NewSingleHostReverseProxy(named)
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if away.Load() && strings.HasSuffix(r.URL.Path, castFilm) {
+			http.Error(w, "the database is away", http.StatusInternalServerError)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	t.Cleanup(catalog.Close)
+	dw.catalog = catalog.URL
 	in := dw.instance(t)
 	mia := bearerWith(t, dw.is, "kid-1", nil)
-	for n, item := range []string{castE2, castE2, castFilm} {
+	for n, item := range []string{castFilm, castFilm, castE1} {
 		in.connects(t, mia, deviceN(n), fmt.Sprint("TV ", n), nil)
-		session := in.opens(t, mia, "play", castFilm, deviceN(n))
-		in.beats(t, mia, session, `{"itemId":"`+item+`"}`)
+		in.beats(t, mia, in.opens(t, mia, "play", castFilm, deviceN(n)), everything(item, "null", 60))
 	}
-	http.Get(dw.catalog + "/api/v1/items/" + castE2) // the catalog answers it once
-	_, others := in.connects(t, mia, playPhone, "Phone", nil)
+	away.Store(true)
+	phone, others := in.connects(t, mia, playPhone, "Phone", nil)
 	if len(others) != 3 {
 		t.Fatalf("told of %v", others)
 	}
 	for n, d := range others {
 		p := d.(map[string]any)["playing"].(map[string]any)
-		if want := []any{castE2, castE2, castFilm}[n]; p["itemId"] != want || (p["title"] != nil) != (want == castFilm) {
+		if n < 2 && !saysNothing(p) || n == 2 && (p["title"] != "Untitled" || p["positionSec"] != 60.0) {
 			t.Errorf("TV %d plays %v", n, p)
 		}
 	}
+	away.Store(false)
+	for range 2 {
+		if p := playing(phone.next(t, "the catalog answers again")); p["title"] != "Sintel" || p["itemId"] != castFilm || p["positionSec"] != 60.0 || p["subtitle"] != "s1" {
+			t.Errorf("once the catalog answers it is told as %v", p)
+		}
+	}
+}
+
+// What the catalog said of a title is taken for a minute.
+func Test14C11ATitleIsAskedOfAgainAfterAMinute(t *testing.T) {
+	kat := newCastCatalog(t)
+	signer, err := auth.NewSigner(signingKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, connectRoute, nil)
+	r.Header.Set("Authorization", "Bearer x")
+	names, shown := &deviceNames{r: r, kc: katalog.New(kat.URL), known: map[string]knownTitle{}}, true
+	title := func() *string {
+		t.Helper()
+		seen := devicesSeen(signer, "kid-1", playPhone, &devices.List{Plays: []store.DevicePlay{{ID: "s", ItemID: castFilm, DeviceID: playTV, Shown: &shown}}})
+		if len(seen) != 1 || !names.name(seen) {
+			t.Fatalf("seen %v", seen)
+		}
+		return seen[0].Playing.Title
+	}
+	if title() == nil {
+		t.Fatal("the title is not named")
+	}
+	kat.mu.Lock()
+	delete(kat.ages, castFilm)
+	kat.mu.Unlock()
+	if title() == nil {
+		t.Error("it is asked of at every change")
+	}
+	for key, k := range names.known {
+		if left := time.Until(k.until); left < 55*time.Second || left > time.Minute {
+			t.Errorf("the catalog's answer is taken for %s more", left)
+		}
+		k.until = time.Now()
+		names.known[key] = k
+	}
+	if got := title(); got != nil {
+		t.Errorf("a title that was removed is still named after a minute: %s", *got)
+	}
+}
+
+// Nobody is told of another account's devices, there or playing: not at
+// first, and not as either account's change.
+func Test14C11NobodyIsToldOfAnotherAccountsDevices(t *testing.T) {
+	dw := newDeviceWorld(t)
+	in := dw.instance(t)
+	mia, parent := bearerWith(t, dw.is, "kid-1", nil), bearerWith(t, dw.is, "parent-1", nil)
+	before, _ := in.connects(t, parent, deviceN(1), "Parent's phone", nil)
+	tv, _ := in.connects(t, mia, playTV, "Living Room TV", nil)
+	session := in.opens(t, mia, "play", castFilm, playTV)
+	in.beats(t, mia, session, everything(castFilm, "null", 60))
+	before.quiet(t, "another account plays")
+	after, others := in.connects(t, parent, deviceN(2), "Parent's tablet", nil)
+	if len(others) != 1 || others[0].(map[string]any)["ref"] != before.ref {
+		t.Errorf("a device that connects while another account plays is told of %v", others)
+	}
+	if e := before.next(t, "the tablet's coming"); e.data["ref"] != after.ref {
+		t.Errorf("told of %v, want the account's own tablet", e)
+	}
+	in.beats(t, mia, session, `{"state":"paused"}`)
+	tv.close()
+	before.quiet(t, "another account's pause and leaving")
+	after.quiet(t, "another account's pause and leaving")
+}
+
+// A stream an admin stops ends for the person's other devices too.
+func Test14C11AnAdminsStopIsTold(t *testing.T) {
+	dw := newDeviceWorld(t)
+	in := dw.instance(t)
+	mia := bearerWith(t, dw.is, "kid-1", nil)
+	in.connects(t, mia, playTV, "Living Room TV", nil)
+	session := in.opens(t, mia, "play", castFilm, playTV)
+	phone, _ := in.connects(t, mia, playPhone, "Phone", nil)
+	if code, body := in.ask(t, http.MethodDelete, adminStreamsRoute+"/"+session, adminNamed(t, dw.is), ""); code != http.StatusNoContent {
+		t.Fatalf("the admin's stop: %d %q", code, body)
+	}
+	if e := phone.next(t, "the admin's stop"); e.name != "device" || e.data["playing"] != nil {
+		t.Errorf("an admin's stop is told as %v", e)
+	}
+}
+
+// A row is its connection's: the end and the refresh of another do not touch
+// it. A device whose connection closed takes no place of the 32.
+func Test14C11ARowIsItsConnections(t *testing.T) {
+	cw := newCastWorld(t)
+	ctx := context.Background()
+	connect := func(id, conn string) {
+		t.Helper()
+		if err := cw.st.ConnectDevice(ctx, "kid-1", store.Device{ID: id, Name: "n", Kind: "tv", Shown: true, Instance: "i", Conn: conn}); err != nil {
+			t.Fatalf("the device %s by %s: %v", id, conn, err)
+		}
+	}
+	closes := func(conn string, want int) {
+		t.Helper()
+		if err := cw.st.CloseDevices(ctx, []string{conn}); err != nil {
+			t.Fatal(err)
+		}
+		if n := cw.count(t, `SELECT count(*) FROM devices WHERE closed_at IS NOT NULL`); n != want {
+			t.Errorf("after the end of %s %d devices are closed, want %d", conn, n, want)
+		}
+	}
+	connect(playTV, "first")
+	connect(playTV, "second")
+	connect(playPhone, "phone")
+	closes("first", 0)
+	cw.exec(t, `UPDATE devices SET refreshed_at = now() - interval '40 seconds'`)
+	there, err := cw.st.RefreshDevices(ctx, "i", []string{"first", "second"})
+	if err != nil || len(there) != 1 || there[0] != "second" {
+		t.Errorf("the refresh finds %v there (%v), want the second connection alone", there, err)
+	}
+	if n := cw.count(t, `SELECT count(*) FROM devices WHERE (refreshed_at > now() - interval '10 seconds') = (conn = 'second')`); n != 2 {
+		t.Error("a refresh is of its instance's connections, and of them all")
+	}
+	closes("second", 1)
+	for n := range 40 {
+		connect(deviceN(n), fmt.Sprint("n", n))
+		closes(fmt.Sprint("n", n), n+2)
+	}
+}
+
+// A connection that comes as the server ends is closed in the database too,
+// though its row is written after those of the others were.
+func Test14C11AConnectionThatComesAsTheServerEndsLeavesNoDevice(t *testing.T) {
+	dw := newDeviceWorld(t)
+	in := dw.instance(t)
+	mia := bearerWith(t, dw.is, "kid-1", nil)
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, dw.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	// As an opening of the account's that takes its time does.
+	if _, err := c.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('play:kid-1', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		_, _ = probeConnect(in, mia)
+	}()
+	eventually(t, "the connection waits", func() bool {
+		return dw.count(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`) == 1
+	})
+	in.stop()
+	time.Sleep(300 * time.Millisecond) // the others' rows are closed by now
+	if _, err := c.Exec(ctx, `SELECT pg_advisory_unlock_all()`); err != nil {
+		t.Fatal(err)
+	}
+	<-answered
+	eventually(t, "the device that came last is closed", func() bool {
+		return dw.count(t, `SELECT count(*) FROM devices WHERE closed_at IS NOT NULL`) == 1
+	})
 }
 
 // A cast is a device of its own, there by the phone that casts: the others
@@ -572,6 +786,10 @@ func Test14C11ACastIsADeviceByItsPhone(t *testing.T) {
 			t.Errorf("the phone is left out: %v, want it and its cast gone", e)
 		}
 	}
+	// The phone goes, and what it cast plays on.
+	dw.exec(t, `DELETE FROM devices WHERE device_id = $1`, playPhone)
+	dw.tell(t, "kid-1")
+	tablet.quiet(t, "the cast of a phone that was left out")
 }
 
 // The connection ends with its sign-in, with its account, and at once where

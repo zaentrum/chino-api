@@ -4628,12 +4628,16 @@ components:
           required: [session, itemId, extraId, title, code, state, positionSec, ageMs, durationSec, rate, audio, subtitle, volume, muted, part, startedAt]
           description: >-
             What it plays; null for nothing. Every field is there, null where
-            no beat has said it
+            no beat has said it. Where title is null, nothing of the title is
+            said: itemId, extraId, code, positionSec, ageMs, durationSec,
+            audio, subtitle and part are null too. The catalog does not give
+            the person the title, or has not answered yet; then the device is
+            told again once it has
           properties:
             session: { type: string, pattern: "^[0-9a-f]{32}$" }
-            itemId: { type: string, nullable: true, description: "Null, with extraId, title and code, for a title the catalog does not give the person" }
+            itemId: { type: string, nullable: true }
             extraId: { type: string, nullable: true }
-            title: { type: string, nullable: true, example: Pioneer One, description: "A film's name; an episode's series; an extra's with its own, \"Sintel · trailer\". Null, with the ids there, while the catalog does not answer: the device is told again once it does" }
+            title: { type: string, nullable: true, example: Pioneer One, description: "A film's name; an episode's series; an extra's with its own, \"Sintel · trailer\"" }
             code: { type: string, nullable: true, example: S01E03, description: "An episode's" }
             state: { type: string, nullable: true, enum: [playing, paused, loading, null] }
             positionSec: { type: integer, nullable: true }

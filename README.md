@@ -1337,7 +1337,9 @@ what one device asks of another yet.
 - **What is told** is always what the database holds: a change says only whose
   it is, and each instance with a connection of that account's reads its
   devices again. A title is named by the catalog's answer to the connection's
-  own bearer.
+  own bearer, which is taken for a minute. Until the catalog has said yes, and
+  where it says no, `title` is `null`, and so is all else that says something
+  of the title: its ids, the position, the length, the tracks and the part.
 - **Several instances** tell each other through PostgreSQL's `LISTEN` and
   `NOTIFY`, in the transaction of the change; no Kafka and no setting are
   needed. Each has one connection beside the pool that listens, to
