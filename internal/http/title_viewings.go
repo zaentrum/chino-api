@@ -14,6 +14,10 @@ import (
 
 // 6.C27: how many times a title was watched, and when. It is worked out here
 // from the account's viewings, so that no app counts.
+//
+// 6.C29: and how many times all accounts watched it, the number that most
+// watched here ranks by (5.C23). A number is all that is said of other
+// accounts: no name, no date, no number of accounts.
 
 // titleViewings is the viewings of one movie or episode: how many, and the
 // day of each (YYYY-MM-DD in the viewer's zone), newest first, a day once for
@@ -23,12 +27,49 @@ type titleViewings struct {
 	Days  []string `json:"days"`
 }
 
+// itemViewings is titleViewings of a movie or an episode with AllAccounts,
+// its number of viewings of all accounts; nil where there is none.
+type itemViewings struct {
+	titleViewings
+	AllAccounts *int64 `json:"all_accounts,omitempty"`
+}
+
 // seriesViewings is titleViewings of a show, whose count and days are those
 // of its full run-throughs, with the viewings of each of its episodes that
 // has any, by the episode's id.
+//
+// AllAccounts is the show's viewings of all accounts per episode (perEpisode),
+// nil where no episode that counts has one. EpisodesAllAccounts is the number
+// of viewings of all accounts of each episode that has any, by its id. It is
+// apart from Episodes, which stays this account's: an app from before 6.C29
+// finds no new entry there.
 type seriesViewings struct {
 	titleViewings
-	Episodes map[string]titleViewings `json:"episodes"`
+	Episodes            map[string]titleViewings `json:"episodes"`
+	AllAccounts         *float64                 `json:"all_accounts,omitempty"`
+	EpisodesAllAccounts map[string]int64         `json:"episodes_all_accounts,omitempty"`
+}
+
+// perEpisode is the number most watched here ranks a show by, worked out from
+// all, the viewings of all accounts by title, as katalog-api works it out for
+// the list: the viewings of eps, the episodes the viewer may see, divided by
+// their number, specials left out of both, to one decimal, a half rounded up.
+// It is nil where none of them has a viewing, and 0 where they round to
+// nothing.
+func perEpisode(eps []katalog.Item, all map[string]int64) *float64 {
+	var viewings, episodes int64
+	for _, e := range eps {
+		if !isSpecial(e) {
+			viewings += all[e.ID]
+			episodes++
+		}
+	}
+	if viewings == 0 {
+		return nil
+	}
+	// In whole numbers, so that a half is not lost to a binary fraction.
+	out := float64((20*viewings+episodes)/(2*episodes)) / 10
+	return &out
 }
 
 // daysOf is times, in any order, as titleViewings in loc.
@@ -109,10 +150,10 @@ func runThroughs(eps []katalog.Item, times map[string][]time.Time, loc *time.Loc
 	}
 }
 
-// getTitleViewings answers GET /me/items/{id}/viewings?tz=: titleViewings of
+// getTitleViewings answers GET /me/items/{id}/viewings?tz=: itemViewings of
 // a movie or an episode, seriesViewings of a series. The episodes are those
 // katalog-api lists for this viewer, so one its limits leave out is neither
-// listed nor asked of a run. 404 for a title katalog-api serves the viewer
+// listed, asked of a run nor counted of all accounts. 404 for a title katalog-api serves the viewer
 // none of, 502 where it fails: never a count of some.
 func getTitleViewings(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -156,17 +197,28 @@ func getTitleViewings(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 			storeFailed(w, r, err)
 			return
 		}
+		all, err := st.ViewingCountsOfAllFor(r.Context(), ids)
+		if err != nil {
+			storeFailed(w, r, err)
+			return
+		}
 		times := map[string][]time.Time{} // oldest first, as rows are
 		for _, v := range rows {
 			times[v.ItemID] = append(times[v.ItemID], v.WatchedAt)
 		}
 		if item.Type != kindSeries {
-			writeJSON(w, http.StatusOK, daysOf(times[id], loc))
+			out := itemViewings{titleViewings: daysOf(times[id], loc)}
+			if n := all[id]; n > 0 {
+				out.AllAccounts = &n
+			}
+			writeJSON(w, http.StatusOK, out)
 			return
 		}
 		out := seriesViewings{
-			titleViewings: daysOf(runThroughs(eps, times, loc), loc),
-			Episodes:      map[string]titleViewings{},
+			titleViewings:       daysOf(runThroughs(eps, times, loc), loc),
+			Episodes:            map[string]titleViewings{},
+			AllAccounts:         perEpisode(eps, all),
+			EpisodesAllAccounts: all,
 		}
 		for episode, t := range times {
 			out.Episodes[episode] = daysOf(t, loc)

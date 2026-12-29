@@ -38,7 +38,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `GET /api/v1/people/{id}` | bearer JWT | a person, their details and filmography |
 | `GET /api/v1/people/{id}/profile` | bearer JWT or stream token | a person's portrait (`profile_url`) |
 | `GET /api/v1/me/continue-watching` | bearer JWT | resume list |
-| `GET /api/v1/me/items/{id}/viewings?tz=` | bearer JWT | how many times a title was watched, and on which days; a series' full run-throughs and its episodes' viewings ([below](#watch-counts)) |
+| `GET /api/v1/me/items/{id}/viewings?tz=` | bearer JWT | how many times a title was watched, and on which days; a series' full run-throughs and its episodes' viewings; how often all accounts watched it ([below](#watch-counts)) |
 | `GET /api/v1/me/viewings/most-watched?period=&kind=&tz=` | bearer JWT | the watch history's titles by how often the caller watched each ([below](#most-watched-history)) |
 | `POST /api/v1/me/available` | bearer JWT | which of the titles a client keeps the viewer may watch now, in one request ([below](#downloads)) |
 | `GET /api/v1/me/settings` · `PATCH /api/v1/me/settings` | bearer JWT | the settings the account keeps ([below](#the-accounts-settings)) |
@@ -1203,6 +1203,34 @@ since would count as a run-through. A run counts at least one episode.
 The episodes are those katalog-api lists for the
 viewer. A mark set on a series itself adds nothing. A title the viewer is not
 served is 404.
+
+The same answer says how often all accounts watched the title (6.C29), this
+account's viewings among them, so a title's page needs no further request. A
+movie or an episode:
+
+```json
+{"count":1,"days":["2026-11-05"],"all_accounts":5}
+```
+
+A series:
+
+```json
+{"count":0,"days":[],"episodes":{},
+ "all_accounts":1.5,"episodes_all_accounts":{"e1":2,"e2":1}}
+```
+
+`all_accounts` of a movie or an episode is its number of viewings. Of a series
+it is the number `sort=watched_here` ranks it by ([most watched](#most-watched)):
+the episodes' viewings divided by their number, specials left out of both, over
+the episodes the viewer may see, to one decimal, a half rounded up. It is `0`
+where there are viewings and they round to nothing, and absent where none
+counts. An app writes a series' with one decimal always (`1.0`, `0.0`).
+`episodes_all_accounts` has each episode's number by its id, specials and
+episodes this account never watched among them; it is absent where no episode
+has a viewing. It is apart from `episodes`, which stays this account's alone,
+so an app from before 6.C29 shows nothing more. No name, no date and no number
+of accounts of another account is said.
+
 
 ### Stream tokens
 
