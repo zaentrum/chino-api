@@ -46,10 +46,11 @@ type watchlistJSON struct {
 
 // A list by kind: its movies, and its shows. A movie goes with the movies;
 // a series, an episode saved on its own and anything else a list could hold
-// go with the shows, under series, so that nothing a list holds is left out
-// - an id katalog-api serves no title of too, and, for the one answer, a
-// title whose kind katalog-api did not say for it. The kind of each title is
-// katalog-api's (katalog.Client.Kinds).
+// go with the shows, under series, so that nothing a list holds is left out,
+// a title whose kind katalog-api did not say for the one answer included. The
+// kind of each title is katalog-api's (katalog.Client.Kinds). An id it serves
+// no title of goes with the shows in a list by kind, and is in no number of
+// the overview.
 const (
 	kindMovie  = "movie"
 	kindSeries = "series"
@@ -63,7 +64,7 @@ func listKind(typ string) string {
 	return kindSeries
 }
 
-// kindCounts is a list's titles counted by kind; the two add up to its
+// kindCounts is the titles a list shows counted by kind; the two add up to its
 // itemCount.
 type kindCounts struct {
 	Movie  int `json:"movie"`
@@ -184,9 +185,11 @@ func namedListError(w http.ResponseWriter, r *http.Request, err error, name stri
 }
 
 // listWatchlists -> GET /me/watchlists. Default list first, then others
-// by createdAt asc (ordering enforced in the store query). A limited viewer's
-// itemCount counts the titles of the list its limits allow. With
-// include=counts, each list has counts, its titles by kind:
+// by createdAt asc (ordering enforced in the store query). itemCount counts
+// the titles the list shows: not one katalog-api serves no title of (its row
+// stays, and it counts again when the title returns), and for a limited viewer
+// none its limits do not allow. A title katalog-api cannot say this of is
+// counted. With include=counts, each list has counts, its titles by kind:
 // {"movie": 4, "series": 3}. include given twice is 400.
 func listWatchlists(st *store.Store, g gate, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -205,52 +208,60 @@ func listWatchlists(st *store.Store, g gate, kc *katalog.Client) http.HandlerFun
 		}
 		limited := auth.LimitsFromContext(r.Context()).Limited()
 		withCounts := includes(r, "counts")
+		// Every list's titles, from one read, so that a list's count and its
+		// counts by kind are of the same titles.
+		held, err := st.WatchlistItemsByList(r.Context(), userID)
+		if err != nil {
+			storeFailed(w, r, err)
+			return
+		}
+		var all []string
+		for _, row := range rows {
+			all = append(all, held[row.ID]...)
+		}
+		allowed, err := g.visibleIDs(r.Context(), all)
+		if err != nil {
+			catalogUnavailable(w, r, err)
+			return
+		}
+		// katalog-api's type of each title, "" for an id it serves no title
+		// of: asked once for all the lists, and kept (katalog.Client.Kinds).
+		// A limited viewer's ids of no title are left out already.
+		var kinds map[string]string
 		var counts map[string]*kindCounts
-		if limited || withCounts {
-			// Every list's titles, from one read, so that a list's count
-			// and its counts by kind are of the same titles.
-			held, err := st.WatchlistItemsByList(r.Context(), userID)
-			if err != nil {
-				storeFailed(w, r, err)
+		switch {
+		case withCounts:
+			var ok bool
+			if kinds, ok = kindsOf(w, r, kc, allowed); !ok {
 				return
 			}
-			var all []string
-			for _, row := range rows {
-				all = append(all, held[row.ID]...)
+			counts = make(map[string]*kindCounts, len(rows))
+		case !limited:
+			// Where katalog-api says nothing, every title is counted.
+			if kinds, err = kc.Kinds(r.Context(), bearerFrom(r), allowed); err != nil {
+				logFailure(r, "katalog-api", "which of the lists' titles it holds", err)
 			}
-			allowed, err := g.visibleIDs(r.Context(), all)
-			if err != nil {
-				catalogUnavailable(w, r, err)
-				return
+		}
+		shown := make(map[string]bool, len(allowed))
+		for _, id := range allowed {
+			typ, said := kinds[id]
+			shown[id] = !said || typ != ""
+		}
+		for i := range rows {
+			c := &kindCounts{}
+			for _, id := range held[rows[i].ID] {
+				if !shown[id] {
+					continue
+				}
+				if listKind(kinds[id]) == kindMovie {
+					c.Movie++
+				} else {
+					c.Series++
+				}
 			}
-			var kinds map[string]string
+			rows[i].ItemCount = c.Movie + c.Series
 			if withCounts {
-				var ok bool
-				if kinds, ok = kindsOf(w, r, kc, allowed); !ok {
-					return
-				}
-				counts = make(map[string]*kindCounts, len(rows))
-			}
-			shown := make(map[string]bool, len(allowed))
-			for _, id := range allowed {
-				shown[id] = true
-			}
-			for i := range rows {
-				c := &kindCounts{}
-				for _, id := range held[rows[i].ID] {
-					if !shown[id] {
-						continue
-					}
-					if listKind(kinds[id]) == kindMovie {
-						c.Movie++
-					} else {
-						c.Series++
-					}
-				}
-				rows[i].ItemCount = c.Movie + c.Series
-				if withCounts {
-					counts[rows[i].ID] = c
-				}
+				counts[rows[i].ID] = c
 			}
 		}
 		lists := make([]watchlistJSON, 0, len(rows))

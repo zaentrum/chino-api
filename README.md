@@ -689,9 +689,15 @@ are:
 `?kind=series` everything else it holds (its series, its episodes, any other
 kind, an id the catalog has no title of), each in the list's order, newest
 first; another `kind`, or `kind` given twice, is `400`.
-`GET /api/v1/me/watchlists?include=counts` gives each list its `counts`,
-`{"movie": 4, "series": 3}`, which add up to its `itemCount`; `include`
-given twice is `400`. On both, a query that does not parse (a pair with a
+`GET /api/v1/me/watchlists` gives each list its `itemCount`, the number of
+titles the list shows: not one the catalog has no title of (its row stays,
+and it counts again when the title returns), and for a capped viewer none its
+cap does not allow. With `include=counts` it gives each list its `counts`
+too, `{"movie": 4, "series": 3}`, which add up to its `itemCount`; `include`
+given twice is `400`. For a viewer without a cap the numbers come from the
+kinds below, so they follow a title that leaves within the hour its kind is
+kept, and one that returns within a minute; a title katalog-api cannot say
+this of is counted. On both, a query that does not parse (a pair with a
 `;`, a bad `%` escape) is `400` `bad query`, as plain text, not read without
 the pairs it cannot. The kind is katalog-api's `type` of each title, asked
 with the viewer's bearer and cap by `GET /api/v1/items/{id}`, at most 8 at a
@@ -712,9 +718,10 @@ a request last came across it, asked or not, the one it failed for longest
 ago first, so that the titles behind the ones it keeps failing for are asked,
 and said, by a later request, and on a later visit within that day by its
 first. When katalog-api said none of the
-kinds, the answer is `502` and nothing of the list. A capped viewer's lists by kind
-leave out what the cap does not allow, as its lists do. `GET /api/config`
-says `features.watchlist_kinds` where the account keeps the setting.
+kinds, `?kind=` and `include=counts` answer `502` and nothing of the list. A
+capped viewer's lists by kind leave out what the cap does not allow, as its
+lists do. `GET /api/config` says `features.watchlist_kinds` where the account
+keeps the setting.
 
 ### A list refused
 
