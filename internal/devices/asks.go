@@ -168,13 +168,10 @@ func (h *Hub) gone(ctx context.Context, m store.DeviceMessage) {
 }
 
 // deliver puts the asks into the queues of the connections they are for. An
-// ask that is too old by now, or by the time its turn comes, is dropped.
+// ask that is too old when its turn there comes is dropped (Event.Until).
 func (h *Hub) deliver(ctx context.Context, a *account, asks []store.DeviceMessage) {
 	for _, m := range asks {
 		until := h.clock.local(m.At).Add(AskFresh)
-		if !time.Now().Before(until) {
-			continue
-		}
 		values := map[string]json.RawMessage{}
 		if json.Unmarshal(m.V, &values) != nil {
 			continue

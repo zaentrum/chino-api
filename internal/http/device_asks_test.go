@@ -247,21 +247,21 @@ func Test14C12AsksArriveInOrderAndNeverLate(t *testing.T) {
 	in := dw.instance(t)
 	mia := bearerWith(t, dw.is, "kid-1", nil)
 	tv, _ := in.connects(t, mia, playTV, "Living Room TV", nil)
-	send := func(n int, age string) {
+	// In one transaction, so that they come while others of them are at work.
+	send := func(first, last int, age string) {
 		t.Helper()
 		dw.exec(t, `SELECT pg_notify(left('chino_devices.' || current_schema(), 63), json_build_object('k', 'q', 'a', 'kid-1', 'i', instance, 'to', conn,
-			'q', 'ask', 'at', (extract(epoch FROM clock_timestamp() - $1::text::interval) * 1000)::bigint, 'v', json_build_object('do', 'seek', 'positionSec', $2::int))::text) FROM devices`, age, n)
+			'q', 'ask' || n, 'at', (extract(epoch FROM clock_timestamp() - $1::text::interval) * 1000)::bigint, 'v', json_build_object('do', 'seek', 'positionSec', n))::text) FROM devices, generate_series($2::int, $3::int) n ORDER BY n`, age, first, last)
 	}
-	for n := range 40 {
-		send(n, "1 second")
-		dw.tell(t, "kid-1")
-	}
+	send(0, 19, "1 second")
+	dw.tell(t, "kid-1")
+	send(20, 39, "1 second")
 	for n := range 40 {
 		if e := tv.next(t, "an ask"); e.data["positionSec"] != float64(n) {
 			t.Fatalf("ask %d arrives as %v", n, e)
 		}
 	}
-	send(41, "3100 milliseconds")
+	send(41, 41, "3100 milliseconds")
 	tv.quiet(t, "an ask 3.1 s old")
 }
 
