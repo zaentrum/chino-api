@@ -1145,6 +1145,61 @@ func Test14C13AnOldOneOnAnotherTitleThatEnded(t *testing.T) {
 	over("ended while it was asked", old.id, n.id, "null paused", "self", <-out)
 }
 
+// A device that is there, did not hand over and never said a place is taken
+// at the place it saved since its session began, not counted on. One saved
+// before counts for nothing, an extra has none, and where it said a place, that
+// one stays before an older saved one.
+func Test14C13ADeviceThatSavedAPlaceAndNeverSaidOne(t *testing.T) {
+	mw := newMoveWorld(t)
+	for _, can := range []map[string]any{nil, handsOver} {
+		device := deviceN(1)
+		if can != nil {
+			device = playTV
+		}
+		tv, _ := mw.two.connects(t, mw.mia, device, "TV", can)
+		move := func(what, save, when string, over map[string]any) string {
+			t.Helper()
+			old := mw.two.opensFrom(t, mw.mia, castFilm, device, "", over)
+			mw.two.beats(t, mw.mia, old.id, `{"state":"playing"}`)
+			if save != "" {
+				mw.two.post(t, progressRoute, mw.mia, `{"position_sec":`+save+`,"duration_sec":5400,"session":"`+old.id+`"}`)
+			}
+			if when == "before the session" {
+				mw.exec(t, `UPDATE playback_progress SET updated_at = updated_at - interval '1 hour'`)
+			}
+			n := mw.one.opensFrom(t, mw.mia, castFilm, playPhone, old.id, over)
+			out := mw.one.takes(t, mw.mia, old.id, n.id)
+			if can != nil {
+				mw.two.answers(t, mw.mia, tv.handover(t)["id"], `{"done":false,"reason":"not_now"}`)
+			}
+			got := taken(t, what, <-out)
+			mw.one.ask(t, http.MethodDelete, playSessionsRoute+"/"+n.id, mw.mia, "")
+			mw.exec(t, `DELETE FROM playback_progress`)
+			return got
+		}
+		if got := move("saved since", "3000", "", nil); got != "3000 playing" {
+			t.Errorf("saved, never said, can %v: %s, want 3000 playing", can != nil, got)
+		}
+		if got := move("saved before", "3000", "before the session", nil); got != "null playing" {
+			t.Errorf("saved before the session, can %v: %s, want null playing", can != nil, got)
+		}
+		if got := move("an extra", "3000", "", map[string]any{"extraId": castExtra}); got != "null playing" {
+			t.Errorf("an extra, can %v: %s, want null playing", can != nil, got)
+		}
+	}
+
+	// It said 100, 20 seconds ago, and saved 3000 since, before the take: what
+	// it said, counted on.
+	mw.two.connects(t, mw.mia, deviceN(2), "Older", nil)
+	old := mw.playsAt(t, mw.mia, deviceN(2), 100, "playing")
+	mw.exec(t, `UPDATE play_sessions SET position_at = position_at - interval '20 seconds' WHERE id = $1`, old.id)
+	mw.two.post(t, progressRoute, mw.mia, `{"position_sec":3000,"duration_sec":5400,"session":"`+old.id+`"}`)
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	if got := taken(t, "a beat's place and a saved one", <-mw.one.takes(t, mw.mia, old.id, n.id)); got != "120 playing" && got != "121 playing" {
+		t.Errorf("a beat's place and a saved one: %s, want 120 playing", got)
+	}
+}
+
 // A device that hands over with a state and no place is taken at what is
 // known of the place, and plays or stays paused as it said.
 func Test14C13AStateWithoutAPlaceCounts(t *testing.T) {

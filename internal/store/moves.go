@@ -413,30 +413,8 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 		if err != nil {
 			return err
 		}
-		// Since when a saved place says more than what is known of the old
-		// one: for a device that is there, since the take began, which is when
-		// it was asked to save it; else since the old one last said a place.
-		// An extra has no saved place.
-		since := m.startedAt
-		if m.positionAt != nil && !other {
-			since = *m.positionAt
-		}
-		there := !ended && to != nil
-		// Of another title since that session began: there is one row an
-		// item, so that is also the place saved since the take began.
-		if there && t.firstAt != nil && !other {
-			since = *t.firstAt
-		}
-		if t.extraID == nil {
-			if position, err = savedSince(ctx, tx, userID, t.itemID, since); err != nil {
-				return err
-			}
-		}
-		if position == nil && !other {
-			position = m.position
-			if there {
-				position = countedOn(m)
-			}
+		if position, err = placeOf(ctx, tx, userID, t, m, other, !ended && to != nil); err != nil {
+			return err
 		}
 		switch {
 		case handed:
@@ -465,6 +443,47 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 		`UPDATE play_sessions SET took_at = now(), took_position = $3, took_state = $4 WHERE id = $1 AND user_id = $2`,
 		own, userID, position, state)
 	return err
+}
+
+// placeOf is where the new device goes on where the old one said no place,
+// nil where nothing says one; other is that the old one has another title by
+// now, there that it has not ended and its device is connected. An extra has
+// no saved place.
+func placeOf(ctx context.Context, tx pgx.Tx, userID string, t *taking, m *moving, other, there bool) (*int, error) {
+	saved := func(since time.Time) (*int, error) {
+		if t.extraID != nil {
+			return nil, nil
+		}
+		return savedSince(ctx, tx, userID, t.itemID, since)
+	}
+	switch {
+	case other:
+		// Saved since the take began, else since that session did: there is
+		// one row an item, so the second says both.
+		return saved(m.startedAt)
+	case there:
+		// It was asked to save its place as the take began. Else it is where
+		// it last said, by now. A beat's place stays before an older saved
+		// one; where it never said one, the place it saved counts, as it is.
+		if t.firstAt != nil {
+			if position, err := saved(*t.firstAt); position != nil || err != nil {
+				return position, err
+			}
+		}
+		if position := countedOn(m); position != nil {
+			return position, nil
+		}
+		return saved(m.startedAt)
+	}
+	// The later of what it last said and a place saved since, not counted on.
+	since := m.startedAt
+	if m.positionAt != nil {
+		since = *m.positionAt
+	}
+	if position, err := saved(since); position != nil || err != nil {
+		return position, err
+	}
+	return m.position, nil
 }
 
 // moveOld ends userID's session old, where it has not ended, and marks it
