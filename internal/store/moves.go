@@ -25,8 +25,9 @@ import (
 // before that moment.
 //
 // Locks are taken in one order: the account's (asAccount), the person's lock
-// of openings (playLock), then the sessions' rows by their ids (holdOpen). No
-// take holds any of them while the old device is asked.
+// of openings (playLock), then the sessions' rows by their ids (holdOpen),
+// and last the row of an old one that has ended (movingOf). No take holds any
+// of them while the old device is asked.
 
 const (
 	// PlayWait is how long a session opened with from waits to take over.
@@ -172,7 +173,11 @@ func takingOf(ctx context.Context, tx pgx.Tx, userID, id string) (*taking, error
 	return &t, err
 }
 
-// movingOf reads userID's session id that is taken over; nil for none.
+// movingOf reads userID's session id that is taken over, and holds its row,
+// also where it has ended (holdOpen holds the open ones): a place being saved
+// with it holds it too, so it is waited for, and the take reads it. That
+// can't deadlock: a save takes its titles' locks first and the session's row
+// last, and a take takes no title's lock. nil for none.
 func movingOf(ctx context.Context, tx pgx.Tx, userID, id string) (*moving, error) {
 	var (
 		m    moving
@@ -181,7 +186,7 @@ func movingOf(ctx context.Context, tx pgx.Tx, userID, id string) (*moving, error
 	err := tx.QueryRow(ctx,
 		`SELECT `+playAlive+`, ended_at IS NOT NULL, item_id, extra_id, device_id, state, position_sec, position_at,
 		   COALESCE(extract(epoch FROM now() - position_at), 0)::float8, said, started_at
-		 FROM play_sessions WHERE id = $1 AND user_id = $2`, id, userID).
+		 FROM play_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, userID).
 		Scan(&m.alive, &m.ended, &m.itemID, &m.extraID, &m.deviceID, &m.state, &m.position, &m.positionAt, &m.age, &said, &m.startedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

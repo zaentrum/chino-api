@@ -930,6 +930,46 @@ func Test14C13APlaceAsTheTakeComes(t *testing.T) {
 	}
 }
 
+// The old one closes while its last place is still being written: the take
+// waits for that write, and goes on from the place it wrote.
+func Test14C13APlaceUnderWayOfAnOldOneThatClosed(t *testing.T) {
+	mw := newMoveWorld(t)
+	ctx := context.Background()
+	old := mw.playsAt(t, mw.mia, playTV, 2000, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	mw.one.ask(t, http.MethodDelete, playSessionsRoute+"/"+old.id, mw.mia, "")
+	c, err := pgx.Connect(ctx, mw.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	saving, err := c.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As a save writes: its title's row, and the session's row held.
+	for sql, arg := range map[string]string{
+		`INSERT INTO playback_progress (user_id, item_id, position_sec, duration_sec, updated_at) VALUES ('kid-1', $1, 2025, 5400, now())`: castFilm,
+		`SELECT moved_to FROM play_sessions WHERE id = $1 FOR SHARE`: old.id,
+	} {
+		if _, err := saving.Exec(ctx, sql, arg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	select {
+	case a := <-out:
+		t.Fatalf("the take did not wait for the place being written: %d %q", a.code, a.text)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := saving.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := taken(t, "the take", <-out); got != "2025 playing" {
+		t.Errorf("the take: %s, want 2025 playing", got)
+	}
+}
+
 // A phone takes over the cast it runs itself: that is another device. The
 // phone is asked to hand over, with cast.
 func Test14C13APhoneTakesOverItsOwnCast(t *testing.T) {
