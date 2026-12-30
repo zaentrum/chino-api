@@ -7,7 +7,14 @@
 -- repeat of the take is answered with. On the session that was moved: to
 -- which one (moved_to). All are NULL for a session that no move touched, and
 -- for every one an earlier chino-api writes.
+--
+-- The columns need the table to itself, and every beat and play request waits
+-- behind whoever waits for that. So it is waited for 5 seconds at most, as a
+-- dump may hold it for longer: the start then fails, and the next one tries
+-- again.
 BEGIN;
+
+SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE play_sessions
   ADD COLUMN IF NOT EXISTS waits_for     VARCHAR(32),

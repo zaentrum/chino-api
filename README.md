@@ -1511,7 +1511,14 @@ without counting as one more. `GET /api/config` says so in
 - **While an update runs**, an instance from before the moves knows no waiting:
   a waiting session counts there as a stream of its own and does not run out at
   20 seconds, it asks no `handover` and drops it from `can`, it refuses a
-  `start` with `session` and ignores `session` at a saved place.
+  `start` with `session` and ignores `session` at a saved place. `take` there
+  is a plain `404` without a code, and an opening with `from` counts the old
+  stream, so at a limit of 1 it is `409`: an app takes both as "not now".
+- **The update's first start** adds the columns (migration 022) and needs the
+  table of the sessions to itself for that. Where something holds it for longer
+  than 5 seconds, as a dump of the database does, the start gives up and ends
+  with `store migrate failed`, and the next start tries again. Beats and play
+  requests wait those 5 seconds at most each time.
 - `chino_api_play_takes_total` counts the takes by `outcome`: `handed_over`,
   `counted_on`, `ended_before`, `other_title`, `refused`. The log has no ids of
   them.

@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zaentrum/chino-api/internal/auth"
 	"github.com/zaentrum/chino-api/internal/store"
@@ -1194,6 +1196,49 @@ func Test14C13TheServerSaysItMovesAndCountsTheTakes(t *testing.T) {
 		if got := after[outcome] - before[outcome]; got != 1 {
 			t.Errorf("takes %s: %d more, want 1", outcome, got)
 		}
+	}
+}
+
+// A start behind a dump, which holds the table of the sessions for longer:
+// the migration gives up after 5 seconds, so that no beat waits longer behind
+// it, and the next start applies it.
+func Test14C13AStartBehindADump(t *testing.T) {
+	dw := newDeviceWorld(t)
+	ctx := context.Background()
+	// The database as the version before left it.
+	dw.exec(t, `ALTER TABLE play_sessions DROP COLUMN waits_for, DROP COLUMN waits_until, DROP COLUMN take_first_at,
+		DROP COLUMN take_at, DROP COLUMN took_at, DROP COLUMN took_position, DROP COLUMN took_state, DROP COLUMN moved_to`)
+	dw.exec(t, `DELETE FROM schema_migrations WHERE version = '022_play_moves.sql'`)
+	c, err := pgx.Connect(ctx, dw.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	dump, err := c.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dump.Exec(ctx, `LOCK TABLE play_sessions IN ACCESS SHARE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	first, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	at := time.Now()
+	err = dw.st.Migrate(first)
+	took := time.Since(at)
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || refused.Code != "55P03" || took < 5*time.Second || took > 10*time.Second {
+		t.Fatalf("a start behind a dump: %v after %v, want it to give up after 5 s", err, took)
+	}
+	if err := dump.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := dw.st.Migrate(ctx); err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+	if n := dw.count(t, `SELECT count(moved_to) + count(waits_for) FROM play_sessions`); n != 0 {
+		t.Errorf("the columns: %d", n)
 	}
 }
 
