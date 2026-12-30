@@ -46,7 +46,7 @@ count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
 collections, a list's number without the titles that are gone, a renamed
-list's number, a person's own devices: 346 of the 660)
+list's number, a person's own devices, moving a stream: 367 of the 681)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -169,6 +169,13 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   times that are sent. That a machine's clock is not the database's is played
   by telling the hub so (`internal/devices/asks_test.go`). No test waits the 20
   seconds of a start or of a comment, or asks a real player.
+- Moving a stream (`Test14C13…`): the two instances are servers of one process
+  on one database, and no player hands over: the tests' devices answer what a
+  player would. The 20 seconds are moved in the database; the 2 seconds of a
+  silent device are waited. An instance that ends in the middle of a take is
+  played by its first step alone, and an earlier chino-api by the statements it
+  writes. The storm runs 5 seconds; `CHINO_API_STORM=60s` runs it longer. No
+  app and no real player moves a stream.
 - The most watched sorts (`Test5C23…`): katalog-api is a fake that takes the
   POST or answers it 405; no test runs a real one behind chino-api, and none
   times a ranking.

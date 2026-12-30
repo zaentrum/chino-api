@@ -55,6 +55,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `DELETE /api/v1/me/cast-sessions` | bearer JWT | the phone stops casting: every cast session of the person's ends, or with `?item={id}` those of one title ([below](#casting-to-the-tv-app)) |
 | `POST /api/v1/cast/session` | a cast pass, in the body | the TV's session of the sender's for that title alone; the routes under `/api/v1/cast/` take it ([below](#casting-to-the-tv-app)) |
 | `POST /api/v1/play/sessions` · `POST /api/v1/play/sessions/{sessionId}/beat` · `DELETE /api/v1/play/sessions/{sessionId}` | bearer JWT (in the header) | a play session: opened before a player asks for a stream, which answers its pass; its beat; its end ([below](#play-sessions)) |
+| `POST /api/v1/play/sessions/{sessionId}/take` | bearer JWT (in the header) | a session takes over the stream another of the person's devices plays ([below](#moving-a-stream)) |
 | `POST /api/v1/me/devices/connect` | bearer JWT (in the header) | the device is there while the request is open, and is told of the person's others (SSE, [below](#a-persons-own-devices)) |
 | `POST /api/v1/me/devices/{ref}/ask` · `POST /api/v1/me/devices/asks/{askId}` | bearer JWT (in the header) | what one of the person's devices asks of another, and the other's answer ([below](#a-persons-own-devices)) |
 | `GET /api/v1/events` | bearer JWT or stream token | live catalog notifications (SSE) |
@@ -1411,7 +1412,7 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
 | `skip` | `part`: `intro`, `recap` or `credits` |
 | `audio`, `subtitles` | `track`; `null` for no subtitles |
 | `volume` | `level`, 0 to 100, or `muted` |
-| `start` | `itemId`, and as wanted `extraId`, `positionSec`, `audio`, `subtitle`, `paused`; `from`, a session to take over, is not taken yet |
+| `start` | `itemId`, and as wanted `extraId`, `positionSec`, `audio`, `subtitle`, `paused` and `session`, the asker's own session of the title, which the device asked [takes over](#moving-a-stream) |
 
 - **Who asks** says so with `by`, its own `ref`: the asked device is told its
   name (`from`), and it has 10 asks a second for itself (`429`
@@ -1445,6 +1446,76 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
 - **A cast** is asked by its own `ref`; the phone that casts has the event,
   with `cast` `true`.
 
+### Moving a stream
+
+A second device of a person takes over the stream that plays on another one
+([moving](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-persons-own-devices)),
+without counting as one more. `GET /api/config` says so in
+`features.device_moves`, true where `features.devices` is.
+
+1. **The new device opens its session** with `from`, the id of the old one. The
+   answer's `from` is it where that is a `play` session of the same person,
+   alive, on another `device.id`, of the same `itemId` and `extraId`, and
+   not itself waiting; the new session then waits for it, and `from` is `null`
+   for anything else. An opening without `from` has none in its answer. `from`
+   with `zap` or `download` is `400`.
+2. **It loads the title** and calls
+   `POST /api/v1/play/sessions/{id of the old one}/take` with
+   `{"session": "…"}`, its own.
+3. **The old device hands over**, where it is connected and its `can` names
+   `handover`: it has the event `ask` with `do` `handover`, `itemId`,
+   `extraId` and `from`, the new device's name, and answers
+   `{"done": true, "state": "…", "positionSec": …}`. The server waits for it
+   2 seconds from the arrival of the take at most.
+4. **The server ends the old session** and answers `200` with `positionSec` and
+   `state`, `playing` or `paused`.
+
+| The old device | `positionSec` |
+|---|---|
+| handed over | what it said |
+| says `done` `false`, nothing, or can't be asked, connected | the place it saved since the take, else its last beat's, counted on at its rate to now while it plays or loads, at most the title's length |
+| is not connected | the later of its last beat's position and the place saved since that beat, not counted on |
+
+- **One stream.** The two count as one while the old one is alive: nobody's
+  opening counts the waiting one, and it is in no refusal's list. The old
+  device opening anew is counted as if the new one were not there, but for that
+  one stream.
+- **20 seconds.** A waiting session that has not taken over at the end of 20
+  seconds has run out (`410` `by` `timeout`), unless the old one had ended
+  before that moment; it is then one like any other. Whether it did is read from
+  the times in the database, so every look says the same. A take makes the time
+  long enough for itself.
+- **One waits.** A later opening with the same `from` ends the one waiting, by
+  `self`. A session that waits, one of `zap` and a `download` cannot be taken
+  over.
+- **Stopped.** An admin who stops the old session stops the waiting one with it;
+  a person who closes it, from any device, leaves the waiting one.
+- **The old device afterwards** is answered `410` `session_ended`, `by` `self`,
+  with `moved` `true`, at its beat, at a play request with its pass, and where
+  it saves a place with `session`
+  (`POST /api/v1/items/{id}/progress`), which then writes nothing. A place
+  saved without `session` is written as ever. A player so answered stops, and
+  does not open anew.
+- **The take's answers.** `409` `not_waiting`, the caller's session does not
+  wait for that one (it keeps its session); `409` `other_title`, the old device
+  has gone on to another title (it goes on, the caller's session has ended);
+  `410`, the caller's session has ended; `404` `devices_off` and `503`
+  `devices_not_now` as for the devices. The same take sent again is answered the
+  same and asks nothing anew, also where the first caller went away in the
+  middle. Where the old device had handed over and the new session had ended by
+  then, the answer is `410` and the old one holds no place for 90 seconds.
+- **Several instances.** The take, the old device's connection and its answer
+  may be at three instances. No transaction or lock is held while the old device
+  is asked: an instance that ends in between leaves both sessions as they were,
+  and the same take then goes on.
+- **While an update runs**, an instance from before the moves knows no waiting:
+  a waiting session counts there as a stream of its own and does not run out at
+  20 seconds, it asks no `handover` and drops it from `can`, it refuses a
+  `start` with `session` and ignores `session` at a saved place.
+- `chino_api_play_takes_total` counts the takes by `outcome`: `handed_over`,
+  `counted_on`, `ended_before`, `other_title`, `refused`. The log has no ids of
+  them.
+
 ### Streams at once
 
 A person whose access token says `max_streams`
@@ -1458,6 +1529,9 @@ or ended by it:
   {"id": "…", "device": {"name": "Living Room TV", "kind": "tv"},
    "title": "Sintel (2010)", "state": "paused", "startedAt": "2026-11-15T18:42:00Z"}]}
 ```
+
+A session that waits to take another over is not counted while that one is
+alive ([moving a stream](#moving-a-stream)).
 
 The list is the person's own sessions, newest first. A player ends one with
 `DELETE /api/v1/play/sessions/{sessionId}`, whose player then reads `410`
