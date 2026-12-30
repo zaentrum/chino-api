@@ -4001,7 +4001,6 @@ components:
       properties:
         mode: { type: string, enum: [packaged, transcode, remux, passthrough] }
         reason: { type: string }
-        filename: { type: string }
         container: { type: string }
         video_codec:
           type: string
