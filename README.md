@@ -1412,7 +1412,7 @@ devices](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/people.md#a-
 | `skip` | `part`: `intro`, `recap` or `credits` |
 | `audio`, `subtitles` | `track`; `null` for no subtitles |
 | `volume` | `level`, 0 to 100, or `muted` |
-| `start` | `itemId`, and as wanted `extraId`, `positionSec`, `audio`, `subtitle`, `paused` and `session`, the asker's own session of the title, which the device asked [takes over](#moving-a-stream) |
+| `start` | `itemId`, and as wanted `extraId`, `positionSec`, `audio`, `subtitle`, `paused` and `session`, a session to take over, whichever of the account's devices plays it, which the device asked [takes over](#moving-a-stream) |
 
 - **Who asks** says so with `by`, its own `ref`: the asked device is told its
   name (`from`), and it has 10 asks a second for itself (`429`
@@ -1472,9 +1472,14 @@ without counting as one more. `GET /api/config` says so in
 
 | The old device | `positionSec` |
 |---|---|
-| handed over | what it said |
-| says `done` `false`, nothing, or can't be asked, connected | the place it saved since the take, else its last beat's, counted on at its rate to now while it plays or loads, at most the title's length |
-| is not connected | the later of its last beat's position and the place saved since that beat, not counted on |
+| handed over a position | what it said |
+| connected, and handed no position over: says `done` `false`, `done` without one, nothing, or can't be asked | the place it saved since the take; else its last beat's, counted on at its rate to now while it plays or loads, at most the title's length; else, where it never said one, the place saved since its session began |
+| not connected, or its session had ended | the later of its last beat's position and the place saved since that beat, not counted on |
+| has gone on to another title, and has handed over or its session has ended | the position it handed over, else the place saved for the take's title since its session began; never what it says of the other title |
+
+`positionSec` is `null` where none of these says one, and an extra has no
+saved place. `state` is the one it handed over; else the one it had before it
+was asked, and `playing` where nothing says one.
 
 - **One stream.** The two count as one while the old one is alive: nobody's
   opening counts the waiting one, and it is in no refusal's list. The old
@@ -1494,16 +1499,22 @@ without counting as one more. `GET /api/config` says so in
   with `moved` `true`, at its beat, at a play request with its pass, and where
   it saves a place with `session`
   (`POST /api/v1/items/{id}/progress`), which then writes nothing. A place
-  saved without `session` is written as ever. A player so answered stops, and
-  does not open anew.
+  saved without `session` is written as ever. A player so answered closes
+  without a word, and does not open anew. An old device that went on to another
+  title and whose session ended before the take, without handing over, is not
+  marked moved: its late place of that title is written.
 - **The take's answers.** `409` `not_waiting`, the caller's session does not
   wait for that one (it keeps its session); `409` `other_title`, the old device
-  has gone on to another title (it goes on, the caller's session has ended);
+  plays another title, its session is alive and it did not hand over (it goes
+  on, the caller's session has ended);
   `410`, the caller's session has ended; `404` `devices_off` and `503`
   `devices_not_now` as for the devices. The same take sent again is answered the
   same and asks nothing anew, also where the first caller went away in the
   middle. Where the old device had handed over and the new session had ended by
   then, the answer is `410` and the old one holds no place for 90 seconds.
+- **For an app.** A `take` answered with `5xx`, or with `410` `timeout`, may
+  be tried anew once, with a new opening that names the same `from`: the old
+  session holds its place for up to 90 seconds otherwise.
 - **Several instances.** The take, the old device's connection and its answer
   may be at three instances. No transaction or lock is held while the old device
   is asked: an instance that ends in between leaves both sessions as they were,
@@ -1520,8 +1531,9 @@ without counting as one more. `GET /api/config` says so in
   with `store migrate failed`, and the next start tries again. Beats and play
   requests wait those 5 seconds at most each time.
 - `chino_api_play_takes_total` counts the takes by `outcome`: `handed_over`,
-  `counted_on`, `ended_before`, `other_title`, `refused`. The log has no ids of
-  them.
+  `counted_on`, `ended_before`, `other_title`, `refused`. Nothing else is
+  counted of a take; the request log has the session's id in the path, as for
+  every route.
 
 ### Streams at once
 

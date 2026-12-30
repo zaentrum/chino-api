@@ -2691,13 +2691,20 @@ paths:
         connected and said at its connection that it can, and waits for its
         answer for 2 seconds from this request's arrival at most. It then ends
         that session, marked moved, and answers where the new one goes on: the
-        position and state the device handed over, else the position it saved
-        since the take, else its last beat's counted on. The ended session's
-        beat, its play requests with its pass and a place it saves with its
-        session answer 410 session_ended, by self, with moved true. A repeat
-        is answered the same and asks nothing anew. A caller that goes away in
-        the middle does not stop it: the same request then says what came of
-        it. The bearer goes in the Authorization header alone.
+        position and state the device handed over. Where it handed no position
+        over and is connected: the position it saved since the take, else its
+        last beat's counted on, else the one it saved since its session began.
+        Where it is not connected or its session had ended: the later of its
+        last beat's position and the one saved since that beat. Where it has
+        gone on to another title and has handed over or ended: what it handed
+        over, else the position saved for the title of the take since its
+        session began; one that ended so without handing over is not marked
+        moved. The moved session's beat, its play requests with its pass and a
+        place it saves with its session answer 410 session_ended, by self, with
+        moved true. A repeat is answered the same and asks nothing anew. A
+        caller that goes away in the middle does not stop it: the same request
+        then says what came of it. The bearer goes in the Authorization header
+        alone.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/PlaySessionID"
@@ -2741,7 +2748,8 @@ paths:
             not_waiting, the caller's session does not wait to take sessionId
             over, or sessionId is none of the person's: the caller keeps its
             session. other_title, the device of sessionId plays another title
-            by now: it goes on, and the caller's session has ended
+            by now, its session is alive and it did not hand over: it goes on,
+            and the caller's session has ended
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlayTakeRefusal" }
@@ -4961,7 +4969,7 @@ components:
         audio: { type: string, nullable: true }
         subtitle: { type: string, nullable: true }
         paused: { type: boolean, nullable: true }
-        session: { type: string, nullable: true, pattern: "^[0-9a-f]{32}$", description: "With start: the session the asking device plays the title in, which the one asked names as from at its opening, to take it over" }
+        session: { type: string, nullable: true, pattern: "^[0-9a-f]{32}$", description: "With start: the session to take over, whichever of the account's devices plays it, not only the asking one. The device asked names it as from at its opening" }
     DeviceAsked:
       type: object
       required: [id, from, until, do]
@@ -4999,7 +5007,7 @@ components:
         error: { type: string, enum: [session_ended] }
         by: { type: string, enum: [admin, self, timeout] }
         name: { type: string, description: "The admin's name, with by admin, where it is known" }
-        moved: { type: boolean, description: "True, with by self, where another of the person's devices took the stream over: the player stops and says where it plays now rather than open anew. Left out otherwise" }
+        moved: { type: boolean, description: "True, with by self, where another of the person's devices took the stream over: the player closes without a word and opens nothing anew. Left out otherwise" }
         detail: { type: string }
     PlayTakeRefusal:
       type: object
