@@ -251,6 +251,11 @@ func Test14C13ATakeMovesTheStream(t *testing.T) {
 	code, text = mw.one.ask(t, http.MethodGet, "/api/v1/items/"+castFilm+"/play/master.m3u8?stream="+old.pass, nil, "")
 	movedAway(t, "the TV's play request", code, text)
 
+	// The new device has gone on and saved its place: a repeat still says what
+	// was written.
+	if code := mw.two.post(t, progressRoute, mw.mia, `{"position_sec":1060,"duration_sec":5400,"session":"`+got.id+`"}`); code != http.StatusNoContent {
+		t.Fatalf("the phone's place: %d", code)
+	}
 	if got := taken(t, "the repeat", <-mw.two.takes(t, mw.mia, old.id, got.id)); got != "1043 playing" {
 		t.Errorf("the repeat: %s, want 1043 playing", got)
 	}
@@ -998,6 +1003,8 @@ func Test14C13TheServerSaysItMovesAndCountsTheTakes(t *testing.T) {
 		out := mw.one.takes(t, mw.mia, old.id, n.id)
 		mw.two.answers(t, mw.mia, tv.handover(t)["id"], answer)
 		taken(t, "a take", <-out)
+		// A repeat is no take more.
+		taken(t, "its repeat", <-mw.one.takes(t, mw.mia, old.id, n.id))
 	}
 	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
 	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
