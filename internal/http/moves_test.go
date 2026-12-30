@@ -1056,3 +1056,91 @@ func Test14C13AnEarlierInstanceBeside(t *testing.T) {
 	code, text := mw.one.beat(t, mw.mia, old.id, `{"state":"playing"}`)
 	movedAway(t, "after an earlier instance's end", code, text)
 }
+
+// An old device that has gone on to another title and has then ended, closed
+// or run out, is taken as one that ended before: what it says by then is of
+// the other title, so the new one goes on from the place saved for its own
+// title since the old session began, and playing where nothing was noted. The
+// old session is left as it ended: its late place of the other title is
+// written.
+func Test14C13AnOldOneOnAnotherTitleThatEnded(t *testing.T) {
+	mw := newMoveWorld(t)
+	tv, _ := mw.two.connects(t, mw.mia, playTV, "TV", handsOver)
+	saves := func(item string, at int, session string) int {
+		t.Helper()
+		return mw.two.post(t, "/api/v1/items/"+item+"/progress", mw.mia,
+			fmt.Sprintf(`{"position_sec":%d,"duration_sec":5400,"session":%q}`, at, session))
+	}
+	goesOn := func(old string) {
+		t.Helper()
+		mw.two.beats(t, mw.mia, old, `{"state":"paused","itemId":"`+castOther+`","positionSec":1}`)
+	}
+	closes := func(id string) {
+		t.Helper()
+		mw.one.ask(t, http.MethodDelete, playSessionsRoute+"/"+id, mw.mia, "")
+	}
+	// over takes old by n, which must be taken as one that ended.
+	over := func(what, old, n, want, kept string, a askAnswer) {
+		t.Helper()
+		if got := taken(t, what, a); got != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+		if s := mw.state(t, old); s != kept {
+			t.Errorf("%s: the old one %s, want %s", what, s, kept)
+		}
+		if s := mw.state(t, n); s != "alive" {
+			t.Errorf("%s: the new one %s, want alive", what, s)
+		}
+		if got := taken(t, what+", again", <-mw.one.takes(t, mw.mia, old, n)); got != want {
+			t.Errorf("%s, again: %s, want %s", what, got, want)
+		}
+		closes(n)
+		mw.exec(t, `DELETE FROM playback_progress`)
+	}
+
+	for how, kept := range map[string]string{"closed": "self", "run out": "timeout"} {
+		for saved, want := range map[string]string{"": "null playing", "before the old one began": "null playing", "since": "3000 playing"} {
+			what := how + ", saved " + saved
+			if saved == "before the old one began" {
+				saves(castFilm, 2000, "")
+				mw.exec(t, `UPDATE playback_progress SET updated_at = updated_at - interval '1 hour'`)
+			}
+			old := mw.playsAt(t, mw.mia, playTV, 100, "paused")
+			if saved == "since" {
+				saves(castFilm, 3000, old.id)
+			}
+			n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+			goesOn(old.id)
+			if how == "closed" {
+				closes(old.id)
+			} else {
+				mw.exec(t, `UPDATE play_sessions SET last_beat_at = now() - interval '91 seconds' WHERE id = $1`, old.id)
+			}
+			over(what, old.id, n.id, want, kept, <-mw.one.takes(t, mw.mia, old.id, n.id))
+			if code := saves(castOther, 7, old.id); code != http.StatusNoContent {
+				t.Errorf("%s: its late place of the other title: %d, want 204", what, code)
+			}
+			tv.quiet(t, what+" asks nothing")
+		}
+	}
+
+	// An extra has no saved place.
+	extra := map[string]any{"extraId": castExtra}
+	old := mw.two.opensFrom(t, mw.mia, castFilm, playTV, "", extra)
+	n := mw.one.opensFrom(t, mw.mia, castFilm, playPhone, old.id, extra)
+	saves(castFilm, 3000, old.id)
+	goesOn(old.id)
+	closes(old.id)
+	over("an extra", old.id, n.id, "null playing", "self", <-mw.one.takes(t, mw.mia, old.id, n.id))
+
+	// It goes on and closes while it is asked, and hands nothing over: the
+	// state is the one noted before it was asked.
+	old = mw.playsAt(t, mw.mia, playTV, 100, "paused")
+	n = mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	ask := tv.handover(t)
+	goesOn(old.id)
+	closes(old.id)
+	mw.two.answers(t, mw.mia, ask["id"], `{"done":false,"reason":"not_now"}`)
+	over("ended while it was asked", old.id, n.id, "null paused", "self", <-out)
+}

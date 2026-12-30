@@ -359,7 +359,9 @@ func takeOf(ctx context.Context, tx pgx.Tx, userID, own, old string, out *PlayTa
 	if m == nil {
 		return t, nil, false, errors.New("the session that is waited for is not there")
 	}
-	if !sameTitle(t.itemID, t.extraID, m.itemID, m.extraID) {
+	// One that has ended plays nothing, whatever title it had last: that take
+	// is one of a session that ended before (finishTake).
+	if m.alive && !sameTitle(t.itemID, t.extraID, m.itemID, m.extraID) {
 		out.OtherTitle, out.Outcome = true, PlayTakeOtherTitle
 		_, err = tx.Exec(ctx,
 			`WITH ended AS (UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedBySelf+`'
@@ -384,10 +386,14 @@ func handedOver(answer *DeviceAnswer) (position *int, state *string) {
 // over, and at what.
 func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taking, m *moving, answer *DeviceAnswer, out *PlayTake) error {
 	handed := answer != nil && answer.Done
+	// Where the old one has another title than the take's (takeOf lets that
+	// pass only where it has ended), what its row says is of that one:
+	// neither its position nor its state counts.
+	other := !sameTitle(t.itemID, t.extraID, m.itemID, m.extraID)
 	var position *int
 	// noted is the state before the old device was asked.
 	noted := playedState(t.state)
-	if t.state == nil {
+	if t.state == nil && !other {
 		noted = playedState(m.state)
 	}
 	state := noted
@@ -409,19 +415,19 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 		// it was asked to save it; else since the old one last said a place.
 		// An extra has no saved place.
 		since := m.startedAt
-		if m.positionAt != nil {
+		if m.positionAt != nil && !other {
 			since = *m.positionAt
 		}
 		there := !ended && to != nil
 		if there && t.firstAt != nil {
 			since = *t.firstAt
 		}
-		if m.extraID == nil {
-			if position, err = savedSince(ctx, tx, userID, m.itemID, since); err != nil {
+		if t.extraID == nil {
+			if position, err = savedSince(ctx, tx, userID, t.itemID, since); err != nil {
 				return err
 			}
 		}
-		if position == nil {
+		if position == nil && !other {
 			position = m.position
 			if there {
 				position = countedOn(m)
@@ -437,13 +443,17 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 		}
 	}
 	out.Taken = &PlayTaken{PositionSec: position, State: state}
-	var saidAt *int
-	var saidState *string
-	if handed {
-		saidAt, saidState = position, &state
-	}
-	if err := moveOld(ctx, tx, userID, own, old, saidAt, saidState); err != nil {
-		return err
+	// One that went on to another title and ended is left as it ended, not
+	// marked moved: a late place of that title is to be written.
+	if !other {
+		var saidAt *int
+		var saidState *string
+		if handed {
+			saidAt, saidState = position, &state
+		}
+		if err := moveOld(ctx, tx, userID, own, old, saidAt, saidState); err != nil {
+			return err
+		}
 	}
 	_, err := tx.Exec(ctx,
 		`UPDATE play_sessions SET took_at = now(), took_position = $3, took_state = $4 WHERE id = $1 AND user_id = $2`,
