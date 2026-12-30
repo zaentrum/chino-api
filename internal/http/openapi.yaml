@@ -861,7 +861,13 @@ paths:
         "400":
           description: No body, or no JSON
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "410": { $ref: "#/components/responses/SessionEnded" }
+        "410":
+          description: >-
+            session_ended, by self, moved: another device took the stream of
+            session over, and the position was not written. The player stops
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaySessionEnded" }
         "503": { $ref: "#/components/responses/AccountBusy" }
         "404":
           description: No such item, or one the viewer's rating cap does not allow
@@ -3637,10 +3643,9 @@ components:
         session_ended, the request's play session was closed or stopped, or
         ran out: the pass plays nothing more, and a player that goes on opens
         a new session. With moved true another device took the stream over,
-        and the player does not go on. Only a beat, a request with a session's
-        pass, or a saved position that names a session another device took
-        over, is answered this; a request with a bearer or a stream token
-        never.
+        and the player does not go on. Only a beat, or a request with a
+        session's pass, is answered this; a request with a bearer or a stream
+        token never.
       headers:
         Cache-Control: { schema: { type: string, example: no-store } }
       content:

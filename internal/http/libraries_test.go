@@ -81,6 +81,8 @@ var libraryRoutes = map[string]libraryRoute{
 	"POST /api/v1/play/sessions/{sessionId}/beat": {
 		open: "says what the person's own player plays, and answers nothing of a title"},
 	"DELETE /api/v1/play/sessions/{sessionId}": {open: noTitle},
+	"POST /api/v1/play/sessions/{sessionId}/take": {
+		open: "moves the person's own stream of a title to a session whose opening was held to it, and answers a place and a state alone"},
 
 	"GET /api/v1/items":  {held: byList, asks: []string{"/items?limit=50", "/items?q=a&limit=50", "/items?type=series", "/items?type=movie&genre=zz-genre"}},
 	"GET /api/v1/search": {held: byList, asks: []string{"/search?q=a", "/search?q=a&types=episode&people=0"}},
