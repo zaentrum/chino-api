@@ -222,7 +222,7 @@ func (s *Store) BeginPlayTake(ctx context.Context, userID, own, old string, arri
 	}
 	var out PlayTake
 	err := s.takeStep(ctx, userID, func(tx pgx.Tx) error {
-		t, m, done, err := takeOf(ctx, tx, userID, own, old, &out)
+		t, m, done, err := takeOf(ctx, tx, userID, own, old, false, &out)
 		if err != nil || done {
 			return err
 		}
@@ -287,16 +287,16 @@ func (s *Store) FinishPlayTake(ctx context.Context, userID, own, old string, ans
 	}
 	var out PlayTake
 	err := s.takeStep(ctx, userID, func(tx pgx.Tx) error {
-		t, m, done, err := takeOf(ctx, tx, userID, own, old, &out)
+		handed := answer != nil && answer.Done
+		t, m, done, err := takeOf(ctx, tx, userID, own, old, handed, &out)
 		if err != nil {
 			return err
 		}
 		if done {
-			// The new one has ended while the old device was asked, or the
-			// old one has gone to another title: an old device that handed
-			// over has closed its player all the same, and its session holds
-			// no place.
-			closed := answer != nil && answer.Done && (out.Ended != nil || out.OtherTitle)
+			// The new one has ended while the old device was asked: an old
+			// device that handed over has closed its player all the same,
+			// and its session holds no place.
+			closed := handed && out.Ended != nil
 			if closed && t != nil && t.waitsFor != nil && *t.waitsFor == old {
 				at, state := handedOver(answer)
 				return moveOld(ctx, tx, userID, own, old, at, state)
@@ -328,8 +328,9 @@ func (s *Store) PlayTakeWritten(ctx context.Context, userID, own string) (bool, 
 }
 
 // takeOf is what every step of a take looks at first, in the order the
-// answers go: done is that out has the step's end.
-func takeOf(ctx context.Context, tx pgx.Tx, userID, own, old string, out *PlayTake) (t *taking, m *moving, done bool, err error) {
+// answers go: done is that out has the step's end. handed is that the old
+// device has handed over, asked about the take's title.
+func takeOf(ctx context.Context, tx pgx.Tx, userID, own, old string, handed bool, out *PlayTake) (t *taking, m *moving, done bool, err error) {
 	if t, err = takingOf(ctx, tx, userID, own); err != nil {
 		return nil, nil, false, err
 	}
@@ -359,9 +360,10 @@ func takeOf(ctx context.Context, tx pgx.Tx, userID, own, old string, out *PlayTa
 	if m == nil {
 		return t, nil, false, errors.New("the session that is waited for is not there")
 	}
-	// One that has ended plays nothing, whatever title it had last: that take
-	// is one of a session that ended before (finishTake).
-	if m.alive && !sameTitle(t.itemID, t.extraID, m.itemID, m.extraID) {
+	// One that handed over has given the stream up, and one that has ended
+	// plays nothing, whatever title either has by now: the take goes on
+	// (finishTake).
+	if m.alive && !handed && !sameTitle(t.itemID, t.extraID, m.itemID, m.extraID) {
 		out.OtherTitle, out.Outcome = true, PlayTakeOtherTitle
 		_, err = tx.Exec(ctx,
 			`WITH ended AS (UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedBySelf+`'
@@ -387,8 +389,8 @@ func handedOver(answer *DeviceAnswer) (position *int, state *string) {
 func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taking, m *moving, answer *DeviceAnswer, out *PlayTake) error {
 	handed := answer != nil && answer.Done
 	// Where the old one has another title than the take's (takeOf lets that
-	// pass only where it has ended), what its row says is of that one:
-	// neither its position nor its state counts.
+	// pass where it has handed over or ended), what its row says is of that
+	// one: neither its position nor its state counts.
 	other := !sameTitle(t.itemID, t.extraID, m.itemID, m.extraID)
 	var position *int
 	// noted is the state before the old device was asked.
@@ -419,7 +421,9 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 			since = *m.positionAt
 		}
 		there := !ended && to != nil
-		if there && t.firstAt != nil {
+		// Of another title since that session began: there is one row an
+		// item, so that is also the place saved since the take began.
+		if there && t.firstAt != nil && !other {
 			since = *t.firstAt
 		}
 		if t.extraID == nil {
@@ -443,9 +447,10 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 		}
 	}
 	out.Taken = &PlayTaken{PositionSec: position, State: state}
-	// One that went on to another title and ended is left as it ended, not
-	// marked moved: a late place of that title is to be written.
-	if !other {
+	// One that went on to another title and ended without handing over is
+	// left as it ended, not marked moved: a late place of that title is to be
+	// written.
+	if !other || handed {
 		var saidAt *int
 		var saidState *string
 		if handed {
@@ -463,13 +468,20 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 
 // moveOld ends userID's session old, where it has not ended, and marks it
 // moved to the session own, with what its device handed over where it did.
-// One an admin stopped stays as that left it. The person's devices are told.
+// That is of own's title: a row that has another one by now keeps its
+// position and state. One an admin stopped stays as that left it. The
+// person's devices are told.
 func moveOld(ctx context.Context, tx pgx.Tx, userID, own, old string, position *int, state *string) error {
+	const same = `(o.item_id, o.extra_id) IS NOT DISTINCT FROM (n.item_id, n.extra_id)`
 	_, err := tx.Exec(ctx,
-		`WITH moved AS (UPDATE play_sessions SET ended_at = COALESCE(ended_at, now()), ended_by = COALESCE(ended_by, '`+PlayEndedBySelf+`'),
-		   moved_to = $3, position_sec = COALESCE($4::int, position_sec), position_at = CASE WHEN $4::int IS NULL THEN position_at ELSE now() END,
-		   state = COALESCE($5, state)
-		 WHERE id = $1 AND user_id = $2 AND ended_by IS DISTINCT FROM '`+PlayEndedByAdmin+`' RETURNING user_id)
+		`WITH moved AS (UPDATE play_sessions o SET ended_at = COALESCE(o.ended_at, now()), ended_by = COALESCE(o.ended_by, '`+PlayEndedBySelf+`'),
+		   moved_to = $3,
+		   position_sec = CASE WHEN `+same+` THEN COALESCE($4::int, o.position_sec) ELSE o.position_sec END,
+		   position_at = CASE WHEN $4::int IS NOT NULL AND `+same+` THEN now() ELSE o.position_at END,
+		   state = CASE WHEN `+same+` THEN COALESCE($5, o.state) ELSE o.state END
+		 FROM play_sessions n
+		 WHERE o.id = $1 AND o.user_id = $2 AND n.id = $3 AND n.user_id = $2
+		   AND o.ended_by IS DISTINCT FROM '`+PlayEndedByAdmin+`' RETURNING o.user_id)
 		 SELECT `+tellAccount(`user_id`)+` FROM moved`, old, userID, own, position, state)
 	return err
 }

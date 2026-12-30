@@ -1144,3 +1144,60 @@ func Test14C13AnOldOneOnAnotherTitleThatEnded(t *testing.T) {
 	mw.two.answers(t, mw.mia, ask["id"], `{"done":false,"reason":"not_now"}`)
 	over("ended while it was asked", old.id, n.id, "null paused", "self", <-out)
 }
+
+// An old device that goes on to the next title while it is asked, and hands
+// over, has handed the stream over: the take answers with what it said, or
+// where it said no place with the one saved for the take's title, and never
+// with anything of the next title. Its session ends, moved, and keeps the
+// place of the title it has. One that did not hand over plays on:
+// other_title.
+func Test14C13AnOldOneThatGoesOnAndHandsOver(t *testing.T) {
+	mw := newMoveWorld(t)
+	tv, _ := mw.two.connects(t, mw.mia, playTV, "TV", handsOver)
+	for what, c := range map[string]struct {
+		saved, during, answer, want string
+	}{
+		"a place and a state":   {answer: `{"done":true,"state":"playing","positionSec":104}`, want: "104 playing"},
+		"no state":              {answer: `{"done":true,"positionSec":104}`, want: "104 paused"},
+		"no place":              {answer: `{"done":true}`, want: "null paused"},
+		"saved before the take": {saved: "3000", answer: `{"done":true}`, want: "3000 paused"},
+		"saved as it was asked": {saved: "3000", during: "3100", answer: `{"done":true}`, want: "3100 paused"},
+	} {
+		old := mw.playsAt(t, mw.mia, playTV, 100, "paused")
+		save := func(at string) {
+			t.Helper()
+			if at != "" {
+				mw.two.post(t, progressRoute, mw.mia, `{"position_sec":`+at+`,"duration_sec":5400,"session":"`+old.id+`"}`)
+			}
+		}
+		save(c.saved)
+		n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+		out := mw.one.takes(t, mw.mia, old.id, n.id)
+		ask := tv.handover(t)
+		save(c.during)
+		mw.two.beats(t, mw.mia, old.id, `{"state":"playing","itemId":"`+castOther+`","positionSec":7}`)
+		mw.two.answers(t, mw.mia, ask["id"], c.answer)
+		if got := taken(t, what, <-out); got != c.want {
+			t.Errorf("%s: %s, want %s", what, got, c.want)
+		}
+		if s := mw.state(t, old.id); s != "self moved to "+n.id {
+			t.Errorf("%s: the old one %s, want moved", what, s)
+		}
+		if mw.count(t, `SELECT count(*) FROM play_sessions WHERE id = $1 AND item_id = $2 AND position_sec = 7 AND state = 'playing'`, old.id, castOther) != 1 {
+			t.Errorf("%s: the old one's row does not keep what it has of the title it has", what)
+		}
+		mw.one.ask(t, http.MethodDelete, playSessionsRoute+"/"+n.id, mw.mia, "")
+		mw.exec(t, `DELETE FROM playback_progress`)
+	}
+
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	ask := tv.handover(t)
+	mw.two.beats(t, mw.mia, old.id, `{"state":"playing","itemId":"`+castOther+`","positionSec":7}`)
+	mw.two.answers(t, mw.mia, ask["id"], `{"done":false,"reason":"not_now"}`)
+	takeRefused(t, "one that did not hand over", <-out, http.StatusConflict, "other_title")
+	if s, w := mw.state(t, old.id), mw.state(t, n.id); s != "alive" || w != "self" {
+		t.Errorf("one that did not hand over: the old %s, the new %s", s, w)
+	}
+}
