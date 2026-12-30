@@ -1145,6 +1145,27 @@ func Test14C13AnOldOneOnAnotherTitleThatEnded(t *testing.T) {
 	over("ended while it was asked", old.id, n.id, "null paused", "self", <-out)
 }
 
+// A device that hands over with a state and no place is taken at what is
+// known of the place, and plays or stays paused as it said.
+func Test14C13AStateWithoutAPlaceCounts(t *testing.T) {
+	mw := newMoveWorld(t)
+	tv, _ := mw.two.connects(t, mw.mia, playTV, "TV", handsOver)
+	for was, said := range map[string]string{"playing": "paused", "paused": "playing"} {
+		old := mw.playsAt(t, mw.mia, playTV, 100, was)
+		n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+		out := mw.one.takes(t, mw.mia, old.id, n.id)
+		mw.two.answers(t, mw.mia, tv.handover(t)["id"], `{"done":true,"state":"`+said+`"}`)
+		got := taken(t, was, <-out)
+		if position, state, _ := strings.Cut(got, " "); (position != "100" && position != "101") || state != said {
+			t.Errorf("was %s, handed over %s without a place: %s", was, said, got)
+		}
+		if mw.count(t, `SELECT count(*) FROM play_sessions WHERE id = $1 AND state = $2`, old.id, said) != 1 {
+			t.Errorf("was %s: the old one does not keep %s", was, said)
+		}
+		mw.one.ask(t, http.MethodDelete, playSessionsRoute+"/"+n.id, mw.mia, "")
+	}
+}
+
 // An old device that goes on to the next title while it is asked, and hands
 // over, has handed the stream over: the take answers with what it said, or
 // where it said no place with the one saved for the take's title, and never

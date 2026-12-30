@@ -399,12 +399,13 @@ func finishTake(ctx context.Context, tx pgx.Tx, userID, own, old string, t *taki
 		noted = playedState(m.state)
 	}
 	state := noted
+	// The state it handed over with counts whether it said a place or not.
+	if handed && answer.State != nil {
+		state = playedState(answer.State)
+	}
 	switch {
 	case handed && answer.PositionSec != nil:
 		position = answer.PositionSec
-		if answer.State != nil {
-			state = playedState(answer.State)
-		}
 		out.Outcome = PlayTakeHandedOver
 	default:
 		ended := m.ended || !m.alive
