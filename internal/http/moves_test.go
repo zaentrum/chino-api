@@ -1199,6 +1199,118 @@ func Test14C13TheServerSaysItMovesAndCountsTheTakes(t *testing.T) {
 	}
 }
 
+// An old one that reached the end of its 6 hours before the wait was over
+// ended then, though nothing has written it: the one that waited for it counts
+// like any other.
+func Test14C13AnOldOneAtTheEndOfItsTime(t *testing.T) {
+	mw := newMoveWorld(t)
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	mw.exec(t, `UPDATE play_sessions SET expires_at = now() - interval '5 seconds' WHERE id = $1`, old.id)
+	mw.later(t, n.id, 21*time.Second)
+	if code, text := mw.two.beat(t, mw.mia, n.id, `{"state":"paused"}`); code != http.StatusNoContent {
+		t.Errorf("the one that waited: %d %q, want 204", code, text)
+	}
+	if got := taken(t, "its take", <-mw.one.takes(t, mw.mia, old.id, n.id)); got != "100 playing" {
+		t.Errorf("its take: %s, want 100 playing", got)
+	}
+}
+
+// A take waits for a write of its own session that is under way, and reads
+// what that left.
+func Test14C13ATakeWaitsForAWriteOfItsSession(t *testing.T) {
+	mw := newMoveWorld(t)
+	ctx := context.Background()
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	c, err := pgx.Connect(ctx, mw.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	ending, err := c.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ending.Exec(ctx, `UPDATE play_sessions SET ended_at = now(), ended_by = 'self' WHERE id = $1`, n.id); err != nil {
+		t.Fatal(err)
+	}
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	select {
+	case a := <-out:
+		t.Fatalf("the take did not wait for the end being written: %d %q", a.code, a.text)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := ending.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	takeRefused(t, "the take of one that ended under it", <-out, http.StatusGone, "session_ended")
+	if s := mw.state(t, old.id); s != "alive" {
+		t.Errorf("the old one: %s, want alive", s)
+	}
+}
+
+// An old device that hands over after an admin stopped it: the admin's end
+// stays, and it is not moved.
+func Test14C13AnAdminsStopOfOneThatIsAsked(t *testing.T) {
+	mw := newMoveWorld(t)
+	tv, _ := mw.two.connects(t, mw.mia, playTV, "TV", handsOver)
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	ask := tv.handover(t)
+	if code, text := mw.one.ask(t, http.MethodDelete, adminStreamsRoute+"/"+old.id, adminNamed(t, mw.is), ""); code != http.StatusNoContent {
+		t.Fatalf("the stop: %d %q", code, text)
+	}
+	mw.two.answers(t, mw.mia, ask["id"], `{"done":true,"state":"playing","positionSec":104}`)
+	takeRefused(t, "the take", <-out, http.StatusGone, "session_ended")
+	if s := mw.state(t, old.id); s != "admin" {
+		t.Errorf("the old one: %s, want admin's, not moved", s)
+	}
+	if code, text := mw.two.beat(t, mw.mia, old.id, `{"state":"playing"}`); code != http.StatusGone || !strings.Contains(text, `"by":"admin"`) || strings.Contains(text, "moved") {
+		t.Errorf("the old one's beat: %d %q, want 410 by admin", code, text)
+	}
+}
+
+// The new session ends while the old device is asked, and that one has gone
+// on: it has handed over all the same, so its session ends, moved, and keeps
+// the place of the title it has.
+func Test14C13AnOldOneThatGoesOnAsTheNewOneEnds(t *testing.T) {
+	mw := newMoveWorld(t)
+	tv, _ := mw.two.connects(t, mw.mia, playTV, "TV", handsOver)
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	ask := tv.handover(t)
+	mw.two.beats(t, mw.mia, old.id, `{"state":"playing","itemId":"`+castOther+`","positionSec":7}`)
+	mw.one.ask(t, http.MethodDelete, playSessionsRoute+"/"+n.id, mw.mia, "")
+	mw.two.answers(t, mw.mia, ask["id"], `{"done":true,"state":"paused","positionSec":104}`)
+	takeRefused(t, "the take", <-out, http.StatusGone, "session_ended")
+	if s := mw.state(t, old.id); s != "self moved to "+n.id {
+		t.Errorf("the old one: %s, want moved", s)
+	}
+	if mw.count(t, `SELECT count(*) FROM play_sessions WHERE id = $1 AND item_id = $2 AND position_sec = 7 AND state = 'playing'`, old.id, castOther) != 1 {
+		t.Error("the old one's row does not keep what it has of the title it has")
+	}
+}
+
+// A device that is left out (shown false) takes over: the old one is asked,
+// and told nobody's name.
+func Test14C13AnAskerThatIsNotShownIsNotNamed(t *testing.T) {
+	mw := newMoveWorld(t)
+	tv, _ := mw.two.connects(t, mw.mia, playTV, "TV", handsOver)
+	mw.one.connects(t, mw.mia, playPhone, "Phone", map[string]any{"shown": false})
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	out := mw.one.takes(t, mw.mia, old.id, n.id)
+	ask := tv.handover(t)
+	if from, there := ask["from"]; !there || from != nil {
+		t.Errorf("the TV is asked %v, want from null", ask)
+	}
+	mw.two.answers(t, mw.mia, ask["id"], `{"done":true,"state":"playing","positionSec":101}`)
+	taken(t, "the take", <-out)
+}
+
 // A start behind a dump, which holds the table of the sessions for longer:
 // the migration gives up after 5 seconds, so that no beat waits longer behind
 // it, and the next start applies it.
