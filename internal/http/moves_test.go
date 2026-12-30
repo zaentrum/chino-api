@@ -378,6 +378,57 @@ func Test14C13TheTwoAreOneStream(t *testing.T) {
 	}
 }
 
+// The clock set back during a wait: a beat, after which nothing sees that it
+// was, brings the wait down to 20 seconds from now. A beat leaves a wait that
+// is no longer alone, and gives none to a session that has none.
+func Test14C13TheClockSetBackDuringAWait(t *testing.T) {
+	mw := newMoveWorld(t)
+	one := mw.limited(t, 1)
+	old := mw.playsAt(t, one, playTV, 100, "playing")
+	n := mw.one.waiting(t, one, castFilm, playPhone, old.id)
+	waits := func(id string) int {
+		t.Helper()
+		return mw.count(t, `SELECT COALESCE(extract(epoch FROM waits_until - now())::int, -1000) FROM play_sessions WHERE id = $1`, id)
+	}
+	kept := func() int {
+		t.Helper()
+		return mw.count(t, `SELECT (extract(epoch FROM waits_until) * 1000000)::bigint % 1000000000 FROM play_sessions WHERE id = $1`, n.id)
+	}
+	before := kept()
+	mw.one.beats(t, one, n.id, `{"state":"paused"}`)
+	mw.one.beats(t, one, old.id, `{"state":"playing"}`)
+	if after := kept(); after != before {
+		t.Errorf("an ordinary beat changed the wait: %d, then %d", before, after)
+	}
+	if mw.count(t, `SELECT count(*) FROM play_sessions WHERE id = $1 AND waits_until IS NULL`, old.id) != 1 {
+		t.Error("a beat gave a session that waits for none a wait")
+	}
+
+	// Set back by a minute, and both beat before anything else looks.
+	mw.exec(t, `UPDATE play_sessions SET started_at = started_at + interval '60 seconds', last_beat_at = last_beat_at + interval '60 seconds',
+		expires_at = expires_at + interval '60 seconds', waits_until = waits_until + interval '60 seconds', position_at = position_at + interval '60 seconds'`)
+	mw.one.beats(t, one, old.id, `{"state":"playing","positionSec":101}`)
+	mw.one.beats(t, one, n.id, `{"state":"paused"}`)
+	if left := waits(n.id); left < 17 || left > 20 {
+		t.Errorf("after its beat it waits %d s more, want 20", left)
+	}
+}
+
+// Where nothing beats, the next look brings the wait down.
+func Test14C13TheClockSetBackAndAWaitThatDoesNotBeat(t *testing.T) {
+	mw := newMoveWorld(t)
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+	n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+	mw.exec(t, `UPDATE play_sessions SET started_at = started_at + interval '60 seconds', last_beat_at = last_beat_at + interval '60 seconds',
+		expires_at = expires_at + interval '60 seconds', waits_until = waits_until + interval '60 seconds'`)
+	if _, err := mw.st.SweepPlaySessions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if left := mw.count(t, `SELECT extract(epoch FROM waits_until - now())::int FROM play_sessions WHERE id = $1`, n.id); left < 17 || left > 20 {
+		t.Errorf("after a look it waits %d s more, want 20", left)
+	}
+}
+
 // A session that waits has run out at the end of its 20 seconds, unless the
 // one it waits for had ended before. The same for every look, at another
 // instance and at one started anew.

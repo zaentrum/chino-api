@@ -224,7 +224,9 @@ func runOut(matches string) string {
 // which matches takes where it lies ahead of the database's clock, which was
 // set back since: without it such a session, its player gone, would be
 // alive for as long as the clock went back, and 90 seconds more. One that
-// waits to take another over waits no longer than PlayWait from now.
+// waits to take another over waits no longer than PlayWait from now; a beat,
+// which would hide the clock's step from here, brings its wait down to that
+// itself (BeatPlaySession).
 func notAhead(matches string) string {
 	return `UPDATE play_sessions SET last_beat_at = now(),
 	 waits_until = CASE WHEN waits_until IS NOT NULL THEN LEAST(waits_until, now() + ` + waitFor + `) END
@@ -520,7 +522,8 @@ func (s *Store) BeatPlaySession(ctx context.Context, userID, id string, b PlayBe
 			   position_sec = CASE WHEN $6::int IS NOT NULL THEN $6::int WHEN `+playChanged+` THEN NULL ELSE position_sec END,
 			   position_at = CASE WHEN $6::int IS NOT NULL THEN now() WHEN `+playChanged+` THEN NULL ELSE position_at END,
 			   said = CASE WHEN `+playChanged+` THEN said - ARRAY['durationSec', 'audio', 'subtitle', 'part'] ELSE said END || $8::jsonb,
-			   height = COALESCE($7, height)
+			   height = COALESCE($7, height),
+			   waits_until = CASE WHEN waits_until > now() + `+waitFor+` THEN now() + `+waitFor+` ELSE waits_until END
 			 WHERE id = $1 AND user_id = $2 AND `+playAlive+`
 			 RETURNING user_id, kind)
 			 SELECT CASE WHEN kind = '`+PlayKindPlay+`' THEN `+tellAccount(`user_id`)+`::text END FROM beat`,
