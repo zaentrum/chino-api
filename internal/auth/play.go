@@ -169,18 +169,33 @@ func PlayItemFromContext(ctx context.Context) string {
 // play session that ended (people.md, What the servers answer): the code of
 // ADR-0023, part 4, by whom it ended, and an admin's name where it is known.
 type sessionEnded struct {
-	Error  string `json:"error"`
-	By     string `json:"by"`
-	Name   string `json:"name,omitempty"`
+	Error string `json:"error"`
+	By    string `json:"by"`
+	Name  string `json:"name,omitempty"`
+	// Moved is that another device took the stream over (14.C13).
+	Moved  bool   `json:"moved,omitempty"`
 	Detail string `json:"detail"`
 }
 
 // WriteSessionEnded answers 410 session_ended: a play session ended by
 // "admin", whose name is name where it is known, "self" or "timeout".
 func WriteSessionEnded(w http.ResponseWriter, by, name string) {
+	writeSessionEnded(w, sessionEnded{By: by, Name: name,
+		Detail: "the play session was closed or stopped, or ran out: a player that goes on opens a new one"})
+}
+
+// WriteSessionMoved answers 410 session_ended for a session whose stream
+// another device has taken over (14.C13): by self, which an app from before
+// there were moves reads as stopped from another device, and moved true.
+func WriteSessionMoved(w http.ResponseWriter) {
+	writeSessionEnded(w, sessionEnded{By: "self", Moved: true,
+		Detail: "another device of the person's took the stream over: this player says nothing and opens no new session"})
+}
+
+func writeSessionEnded(w http.ResponseWriter, ended sessionEnded) {
+	ended.Error = "session_ended"
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusGone)
-	_ = json.NewEncoder(w).Encode(sessionEnded{Error: "session_ended", By: by, Name: name,
-		Detail: "the play session was closed or stopped, or ran out: a player that goes on opens a new one"})
+	_ = json.NewEncoder(w).Encode(ended)
 }

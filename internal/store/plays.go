@@ -94,6 +94,19 @@ type PlayOpening struct {
 	// MaxStreams is how many streams the person plays at once; nil for no
 	// limit. A download's opening is held to MaxDownloadSessions instead.
 	MaxStreams *int
+	// From is the session a player's opening takes over (14.C13, moves.go),
+	// "" for none. It counts for a player's alone.
+	From string
+}
+
+// PlayOpened is a session as it was opened.
+type PlayOpened struct {
+	ID string
+	// Expires is when it runs out at the latest.
+	Expires time.Time
+	// From is the session it waits for; "" where it waits for none, also where
+	// the opening named one there was nothing to take over from.
+	From string
 }
 
 // PlaySession is a session that is alive, as it is listed.
@@ -174,19 +187,24 @@ type PlayBeat struct {
 const playChanged = `($4::text IS NOT NULL AND kind <> '` + PlayKindDownload + `' AND (item_id, extra_id) IS DISTINCT FROM ($4::text, $5::text))`
 
 // PlayEnd is how a session ended: by whom, and an admin's name where it is
-// known.
+// known. Moved is that another device took its stream over (14.C13): By is
+// self then, whatever else is written of its end.
 type PlayEnd struct {
-	By   string
-	Name string
+	By    string
+	Name  string
+	Moved bool
 }
 
 // aliveSecs is PlayAlive as the statements take it.
 var aliveSecs = strconv.Itoa(int(PlayAlive / time.Second))
 
-// playAlive is the condition of a session that is alive; none of its columns
-// but ended_at is ever NULL, so its negation is a session that is not.
+// playAlive is the condition of a session that is alive, of the table
+// play_sessions by that name. Its negation is a session that is not: no part
+// of it is ever NULL. A session that was opened to take another over and was
+// not in time is none that is alive (playForfeit, moves.go).
 var playAlive = `(ended_at IS NULL AND expires_at > now()
-	AND (kind = '` + PlayKindDownload + `' OR last_beat_at > now() - interval '` + aliveSecs + ` seconds'))`
+	AND (kind = '` + PlayKindDownload + `' OR last_beat_at > now() - interval '` + aliveSecs + ` seconds')
+	AND NOT ` + playForfeit(`play_sessions`) + `)`
 
 // runOut is the statement that writes the end of the sessions which matches
 // takes and whose time ran out: when it did, and by a timeout. It passes
@@ -195,7 +213,8 @@ var playAlive = `(ended_at IS NULL AND expires_at > now()
 func runOut(matches string) string {
 	return `UPDATE play_sessions SET ended_by = '` + PlayEndedByTimeout + `',
 		ended_at = CASE WHEN kind = '` + PlayKindDownload + `' THEN expires_at
-			ELSE LEAST(expires_at, last_beat_at + interval '` + aliveSecs + ` seconds') END
+			ELSE LEAST(expires_at, last_beat_at + interval '` + aliveSecs + ` seconds',
+				CASE WHEN ` + playForfeit(`play_sessions`) + ` THEN waits_until END) END
 	 WHERE id IN (SELECT id FROM play_sessions
 		WHERE ` + matches + ` AND ended_at IS NULL AND NOT ` + playAlive + `
 		FOR UPDATE SKIP LOCKED)`
@@ -204,9 +223,11 @@ func runOut(matches string) string {
 // notAhead is the statement that takes back the last beat of the sessions
 // which matches takes where it lies ahead of the database's clock, which was
 // set back since: without it such a session, its player gone, would be
-// alive for as long as the clock went back, and 90 seconds more.
+// alive for as long as the clock went back, and 90 seconds more. One that
+// waits to take another over waits no longer than PlayWait from now.
 func notAhead(matches string) string {
-	return `UPDATE play_sessions SET last_beat_at = now()
+	return `UPDATE play_sessions SET last_beat_at = now(),
+	 waits_until = CASE WHEN waits_until IS NOT NULL THEN LEAST(waits_until, now() + ` + waitFor + `) END
 	 WHERE id IN (SELECT id FROM play_sessions
 		WHERE ` + matches + ` AND ended_at IS NULL AND last_beat_at > now()
 		FOR UPDATE SKIP LOCKED)`
@@ -226,10 +247,27 @@ const holdOpen = `SELECT id FROM play_sessions WHERE user_id = $1 AND ended_at I
 // streamsElsewhere are the sessions of userID's that count against the limit
 // of an opening on the device deviceID: those that are alive on other
 // devices, newest first; of the kinds play and zap, paused ones among them,
-// for a player's opening, and downloads for a download's.
-func streamsElsewhere(ctx context.Context, tx pgx.Tx, userID, deviceID string, download bool) ([]PlaySession, error) {
+// for a player's opening, and downloads for a download's. The session from,
+// which the opening takes over, is left out, and so is one that waits to take
+// over a session that is alive: the two are one stream. Not where that one is
+// on the opening's own device, as the opening ends it, and the one that
+// waits is a stream of its own from then on.
+func streamsElsewhere(ctx context.Context, tx pgx.Tx, userID, deviceID string, download bool, from string) ([]PlaySession, error) {
 	return playSessions(ctx, tx,
-		`user_id = $1 AND device_id <> $2 AND (kind = '`+PlayKindDownload+`') = $3 AND `+playAlive, userID, deviceID, download)
+		`user_id = $1 AND device_id <> $2 AND (kind = '`+PlayKindDownload+`') = $3 AND id <> $4 AND `+playAlive+`
+		 AND NOT `+playWaits(`play_sessions`, ` AND o.device_id <> $2`), userID, deviceID, download, from)
+}
+
+// playsFrom is whether o's From is a session there is something to take over
+// from: a player of the same account, alive, on another device, with the same
+// title, and none that waits to take over itself.
+func playsFrom(ctx context.Context, tx pgx.Tx, userID string, o PlayOpening) (is bool, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM play_sessions
+		 WHERE id = $1 AND user_id = $2 AND kind = '`+PlayKindPlay+`' AND device_id <> $3
+		   AND item_id = $4 AND extra_id IS NOT DISTINCT FROM $5 AND `+playAlive+` AND NOT `+playWaits(`play_sessions`, ``)+`)`,
+		o.From, userID, o.DeviceID, o.ItemID, o.ExtraID).Scan(&is)
+	return is, err
 }
 
 // ListPlaySessions are the sessions that are alive, of every account and of
@@ -245,7 +283,9 @@ func (s *Store) ListPlaySessions(ctx context.Context) ([]PlaySession, error) {
 // StopPlaySession ends the session id, of whichever account, by an admin
 // named name ("" where it is not known): nil where this ended it, and how it
 // had ended where it had, which stays; one there is none of ran out. Its
-// player is told by whom (BeatPlaySession, PlaySessionEnd).
+// player is told by whom (BeatPlaySession, PlaySessionEnd). A session that
+// waits to take it over ends with it, the same way: the two are one stream
+// (14.C13).
 func (s *Store) StopPlaySession(ctx context.Context, id, name string) (*PlayEnd, error) {
 	if s == nil || s.p == nil {
 		return nil, ErrPlayNoDatabase
@@ -254,11 +294,8 @@ func (s *Store) StopPlaySession(ctx context.Context, id, name string) (*PlayEnd,
 	if _, err := s.p.Exec(ctx, runOut(`id = $1`), id); err != nil {
 		return nil, err
 	}
-	tag, err := s.p.Exec(ctx,
-		`WITH ended AS (UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedByAdmin+`', ended_by_name = NULLIF($2, '')
-		 WHERE id = $1 AND ended_at IS NULL RETURNING user_id)
-		 SELECT `+tellAccount(`user_id`)+` FROM ended`, id, name)
-	if err != nil || tag.RowsAffected() == 1 {
+	stopped, err := s.stopOpen(ctx, id, name)
+	if err != nil || stopped {
 		return nil, err
 	}
 	var by, byName *string
@@ -277,6 +314,35 @@ func (s *Store) StopPlaySession(ctx context.Context, id, name string) (*PlayEnd,
 		end.Name = *byName
 	}
 	return end, nil
+}
+
+// stopOpen is StopPlaySession's write: it ends the session id, where it has
+// not ended, and whatever waits to take it over, in one statement, under the
+// locks of its account and person. false where id had ended, or its account
+// is deleted.
+func (s *Store) stopOpen(ctx context.Context, id, name string) (stopped bool, err error) {
+	var userID string
+	err = s.p.QueryRow(ctx, `SELECT user_id FROM play_sessions WHERE id = $1 AND ended_at IS NULL`, id).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = s.takeStep(ctx, userID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`WITH old AS (SELECT user_id FROM play_sessions WHERE id = $1 AND ended_at IS NULL),
+			 ended AS (UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedByAdmin+`', ended_by_name = NULLIF($2, '')
+			 WHERE ended_at IS NULL AND (id = $1 OR (waits_for = $1 AND took_at IS NULL AND user_id = (SELECT user_id FROM old)))
+			 RETURNING id, user_id)
+			 SELECT `+tellAccount(`user_id`)+` FROM ended WHERE id = $1`, id, name)
+		stopped = err == nil && tag.RowsAffected() == 1
+		return err
+	})
+	if errors.Is(err, ErrAccountDeleted) {
+		return false, nil
+	}
+	return stopped, err
 }
 
 // playAsked is when the session o was asked for, on the database's clock, and
@@ -316,14 +382,26 @@ func playAsked(ctx context.Context, tx pgx.Tx, userID string, o PlayOpening) (as
 // (streamsElsewhere), as a download is at MaxDownloadSessions; then nothing
 // is opened or ended. ErrAccountDeleted once the account's deletion has begun.
 func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpening) (id string, expires time.Time, err error) {
+	opened, err := s.OpenPlaySessionFrom(ctx, userID, o)
+	return opened.ID, opened.Expires, err
+}
+
+// OpenPlaySessionFrom is OpenPlaySession that says whether the session waits
+// to take over o.From (14.C13): where that is a player of the person's, alive,
+// on another device and with the same title (playsFrom), it waits for it, for
+// PlayWait; the two count as one for the limit, and an earlier opening that
+// waited for the same one ends, by the person themselves. Else it is a
+// session like any other.
+func (s *Store) OpenPlaySessionFrom(ctx context.Context, userID string, o PlayOpening) (opened PlayOpened, err error) {
 	if s == nil || s.p == nil {
-		return "", time.Time{}, ErrPlayNoDatabase
+		return PlayOpened{}, ErrPlayNoDatabase
 	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", time.Time{}, err
+		return PlayOpened{}, err
 	}
-	id = hex.EncodeToString(b[:])
+	id, from := hex.EncodeToString(b[:]), ""
+	var expires time.Time
 	limit := o.MaxStreams
 	if o.Kind == PlayKindDownload {
 		most := MaxDownloadSessions
@@ -344,8 +422,9 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 		if late {
 			return ErrPlaySuperseded
 		}
+		takes := o.From != "" && o.Kind == PlayKindPlay
 		var first []string
-		if limit != nil {
+		if limit != nil || takes {
 			first = append(first, holdOpen)
 		}
 		for _, sql := range append(first, notAhead(`user_id = $1`), runOut(`user_id = $1`)) {
@@ -353,8 +432,18 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 				return err
 			}
 		}
+		from = ""
+		if takes {
+			is, err := playsFrom(ctx, tx, userID, o)
+			if err != nil {
+				return err
+			}
+			if is {
+				from = o.From
+			}
+		}
 		if limit != nil {
-			streams, err := streamsElsewhere(ctx, tx, userID, o.DeviceID, o.Kind == PlayKindDownload)
+			streams, err := streamsElsewhere(ctx, tx, userID, o.DeviceID, o.Kind == PlayKindDownload, from)
 			if err != nil {
 				return err
 			}
@@ -373,26 +462,38 @@ func (s *Store) OpenPlaySession(ctx context.Context, userID string, o PlayOpenin
 			userID, o.DeviceID, o.Kind == PlayKindDownload); err != nil {
 			return err
 		}
-		// The person's other devices are told of it and of the end above. A
+		// One waits for a session: the later ends the earlier, unless that has
+		// taken over.
+		if from != "" {
+			if _, err := tx.Exec(ctx,
+				`UPDATE play_sessions SET ended_at = now(), ended_by = '`+PlayEndedBySelf+`'
+				 WHERE user_id = $1 AND waits_for = $2 AND took_at IS NULL AND ended_at IS NULL`,
+				userID, from); err != nil {
+				return err
+			}
+		}
+		// The person's other devices are told of it and of the ends above. A
 		// device that is there says whether it is shown; a cast is by the
 		// phone it is of.
 		return tx.QueryRow(ctx,
 			`WITH opened AS (INSERT INTO play_sessions (id, user_id, user_name, kind, item_id, extra_id,
-			   device_id, device_name, device_kind, client, max_height, expires_at, started_at, device_shown)
+			   device_id, device_name, device_kind, client, max_height, expires_at, started_at, device_shown,
+			   waits_for, waits_until)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12 * interval '1 second', $13,
-			   (SELECT shown FROM devices WHERE user_id = $2 AND device_id = split_part($7::varchar, '/', 1)))
+			   (SELECT shown FROM devices WHERE user_id = $2 AND device_id = split_part($7::varchar, '/', 1)),
+			   NULLIF($14::text, ''), CASE WHEN $14::text <> '' THEN clock_timestamp() + `+waitFor+` END)
 			 RETURNING user_id, expires_at)
 			 SELECT expires_at, `+tellAccount(`user_id`)+`::text FROM opened`,
 			id, userID, o.Name, o.Kind, o.ItemID, o.ExtraID,
-			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds(), asked).Scan(&expires, nil)
+			o.DeviceID, o.DeviceName, o.DeviceKind, o.Client, o.MaxHeight, PlaySessionTTL.Seconds(), asked, from).Scan(&expires, nil)
 	})
 	if err == nil && full != nil {
 		err = full
 	}
 	if err != nil {
-		return "", time.Time{}, err
+		return PlayOpened{}, err
 	}
-	return id, expires, nil
+	return PlayOpened{ID: id, Expires: expires, From: from}, nil
 }
 
 // BeatPlaySession says userID's session id is alive, and what it plays, but
@@ -476,17 +577,19 @@ func (s *Store) PlaySessionEnd(ctx context.Context, userID, id string) (*PlayEnd
 // alive or has ended, and the write of its end for one whose time ran out.
 func playEndOf(ctx context.Context, q querier, userID, id string) (*PlayEnd, error) {
 	var (
-		by, name *string
-		alive    bool
+		by, name     *string
+		moved, alive bool
 	)
 	err := q.QueryRow(ctx,
-		`SELECT ended_by, ended_by_name, `+playAlive+` FROM play_sessions WHERE id = $1 AND user_id = $2`,
-		id, userID).Scan(&by, &name, &alive)
+		`SELECT ended_by, ended_by_name, moved_to IS NOT NULL, `+playAlive+` FROM play_sessions WHERE id = $1 AND user_id = $2`,
+		id, userID).Scan(&by, &name, &moved, &alive)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return &PlayEnd{By: PlayEndedByTimeout}, nil
 	case err != nil:
 		return nil, err
+	case moved:
+		return &PlayEnd{By: PlayEndedBySelf, Moved: true}, nil
 	case alive:
 		return nil, nil
 	case by != nil:

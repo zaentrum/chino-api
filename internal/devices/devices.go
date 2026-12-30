@@ -124,6 +124,17 @@ func newID() string {
 // does not hear for a while. False for no hub.
 func (h *Hub) Proven() bool { return h != nil && h.proven.Load() }
 
+// Listening reports whether the server hears of the devices just now, so that
+// it can ask one. False for no hub.
+func (h *Hub) Listening() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.listening
+}
+
 // Conn is a device's connection.
 type Conn struct {
 	// ID is this connection's.

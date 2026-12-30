@@ -824,7 +824,10 @@ paths:
         phone kept without a connection - it is the position at now() minus
         that age, written only where the saved one is older, and a finished
         one marks watched only where it was written. Without it the position
-        is now's, written over any.
+        is now's, written over any. With session, the player's play session, a
+        position of one that another device took over is not written: 410
+        session_ended, by self, moved. Any other session, one that ran out,
+        was closed or is none of the person's among them, changes nothing.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -848,12 +851,17 @@ paths:
                   type: integer
                   format: int64
                   description: How long before the request the position was played, in milliseconds; below 0 counts as 0
+                session:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+                  description: The play session the position is of
       responses:
         "204":
           description: Saved, or older than the saved position and so not written
         "400":
           description: No body, or no JSON
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "410": { $ref: "#/components/responses/SessionEnded" }
         "503": { $ref: "#/components/responses/AccountBusy" }
         "404":
           description: No such item, or one the viewer's rating cap does not allow
@@ -2527,7 +2535,18 @@ paths:
         before. A play request without a session's pass is served with a
         bearer or a stream token as before, and is counted nowhere: the
         limits hold for apps that open a session. The bearer goes in the
-        Authorization header alone.
+        Authorization header alone. With from, on a server that says
+        features.device_moves, the session opens to take another of the
+        person's over, without one stream more: the two count as one while the
+        one of from is alive. It is so where from is a session of the kind play
+        of theirs that is alive, on another device id, of the same itemId and
+        extraId and does not wait to take one over itself; the answer's from
+        is it, and null for anything else, as for a session there is none of,
+        and the session then counts as any other. A session that waits ends by
+        itself 20 seconds after its opening (410, by timeout) where it was not
+        taken over (.../take) and the one of from has not ended before that
+        moment. One session waits for another at a time: a later opening with
+        the same from ends the one before, by self.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -2545,7 +2564,8 @@ paths:
         "400":
           description: >-
             "bad json", more than 4 KB, or a line that says which field is not
-            what the route takes, as plain text
+            what the route takes, a from with zap or download among them, as
+            plain text
           content:
             text/plain:
               schema: { type: string, example: "kind is play, zap or download" }
@@ -2624,7 +2644,8 @@ paths:
         length, tracks and part of the one before are gone, unless the beat
         says them. A download's
         session keeps the title it was opened for, whichever a beat names. A
-        beat that comes after the end changes nothing.
+        beat that comes after the end changes nothing; its 410 says moved
+        where another device took the stream over.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/PlaySessionID"
@@ -2653,13 +2674,103 @@ paths:
           content:
             text/plain:
               schema: { type: string, example: account busy }
+  /v1/play/sessions/{sessionId}/take:
+    post:
+      summary: A session takes over the stream it was opened to take
+      description: >-
+        sessionId is the session to take over, the body's session the caller's
+        own, opened with from; a client calls it where the opening answered a
+        from, once its player has the title. The server asks the device of
+        sessionId to hand over (the event ask with do handover), where it is
+        connected and said at its connection that it can, and waits for its
+        answer for 2 seconds from this request's arrival at most. It then ends
+        that session, marked moved, and answers where the new one goes on: the
+        position and state the device handed over, else the position it saved
+        since the take, else its last beat's counted on. The ended session's
+        beat, its play requests with its pass and a place it saves with its
+        session answer 410 session_ended, by self, with moved true. A repeat
+        is answered the same and asks nothing anew. A caller that goes away in
+        the middle does not stop it: the same request then says what came of
+        it. The bearer goes in the Authorization header alone.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PlaySessionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session]
+              properties:
+                session: { type: string, pattern: "^[0-9a-f]{32}$", description: "The caller's own session, opened with from naming sessionId" }
+      responses:
+        "200":
+          description: The new session goes on from here
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [positionSec, state]
+                properties:
+                  positionSec: { type: integer, nullable: true, description: "null where nothing says one: the player starts where the person's place is" }
+                  state: { type: string, enum: [playing, paused] }
+        "400":
+          description: '"bad json", more than 4 KB, or no session, as plain text'
+          content:
+            text/plain:
+              schema: { type: string, example: bad json }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: >-
+            devices_off, as /v1/me/devices/connect has it. A 404 without this
+            code is of a server from before the take
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+        "409":
+          description: >-
+            not_waiting, the caller's session does not wait to take sessionId
+            over, or sessionId is none of the person's: the caller keeps its
+            session. other_title, the device of sessionId plays another title
+            by now: it goes on, and the caller's session has ended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayTakeRefusal" }
+        "410":
+          description: >-
+            session_ended, the caller's session has ended, or is none of
+            theirs: it waited longer than 20 seconds, was closed or stopped. A
+            player that goes on opens a new one
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaySessionEnded" }
+        "500":
+          description: '"database error", as plain text: send it again'
+          content:
+            text/plain:
+              schema: { type: string, example: database error }
+        "503":
+          description: >-
+            devices_not_now, the server does not hear of the other instances
+            just now; or, as plain text, "account busy" or a server without a
+            database. With Retry-After
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicesRefusal" }
+            text/plain:
+              schema: { type: string, example: account busy }
   /v1/play/sessions/{sessionId}:
     delete:
       summary: Ends one of the person's own play sessions
       description: >-
         The player's own as it leaves, or another of the person's. Its pass
         plays nothing from the next request on, on every replica. The first
-        end stays: a session that ended already keeps by whom.
+        end stays: a session that ended already keeps by whom. A session that
+        waits to take this one over lives on; an admin's stop
+        (/v1/admin/streams) ends it too.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/PlaySessionID"
@@ -3525,8 +3636,11 @@ components:
       description: >-
         session_ended, the request's play session was closed or stopped, or
         ran out: the pass plays nothing more, and a player that goes on opens
-        a new session. Only a beat, or a request with a session's pass, is
-        answered this; a request with a bearer or a stream token never.
+        a new session. With moved true another device took the stream over,
+        and the player does not go on. Only a beat, a request with a session's
+        pass, or a saved position that names a session another device took
+        over, is answered this; a request with a bearer or a stream token
+        never.
       headers:
         Cache-Control: { schema: { type: string, example: no-store } }
       content:
@@ -3698,7 +3812,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched, devices]
+          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched, devices, device_moves]
           properties:
             browse_filters:
               type: boolean
@@ -3780,6 +3894,14 @@ components:
                 sign-in, once a message it sent itself through the database
                 has arrived, a moment after its start. False or missing, a client connects no device, and sends no beat with
                 the state loading or the fields after height.
+            device_moves:
+              type: boolean
+              description: >-
+                A device of a person takes over the stream that plays on
+                another one (from at POST /v1/play/sessions, and
+                .../{sessionId}/take). True where devices is. False or
+                missing, a client offers no move, and sends no from, no handover
+                in can and no session with a saved position or a start.
     Notice:
       type: object
       required: [id, addon, addonTitle, title, body, link, itemId, open, createdAt, readAt]
@@ -4641,10 +4763,12 @@ components:
             name: { type: string, description: "As a person knows the device; at most 128 characters are kept" }
             kind: { type: string, enum: [tv, phone, tablet, computer] }
         client: { type: string, description: "The app and its version; at most 128 characters are kept" }
+        from: { type: string, nullable: true, pattern: "^[0-9a-f]{32}$", description: "With kind play alone: the person's session on another device that this one takes over, as the list of devices names it (playing.session)" }
     PlaySession:
       type: object
       required: [id, stream, expiresAt, beatSeconds, maxHeight]
       properties:
+        from: { type: string, nullable: true, pattern: "^[0-9a-f]{32}$", description: "Where the opening named a from: the session this one waits to take over, or null where it counts as any other. Left out where the opening named none, and by a server from before the moves" }
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
         stream: { type: string, maxLength: 3428, description: "The session's pass, for ?stream= on every play address; a download's for its own title's alone" }
         expiresAt: { type: string, format: date-time, description: "When the session and its pass run out at the latest, 6 hours after the opening" }
@@ -4764,8 +4888,11 @@ components:
         shown: { type: boolean, default: true, description: "The device's switch, Show on my other devices" }
         can:
           type: array
-          items: { type: string, enum: [play, pause, back, forward, next, previous, stop, seek, skip, audio, subtitles, volume, start] }
-          description: The asks the app can do. One the server does not know is left out
+          items: { type: string, enum: [play, pause, back, forward, next, previous, stop, seek, skip, audio, subtitles, volume, start, handover] }
+          description: >-
+            The asks the app can do. One the server does not know is left out.
+            handover, that another device may take its stream over, is the
+            server's own to ask: other devices are not told of it
     Device:
       type: object
       required: [ref, name, kind, connected, can, playing]
@@ -4814,7 +4941,8 @@ components:
         forward, next, previous and stop take nothing; seek takes positionSec;
         skip part; audio and subtitles track; volume level or muted, one of
         the two; start itemId, and as wanted extraId, positionSec, audio,
-        subtitle and paused
+        subtitle, paused and, on a server that says features.device_moves,
+        session
       properties:
         do: { type: string, enum: [play, pause, back, forward, next, previous, stop, seek, skip, audio, subtitles, volume, start] }
         by: { type: string, description: "The ref of the device that asks, its own of hello. The asked device is told its name, and it has the limit of asks for itself; left out, or no device of the account that is there, nobody is named, and the account's asks without a name are counted together" }
@@ -4828,10 +4956,17 @@ components:
         audio: { type: string, nullable: true }
         subtitle: { type: string, nullable: true }
         paused: { type: boolean, nullable: true }
+        session: { type: string, nullable: true, pattern: "^[0-9a-f]{32}$", description: "With start: the session the asking device plays the title in, which the one asked names as from at its opening, to take it over" }
     DeviceAsked:
       type: object
       required: [id, from, until, do]
-      description: The data of the event ask. Beside these, the values of the ask as they were sent (DeviceAsk)
+      description: >-
+        The data of the event ask. Beside these, the values of the ask as they
+        were sent (DeviceAsk). With do handover, which the server alone asks,
+        of a device that said it can: itemId and extraId, the title the take
+        goes on with. The device stops, gives up its player and answers with
+        done, its state and its positionSec; done false says it can't just now,
+        and the stream is taken over all the same
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$", description: "Names the ask in its answer" }
         from: { type: string, nullable: true, example: Alex's phone, description: "The name of the device that asks; null where that is not known, and for one that is left out" }
@@ -4859,6 +4994,14 @@ components:
         error: { type: string, enum: [session_ended] }
         by: { type: string, enum: [admin, self, timeout] }
         name: { type: string, description: "The admin's name, with by admin, where it is known" }
+        moved: { type: boolean, description: "True, with by self, where another of the person's devices took the stream over: the player stops and says where it plays now rather than open anew. Left out otherwise" }
+        detail: { type: string }
+    PlayTakeRefusal:
+      type: object
+      required: [error, detail]
+      description: "ADR-0023, part 4: a code that needs no values"
+      properties:
+        error: { type: string, enum: [not_waiting, other_title] }
         detail: { type: string }
     PlaySessionUnchecked:
       type: object

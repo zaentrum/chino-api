@@ -56,6 +56,12 @@ const (
 // deviceCan are the asks there are (people.md, An ask).
 var deviceCan = []string{"play", "pause", "back", "forward", "next", "previous", "stop", "seek", "skip", "audio", "subtitles", "volume", "start"}
 
+// devicesCanTold is can as the account's other devices are told of it:
+// without handover, which is chino-api's own to ask (14.C13).
+func devicesCanTold(can []string) []string {
+	return slices.DeleteFunc(slices.Clone(can), func(ask string) bool { return ask == store.PlayHandoverAsk })
+}
+
 var (
 	devicesOff = codeAnswer{Error: "devices_off",
 		Detail: "this server does not tell a person's devices of each other (features.devices)"}
@@ -159,7 +165,7 @@ func devicesSeen(signer *auth.Signer, userID, own string, l *devices.List) []dev
 	seen := map[string]*deviceSeen{}
 	add := func(id, name, kind string, connected bool, can []string) *deviceSeen {
 		d := &deviceSeen{at: l.At, deviceTold: deviceTold{Ref: signer.DeviceRef(userID, id), Name: name, Kind: kind,
-			Connected: connected, Can: slices.Clone(can)}}
+			Connected: connected, Can: devicesCanTold(can)}}
 		if d.Can == nil {
 			d.Can = []string{}
 		}
@@ -301,7 +307,7 @@ func connectDevice(hub *devices.Hub, kc *katalog.Client, signer *auth.Signer, ev
 		// An ask of a later app's that this server does not know is none it
 		// will carry.
 		var can []string
-		for _, ask := range deviceCan {
+		for _, ask := range append(slices.Clip(deviceCan), store.PlayHandoverAsk) {
 			if slices.Contains(body.Can, ask) {
 				can = append(can, ask)
 			}

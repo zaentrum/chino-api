@@ -177,8 +177,10 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// asks for a stream, which answers the pass it plays with; its
 			// beat, and its end (play_sessions.go). With the bearer in the
 			// header alone, as the account lock.
-			r.With(bearerInHeader).Post("/play/sessions", postPlaySession(st, kc, signer))
+			r.With(bearerInHeader).Post("/play/sessions", postPlaySession(st, kc, signer, hub))
 			r.With(bearerInHeader).Post("/play/sessions/{sessionId}/beat", postPlayBeat(st))
+			// A second device takes a stream over (moves.go).
+			r.With(bearerInHeader).Post("/play/sessions/{sessionId}/take", takePlaySession(st, hub))
 			r.With(bearerInHeader).Delete("/play/sessions/{sessionId}", deletePlaySession(st))
 
 			// What one of the person's devices asks of another, and the

@@ -99,6 +99,16 @@ var (
 		Help: "Asks of one of a person's devices to another, by outcome.",
 	}, []string{"outcome"})
 
+	// The takes of a stream by another device (14.C13). outcome: handed_over
+	// (the old device said where it was), counted_on (it was taken at what it
+	// had said or saved), ended_before (the old session had ended before the
+	// take), other_title, or refused (the new session does not wait, or has
+	// ended). A repeat of a take counts as none.
+	PlayTakes = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "chino_api_play_takes_total",
+		Help: "Takes of a stream by another device of the person's, by outcome.",
+	}, []string{"outcome"})
+
 	HTTPDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "chino_api_http_request_duration_seconds",
 		Help:    "End-to-end HTTP request latency.",

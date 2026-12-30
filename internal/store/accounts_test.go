@@ -31,9 +31,12 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 		"likes":         {"item_id", "liked_at", "user_id"},
 		"own_deletions": {"begun_at", "deletion", "try_after", "user_id"},
 		// ended_by_name is a name, of whoever stopped a play: no id.
+		// waits_for and moved_to are ids of sessions (14.C13): no id of an
+		// account.
 		"play_sessions": {"client", "device_id", "device_kind", "device_name", "device_shown", "ended_at", "ended_by", "ended_by_name",
-			"expires_at", "extra_id", "height", "id", "item_id", "kind", "last_beat_at", "max_height", "position_at", "position_sec",
-			"said", "started_at", "state", "user_id", "user_name"},
+			"expires_at", "extra_id", "height", "id", "item_id", "kind", "last_beat_at", "max_height", "moved_to", "position_at",
+			"position_sec", "said", "started_at", "state", "take_at", "take_first_at", "took_at", "took_position", "took_state",
+			"user_id", "user_name", "waits_for", "waits_until"},
 		"playback_progress": {"duration_sec", "item_id", "position_sec", "updated_at", "user_id"},
 		"viewings":          {"id", "item_id", "user_id", "watched_at"},
 		"watched_history":   {"item_id", "show_asked", "show_asked_at", "user_id", "watched_at"},

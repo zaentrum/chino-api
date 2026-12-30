@@ -194,7 +194,7 @@ func (h *Hub) deliver(ctx context.Context, a *account, asks []store.DeviceMessag
 			continue
 		}
 		var to *Conn
-		event := map[string]any{"id": m.Q, "from": nil, "until": until.UnixMilli()}
+		var from any
 		h.mu.Lock()
 		for c := range a.conns {
 			if c.ID == m.To {
@@ -208,7 +208,7 @@ func (h *Hub) deliver(ctx context.Context, a *account, asks []store.DeviceMessag
 		if a.last != nil && m.From != "" {
 			for _, d := range a.last.Here {
 				if d.Conn == m.From {
-					event["from"] = d.Name
+					from = d.Name
 				}
 			}
 		}
@@ -217,9 +217,12 @@ func (h *Hub) deliver(ctx context.Context, a *account, asks []store.DeviceMessag
 			h.gone(ctx, m)
 			continue
 		}
+		// The server's own go in last: nothing an ask carries takes their place.
+		event := map[string]any{}
 		for name, v := range values {
 			event[name] = v
 		}
+		event["id"], event["from"], event["until"] = m.Q, from, until.UnixMilli()
 		to.Send(Event{Name: "ask", Until: until, Data: func() any { return event }})
 	}
 }

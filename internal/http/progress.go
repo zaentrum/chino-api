@@ -29,6 +29,9 @@ type progressBody struct {
 	// newer position another device wrote meanwhile stays. Without it the
 	// position is now's, written as before.
 	PlayedMsAgo *int64 `json:"played_ms_ago,omitempty"`
+	// Session is the play session whose player saves (14.C13); left out by a
+	// player without one, and by apps from before there were moves.
+	Session string `json:"session,omitempty"`
 }
 
 // getProgress returns { position_sec } for the current user + item: the
@@ -68,7 +71,10 @@ func getProgress(s *store.Store) http.HandlerFunc {
 // for a dismiss, which only takes the title off Continue Watching. A
 // position sent with its age (played_ms_ago) is written only where the row
 // is older, and marks watched only what it wrote: a film finished on the TV
-// stays finished when the phone's earlier second comes in later.
+// stays finished when the phone's earlier second comes in later. A position
+// that names its play session is refused with 410 session_ended where another
+// device took that session's stream over (14.C13): nothing is written, so it
+// does not undo where the new device is.
 func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
@@ -90,9 +96,21 @@ func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 		}
 		ids := fileOf(r, s, kc, userID, itemID)
 		finished := !body.Dismiss && store.Finished(body.PositionSec, body.DurationSec)
+		// A session that is none's id names none, which refuses nothing.
+		session := ""
+		if auth.PlaySessionID(body.Session) {
+			session = body.Session
+		}
+		refused := func(err error) {
+			if errors.Is(err, store.ErrPlayMoved) {
+				auth.WriteSessionMoved(w)
+				return
+			}
+			storeFailed(w, r, err)
+		}
 		if body.PlayedMsAgo == nil {
-			if err := s.SaveProgress(r.Context(), userID, ids, body.PositionSec, body.DurationSec); err != nil {
-				storeFailed(w, r, err)
+			if err := s.SaveProgressFrom(r.Context(), userID, session, ids, body.PositionSec, body.DurationSec); err != nil {
+				refused(err)
 				return
 			}
 			if finished {
@@ -104,9 +122,9 @@ func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 		} else {
 			// An age below zero (a clock set back since) is now's.
 			ago := time.Duration(max(*body.PlayedMsAgo, 0)) * time.Millisecond
-			won, err := s.SaveProgressPlayed(r.Context(), userID, ids, body.PositionSec, body.DurationSec, ago)
+			won, err := s.SaveProgressPlayedFrom(r.Context(), userID, session, ids, body.PositionSec, body.DurationSec, ago)
 			if err != nil {
-				storeFailed(w, r, err)
+				refused(err)
 				return
 			}
 			if finished && len(won) > 0 {

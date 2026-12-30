@@ -268,7 +268,8 @@ func (s *Store) AccountDevices(ctx context.Context, userID string) (here []Devic
 		   COALESCE(extract(epoch FROM d.closed_at + interval '`+graceSecs+` seconds' - now()), 0)::float8,
 		   s.id, s.item_id, s.extra_id, s.device_id, s.device_name, s.device_kind, s.state, s.position_sec, s.position_at,
 		   COALESCE(extract(epoch FROM now() - s.position_at), 0)::float8, s.said, s.started_at, s.device_shown,
-		   COALESCE(extract(epoch FROM LEAST(s.expires_at, s.last_beat_at + interval '`+aliveSecs+` seconds') - now()), 0)::float8
+		   COALESCE(extract(epoch FROM LEAST(s.expires_at, s.last_beat_at + interval '`+aliveSecs+` seconds',
+		     CASE WHEN `+playPending(`s`)+` AND `+playOutlived(`s`)+` THEN s.waits_until END) - now()), 0)::float8
 		 FROM (SELECT * FROM devices WHERE user_id = $1 AND `+deviceHere+`) d
 		 FULL JOIN (SELECT * FROM play_sessions WHERE user_id = $1 AND kind = '`+PlayKindPlay+`' AND `+playAlive+`) s
 		   ON s.device_id = d.device_id`, userID)

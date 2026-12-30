@@ -84,7 +84,9 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 			// asks of another (people.md, A person's own devices), and takes
 			// what a beat says for that; true once a message it sent itself
 			// through the database has arrived. An older server has no such
-			// field.
+			// field. device_moves: a second device of a person takes a stream
+			// over (14.C13: from at the opening, take, session in a saved
+			// place); true where devices is.
 			"features": map[string]bool{
 				"browse_filters":       browseFilters != nil && browseFilters(),
 				"most_watched":         keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
@@ -97,6 +99,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 				"playback_settings":    keepsSettings && cfg.OIDCEnabled,
 				"extensions":           cfg.ExtensionsEnabled,
 				"devices":              devices != nil && devices(),
+				"device_moves":         devices != nil && devices(),
 			},
 		}
 		// The redirect URIs registered for the phone app's client (3.C21): an

@@ -96,6 +96,7 @@ var (
 	askExtra   = askIs(extraID.MatchString)
 	askPart    = askIs(playPart)
 	askLevel   = askIs(func(n int) bool { return n >= 0 && n <= 100 })
+	askSession = askIs(auth.PlaySessionID)
 )
 
 // asks is the closed list: what each takes, and which of it has to be there.
@@ -111,13 +112,16 @@ var asks = map[string]struct {
 	// One of the two (readAsk).
 	"volume": {takes: map[string]askValue{"level": askLevel, "muted": askBool}},
 	"start": {takes: map[string]askValue{"itemId": askTitle, "extraId": orNull(askExtra), "positionSec": orNull(askSeconds),
-		"audio": orNull(askTrack), "subtitle": orNull(askTrack), "paused": orNull(askBool)}, needs: []string{"itemId"}},
+		"audio": orNull(askTrack), "subtitle": orNull(askTrack), "paused": orNull(askBool),
+		// The session to take over (14.C13).
+		"session": orNull(askSession)}, needs: []string{"itemId"}},
 }
 
 // readAsk is the ask body holds: what it asks for, its values as they go to
 // the device, and by, the ref of the device that asks, "" where the body does
-// not say. False for anything that is not on the list; a start that takes a
-// session over (from) is not on it yet (14.C13).
+// not say. False for anything that is not on the list, handover among it,
+// which is chino-api's own. A start may name a session to take over
+// (session, 14.C13).
 func readAsk(body map[string]json.RawMessage) (do, by string, values map[string]any, ok bool) {
 	if raw, is := body["by"]; is && json.Unmarshal(raw, &by) != nil {
 		return "", "", nil, false

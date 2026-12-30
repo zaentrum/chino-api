@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/zaentrum/chino-api/internal/auth"
+	"github.com/zaentrum/chino-api/internal/devices"
 	"github.com/zaentrum/chino-api/internal/katalog"
 	"github.com/zaentrum/chino-api/internal/store"
 )
@@ -87,6 +88,7 @@ const (
 	errPlayKind     = "kind is play, zap or download"
 	errPlayDevice   = "device is id (32 hex digits, or those and /cast), name, and kind: tv, phone, tablet or computer"
 	errPlayTitle    = "itemId and extraId are ids of the catalog's"
+	errPlayFrom     = "from is for a session of the kind play"
 	errPlayBeat     = "state is playing, paused or loading; positionSec, height and durationSec are whole numbers from 0 up"
 	errPlaySaid     = "rate is a number over 0 and up to 16; volume a whole number from 0 to 100; audio and subtitle name a track; part is intro, recap or credits"
 	errNoPlayStores = "no database: this server keeps no play sessions"
@@ -103,16 +105,30 @@ type playOpening struct {
 		Kind string `json:"kind"`
 	} `json:"device"`
 	Client string `json:"client"`
+	// From is a session of the bearer's to take over (14.C13); only a player's
+	// opening may name one.
+	From *string `json:"from"`
 }
 
 // playOpened is its answer. maxHeight is null for a person without the
-// right.
+// right. from is there where the opening named one: the session this one waits
+// to take over, or null where it waits for none.
 type playOpened struct {
-	ID          string `json:"id"`
-	Stream      string `json:"stream"`
-	ExpiresAt   string `json:"expiresAt"`
-	BeatSeconds int    `json:"beatSeconds"`
-	MaxHeight   *int   `json:"maxHeight"`
+	ID          string   `json:"id"`
+	Stream      string   `json:"stream"`
+	ExpiresAt   string   `json:"expiresAt"`
+	BeatSeconds int      `json:"beatSeconds"`
+	MaxHeight   *int     `json:"maxHeight"`
+	From        **string `json:"from,omitempty"`
+}
+
+// writeEnd answers 410 session_ended for end.
+func writeEnd(w http.ResponseWriter, end *store.PlayEnd) {
+	if end.Moved {
+		auth.WriteSessionMoved(w)
+		return
+	}
+	auth.WriteSessionEnded(w, end.By, end.Name)
 }
 
 // playBeat is the body of POST /api/v1/play/sessions/{sessionId}/beat. A field left
@@ -233,7 +249,8 @@ func playIDs(item string, extra *string) bool {
 }
 
 // postPlaySession -> POST /api/v1/play/sessions. In this order: 400 for a
-// body it does not take; 503 without a database; 404 title_not_found for a
+// body it does not take, from with a kind other than play among it; 503
+// without a database; 404 title_not_found for a
 // title there is not or the person may not see, asked of the catalog with
 // their bearer; 403 downloads_off for a download of a person whose downloads
 // are switched off; 409 episode_covered for a download of an episode whose
@@ -251,7 +268,11 @@ func playIDs(item string, extra *string) bool {
 // before the limit is asked, and nothing is kept of it. It is no 503 with a
 // Retry-After: what an app sends again arrives as the newest. A client that
 // has gone ends r's context, and nothing is written for it.
-func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) http.HandlerFunc {
+//
+// A player's opening with from waits to take that session over
+// (store.OpenPlaySessionFrom), where devices are told of each other here, as
+// a take needs that; the answer names it in from, else from is null.
+func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer, hub *devices.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// First of all: what orders the openings of one device.
 		arrived := time.Now()
@@ -276,6 +297,14 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 		case !playIDs(body.ItemID, body.ExtraID):
 			http.Error(w, errPlayTitle, http.StatusBadRequest)
 			return
+		case body.From != nil && body.Kind != store.PlayKindPlay:
+			http.Error(w, errPlayFrom, http.StatusBadRequest)
+			return
+		}
+		// A from that is no session's id names nothing.
+		from := ""
+		if body.From != nil && auth.PlaySessionID(*body.From) && hub.Proven() {
+			from = *body.From
 		}
 		if st == nil {
 			http.Error(w, errNoPlayStores, http.StatusServiceUnavailable)
@@ -313,7 +342,8 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 		if _, err := mint(strings.Repeat("0", 32), time.Now()); passRefused(w, r, userID, err) {
 			return
 		}
-		id, expires, err := st.OpenPlaySession(r.Context(), userID, store.PlayOpening{
+		opened, err := st.OpenPlaySessionFrom(r.Context(), userID, store.PlayOpening{
+			From:       from,
 			Arrived:    arrived,
 			Name:       playText(auth.NameFromContext(r.Context())),
 			Kind:       body.Kind,
@@ -339,17 +369,25 @@ func postPlaySession(st *store.Store, kc *katalog.Client, signer *auth.Signer) h
 			storeFailed(w, r, err)
 			return
 		}
-		pass, err := mint(id, expires)
+		pass, err := mint(opened.ID, opened.Expires)
 		if passRefused(w, r, userID, err) {
 			return
 		}
-		writeJSON(w, http.StatusCreated, playOpened{
-			ID:          id,
+		out := playOpened{
+			ID:          opened.ID,
 			Stream:      pass,
-			ExpiresAt:   expires.UTC().Format(time.RFC3339),
+			ExpiresAt:   opened.Expires.UTC().Format(time.RFC3339),
 			BeatSeconds: int(store.PlayBeatEvery / time.Second),
 			MaxHeight:   rights.MaxHeight,
-		})
+		}
+		if body.From != nil {
+			var waitsFor *string
+			if opened.From != "" {
+				waitsFor = &opened.From
+			}
+			out.From = &waitsFor
+		}
+		writeJSON(w, http.StatusCreated, out)
 	}
 }
 
@@ -411,7 +449,7 @@ func postPlayBeat(st *store.Store) http.HandlerFunc {
 			return
 		}
 		if end != nil {
-			auth.WriteSessionEnded(w, end.By, end.Name)
+			writeEnd(w, end)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -550,7 +588,7 @@ func playGate(st *store.Store) func(http.Handler) http.Handler {
 				return
 			}
 			if end != nil {
-				auth.WriteSessionEnded(w, end.By, end.Name)
+				writeEnd(w, end)
 				return
 			}
 			next.ServeHTTP(w, r)

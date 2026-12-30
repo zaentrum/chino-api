@@ -923,6 +923,26 @@ func lockRows(ctx context.Context, tx pgx.Tx, userID string, itemIDs []string) e
 // mark of the same play moves along with the position (markGoesOn).
 // ErrAccountDeleted once the account's deletion has begun (asAccount).
 func (s *Store) SaveProgress(ctx context.Context, userID string, itemIDs []string, positionSec, durationSec int) error {
+	return s.SaveProgressFrom(ctx, userID, "", itemIDs, positionSec, durationSec)
+}
+
+// ErrPlayMoved refuses a position of a session whose stream another device
+// has taken over (14.C13): it would undo where that one is.
+var ErrPlayMoved = errors.New("the session was moved to another device")
+
+// namedSession reads the play session a saved position names, the parameter
+// session of the statement, of the user $1, and holds its row: a take that is
+// writing it is waited for, and one that comes waits for the position to be
+// written. So the statement that writes the position is the one that refuses
+// it. A session that was not moved, and one there is none of, refuse nothing.
+func namedSession(session string) (with, unless string) {
+	return `named AS (SELECT moved_to FROM play_sessions WHERE id = ` + session + ` AND user_id = $1 FOR SHARE),
+			 `, ` WHERE NOT EXISTS (SELECT 1 FROM named WHERE moved_to IS NOT NULL)`
+}
+
+// SaveProgressFrom is SaveProgress of a position of the play session session,
+// "" for none: ErrPlayMoved, and nothing written, where that was moved.
+func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, itemIDs []string, positionSec, durationSec int) error {
 	itemIDs = distinct(itemIDs)
 	if s == nil || s.p == nil || userID == "" || len(itemIDs) == 0 {
 		return nil
@@ -930,25 +950,35 @@ func (s *Store) SaveProgress(ctx context.Context, userID string, itemIDs []strin
 	if positionSec < 0 {
 		positionSec = 0
 	}
-	return s.asAccount(ctx, userID, func(tx pgx.Tx) error {
+	args := []any{userID, itemIDs, positionSec, durationSec}
+	with, unless, answer := "", "", "false"
+	if session != "" {
+		with, unless = namedSession("$5")
+		answer = `EXISTS (SELECT 1 FROM named WHERE moved_to IS NOT NULL)`
+		args = append(args, session)
+	}
+	var moved bool
+	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
 		if err := lockRows(ctx, tx, userID, itemIDs); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx,
-			`WITH saved AS (
+		return tx.QueryRow(ctx,
+			`WITH `+with+`saved AS (
 			   INSERT INTO playback_progress AS p
 			     (user_id, item_id, position_sec, duration_sec, updated_at)
-			   SELECT $1, id, $3, $4, now() FROM unnest($2::text[]) AS t(id)
+			   SELECT $1, id, $3, $4, now() FROM unnest($2::text[]) AS t(id)`+unless+`
 			   ON CONFLICT (user_id, item_id) DO UPDATE
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
 			         updated_at   = now()
 			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`
-			 SELECT 1`,
-			userID, itemIDs, positionSec, durationSec)
-		return err
+			 SELECT `+answer, args...).Scan(&moved)
 	})
+	if err == nil && moved {
+		err = ErrPlayMoved
+	}
+	return err
 }
 
 // SaveProgressPlayed is SaveProgress for a position played ago before now -
@@ -959,6 +989,13 @@ func (s *Store) SaveProgress(ctx context.Context, userID string, itemIDs []strin
 // won. A watched mark of the same play moves along, to the position's time,
 // only where the write won (markGoesOn).
 func (s *Store) SaveProgressPlayed(ctx context.Context, userID string, itemIDs []string, positionSec, durationSec int, ago time.Duration) ([]string, error) {
+	return s.SaveProgressPlayedFrom(ctx, userID, "", itemIDs, positionSec, durationSec, ago)
+}
+
+// SaveProgressPlayedFrom is SaveProgressPlayed of a position of the play
+// session session, "" for none: ErrPlayMoved, and nothing written, where that
+// was moved.
+func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session string, itemIDs []string, positionSec, durationSec int, ago time.Duration) ([]string, error) {
 	itemIDs = distinct(itemIDs)
 	if s == nil || s.p == nil || userID == "" || len(itemIDs) == 0 {
 		return nil, nil
@@ -966,16 +1003,24 @@ func (s *Store) SaveProgressPlayed(ctx context.Context, userID string, itemIDs [
 	if positionSec < 0 {
 		positionSec = 0
 	}
+	args := []any{userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds()}
+	with, unless, answer := "", "", "false"
+	if session != "" {
+		with, unless = namedSession("$6")
+		answer = `EXISTS (SELECT 1 FROM named WHERE moved_to IS NOT NULL)`
+		args = append(args, session)
+	}
 	var won []string
+	var moved bool
 	err := s.asAccount(ctx, userID, func(tx pgx.Tx) error {
 		if err := lockRows(ctx, tx, userID, itemIDs); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx,
-			`WITH saved AS (
+		return tx.QueryRow(ctx,
+			`WITH `+with+`saved AS (
 			   INSERT INTO playback_progress AS p
 			     (user_id, item_id, position_sec, duration_sec, updated_at)
-			   SELECT $1, id, $3, $4, now() - ($5::double precision * interval '1 millisecond') FROM unnest($2::text[]) AS t(id)
+			   SELECT $1, id, $3, $4, now() - ($5::double precision * interval '1 millisecond') FROM unnest($2::text[]) AS t(id)`+unless+`
 			   ON CONFLICT (user_id, item_id) DO UPDATE
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
@@ -983,14 +1028,11 @@ func (s *Store) SaveProgressPlayed(ctx context.Context, userID string, itemIDs [
 			     WHERE p.updated_at < EXCLUDED.updated_at
 			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`
-			 SELECT item_id FROM saved`,
-			userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds())
-		if err != nil {
-			return err
-		}
-		won, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
+			 SELECT ARRAY(SELECT item_id::text FROM saved), `+answer, args...).Scan(&won, &moved)
 	})
+	if err == nil && moved {
+		err = ErrPlayMoved
+	}
 	if err != nil {
 		return nil, err
 	}
