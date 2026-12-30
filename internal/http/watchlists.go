@@ -184,6 +184,41 @@ func namedListError(w http.ResponseWriter, r *http.Request, err error, name stri
 	return listError(w, r, err)
 }
 
+// shownOf is which of ids, titles on the viewer's lists, a list shows: not one
+// katalog-api serves no title of, and for a limited viewer none its limits do
+// not allow. A title katalog-api cannot say this of is shown. kinds is
+// katalog-api's type of each, for a limited viewer only withKinds. False once it
+// has answered: 502 where katalog-api cannot say what a limited viewer may be
+// served or, withKinds, the kind of any of them.
+func shownOf(w http.ResponseWriter, r *http.Request, g gate, kc *katalog.Client, ids []string,
+	withKinds bool) (shown map[string]bool, kinds map[string]string, ok bool) {
+	allowed, err := g.visibleIDs(r.Context(), ids)
+	if err != nil {
+		catalogUnavailable(w, r, err)
+		return nil, nil, false
+	}
+	// katalog-api's type of each title, "" for an id it serves no title of:
+	// asked once for all of them, and kept (katalog.Client.Kinds). A limited
+	// viewer's ids of no title are left out already.
+	switch {
+	case withKinds:
+		if kinds, ok = kindsOf(w, r, kc, allowed); !ok {
+			return nil, nil, false
+		}
+	case !auth.LimitsFromContext(r.Context()).Limited():
+		// Where katalog-api says nothing, every title is counted.
+		if kinds, err = kc.Kinds(r.Context(), bearerFrom(r), allowed); err != nil {
+			logFailure(r, "katalog-api", "which of the lists' titles it holds", err)
+		}
+	}
+	shown = make(map[string]bool, len(allowed))
+	for _, id := range allowed {
+		typ, said := kinds[id]
+		shown[id] = !said || typ != ""
+	}
+	return shown, kinds, true
+}
+
 // listWatchlists -> GET /me/watchlists. Default list first, then others
 // by createdAt asc (ordering enforced in the store query). itemCount counts
 // the titles the list shows: not one katalog-api serves no title of (its row
@@ -206,7 +241,6 @@ func listWatchlists(st *store.Store, g gate, kc *katalog.Client) http.HandlerFun
 			storeFailed(w, r, err)
 			return
 		}
-		limited := auth.LimitsFromContext(r.Context()).Limited()
 		withCounts := includes(r, "counts")
 		// Every list's titles, from one read, so that a list's count and its
 		// counts by kind are of the same titles.
@@ -219,33 +253,13 @@ func listWatchlists(st *store.Store, g gate, kc *katalog.Client) http.HandlerFun
 		for _, row := range rows {
 			all = append(all, held[row.ID]...)
 		}
-		allowed, err := g.visibleIDs(r.Context(), all)
-		if err != nil {
-			catalogUnavailable(w, r, err)
+		shown, kinds, ok := shownOf(w, r, g, kc, all, withCounts)
+		if !ok {
 			return
 		}
-		// katalog-api's type of each title, "" for an id it serves no title
-		// of: asked once for all the lists, and kept (katalog.Client.Kinds).
-		// A limited viewer's ids of no title are left out already.
-		var kinds map[string]string
 		var counts map[string]*kindCounts
-		switch {
-		case withCounts:
-			var ok bool
-			if kinds, ok = kindsOf(w, r, kc, allowed); !ok {
-				return
-			}
+		if withCounts {
 			counts = make(map[string]*kindCounts, len(rows))
-		case !limited:
-			// Where katalog-api says nothing, every title is counted.
-			if kinds, err = kc.Kinds(r.Context(), bearerFrom(r), allowed); err != nil {
-				logFailure(r, "katalog-api", "which of the lists' titles it holds", err)
-			}
-		}
-		shown := make(map[string]bool, len(allowed))
-		for _, id := range allowed {
-			typ, said := kinds[id]
-			shown[id] = !said || typ != ""
 		}
 		for i := range rows {
 			c := &kindCounts{}
@@ -303,8 +317,10 @@ func createWatchlist(st *store.Store) http.HandlerFunc {
 }
 
 // renameWatchlist -> PATCH /me/watchlists/{listId} {"name"}. Renaming the
-// default keeps isDefault=true (store leaves the flag alone).
-func renameWatchlist(st *store.Store) http.HandlerFunc {
+// default keeps isDefault=true (store leaves the flag alone). The answer's
+// itemCount is listWatchlists'; it is counted before the rename, so that a 502
+// leaves the name as it was.
+func renameWatchlist(st *store.Store, g gate, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
 		if userID == "" {
@@ -324,9 +340,23 @@ func renameWatchlist(st *store.Store) http.HandlerFunc {
 			http.Error(w, "name must be 1..60 chars", http.StatusBadRequest)
 			return
 		}
+		held, err := st.WatchlistItemsByList(r.Context(), userID)
+		if err != nil {
+			storeFailed(w, r, err)
+			return
+		}
+		shown, _, ok := shownOf(w, r, g, kc, held[listID], false)
+		if !ok {
+			return
+		}
 		row, err := st.RenameWatchlist(r.Context(), userID, listID, name)
 		if namedListError(w, r, err, name) {
 			return
+		}
+		for _, id := range held[listID] {
+			if shown[id] {
+				row.ItemCount++
+			}
 		}
 		writeJSON(w, http.StatusOK, toWatchlistJSON(row))
 	}
