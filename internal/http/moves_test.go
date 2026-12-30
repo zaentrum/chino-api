@@ -429,6 +429,89 @@ func Test14C13TheClockSetBackAndAWaitThatDoesNotBeat(t *testing.T) {
 	}
 }
 
+// A look at a waiting session just past its 20 seconds, while the first step
+// of its take, which began in time, still holds its row: the look waits for
+// that write and answers what it says. The take's write is played by a
+// transaction, its first step's own.
+func Test14C13ALookWhileTheTakeBegins(t *testing.T) {
+	mw := newMoveWorld(t)
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, mw.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	old := mw.playsAt(t, mw.mia, playTV, 100, "playing")
+
+	// held is a waiting session with 100 ms left, its row held by write, and
+	// looked at after that time by the beats and play requests given.
+	held := func(write string, beats, asks int) (openedFrom, []<-chan askAnswer) {
+		t.Helper()
+		n := mw.one.waiting(t, mw.mia, castFilm, playPhone, old.id)
+		mw.later(t, n.id, 19900*time.Millisecond)
+		taking, err := c.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := taking.Exec(ctx, write, n.id); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(400 * time.Millisecond)
+		var out []<-chan askAnswer
+		look := func(in *instance, method, path, body string, header http.Header) {
+			got := make(chan askAnswer, 1)
+			go func() {
+				defer close(got)
+				a := askAnswer{}
+				a.code, a.text = in.ask(t, method, path, header, body)
+				got <- a
+			}()
+			out = append(out, got)
+		}
+		for range beats {
+			look(mw.two, http.MethodPost, playSessionsRoute+"/"+n.id+"/beat", `{"state":"paused"}`, mw.mia)
+		}
+		for range asks {
+			look(mw.one, http.MethodGet, "/api/v1/items/"+castFilm+"/play/master.m3u8?stream="+n.pass, "", nil)
+		}
+		select {
+		case a := <-out[0]:
+			t.Errorf("%s: a look did not wait for the row: %d %q", write, a.code, a.text)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := taking.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return n, out
+	}
+
+	// The take gives it more time: alive, to every one of them.
+	_, out := held(`UPDATE play_sessions SET waits_until = waits_until + interval '10 seconds' WHERE id = $1`, 6, 3)
+	for i, got := range out {
+		want := http.StatusNoContent
+		if i >= 6 {
+			want = http.StatusOK
+		}
+		if a := <-got; a.code != want {
+			t.Errorf("a look while the take began: %d %q, want %d", a.code, a.text, want)
+		}
+	}
+	// What the holder writes is what they are answered.
+	_, out = held(`UPDATE play_sessions SET ended_at = now(), ended_by = 'admin', ended_by_name = 'Alex' WHERE id = $1`, 1, 1)
+	for _, got := range out {
+		if a := <-got; a.code != http.StatusGone || !strings.Contains(a.text, `"by":"admin"`) || !strings.Contains(a.text, `"name":"Alex"`) {
+			t.Errorf("an end written while they waited: %d %q, want 410 by admin", a.code, a.text)
+		}
+	}
+	// A holder that changes nothing: its time ran out.
+	_, out = held(`SELECT 1 FROM play_sessions WHERE id = $1 FOR UPDATE`, 1, 1)
+	for _, got := range out {
+		if a := <-got; a.code != http.StatusGone || !strings.Contains(a.text, `"by":"timeout"`) {
+			t.Errorf("a row held and left as it was: %d %q, want 410 by timeout", a.code, a.text)
+		}
+	}
+}
+
 // A session that waits has run out at the end of its 20 seconds, unless the
 // one it waits for had ended before. The same for every look, at another
 // instance and at one started anew.

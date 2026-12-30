@@ -513,28 +513,38 @@ func (s *Store) BeatPlaySession(ctx context.Context, userID, id string, b PlayBe
 		if said == nil {
 			said = map[string]any{}
 		}
-		// One statement, the other devices told in it.
-		tag, err := tx.Exec(ctx,
-			`WITH beat AS (UPDATE play_sessions SET last_beat_at = now(),
-			   state = COALESCE($3, state),
-			   item_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN item_id ELSE $4 END,
-			   extra_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN extra_id ELSE $5 END,
-			   position_sec = CASE WHEN $6::int IS NOT NULL THEN $6::int WHEN `+playChanged+` THEN NULL ELSE position_sec END,
-			   position_at = CASE WHEN $6::int IS NOT NULL THEN now() WHEN `+playChanged+` THEN NULL ELSE position_at END,
-			   said = CASE WHEN `+playChanged+` THEN said - ARRAY['durationSec', 'audio', 'subtitle', 'part'] ELSE said END || $8::jsonb,
-			   height = COALESCE($7, height),
-			   waits_until = CASE WHEN waits_until > now() + `+waitFor+` THEN now() + `+waitFor+` ELSE waits_until END
-			 WHERE id = $1 AND user_id = $2 AND `+playAlive+`
-			 RETURNING user_id, kind)
-			 SELECT CASE WHEN kind = '`+PlayKindPlay+`' THEN `+tellAccount(`user_id`)+`::text END FROM beat`,
-			id, userID, b.State, b.ItemID, b.ExtraID, b.PositionSec, b.Height, said)
-		if err != nil || tag.RowsAffected() == 1 {
+		// One statement, the other devices told in it. false where it found
+		// no session alive.
+		beat := func() (bool, error) {
+			tag, err := tx.Exec(ctx,
+				`WITH beat AS (UPDATE play_sessions SET last_beat_at = now(),
+				   state = COALESCE($3, state),
+				   item_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN item_id ELSE $4 END,
+				   extra_id = CASE WHEN $4::text IS NULL OR kind = '`+PlayKindDownload+`' THEN extra_id ELSE $5 END,
+				   position_sec = CASE WHEN $6::int IS NOT NULL THEN $6::int WHEN `+playChanged+` THEN NULL ELSE position_sec END,
+				   position_at = CASE WHEN $6::int IS NOT NULL THEN now() WHEN `+playChanged+` THEN NULL ELSE position_at END,
+				   said = CASE WHEN `+playChanged+` THEN said - ARRAY['durationSec', 'audio', 'subtitle', 'part'] ELSE said END || $8::jsonb,
+				   height = COALESCE($7, height),
+				   waits_until = CASE WHEN waits_until > now() + `+waitFor+` THEN now() + `+waitFor+` ELSE waits_until END
+				 WHERE id = $1 AND user_id = $2 AND `+playAlive+`
+				 RETURNING user_id, kind)
+				 SELECT CASE WHEN kind = '`+PlayKindPlay+`' THEN `+tellAccount(`user_id`)+`::text END FROM beat`,
+				id, userID, b.State, b.ItemID, b.ExtraID, b.PositionSec, b.Height, said)
+			return err == nil && tag.RowsAffected() == 1, err
+		}
+		if beaten, err := beat(); beaten || err != nil {
 			return err
 		}
-		end, err = playEndOf(ctx, tx, userID, id)
-		if err == nil && end == nil {
-			// Alive to the second look and not to the first: the clock was
-			// set back between them. It was not alive when the beat came.
+		var err error
+		if end, err = playEndOf(ctx, tx, userID, id); err != nil || end != nil {
+			return err
+		}
+		// Alive to the second look and not to the first: what kept the row
+		// has written, as a take that began in time does, and the beat goes
+		// again. Where that one finds nothing alive either, the clock was set
+		// back between the two: it was not alive when the beat came.
+		beaten, err := beat()
+		if err == nil && !beaten {
 			end = &PlayEnd{By: PlayEndedByTimeout}
 		}
 		return err
@@ -576,36 +586,81 @@ func (s *Store) PlaySessionEnd(ctx context.Context, userID, id string) (*PlayEnd
 	return playEndOf(ctx, s.p, userID, id)
 }
 
+// rowWaiter is a querier that can also wait for a row and give it back: the
+// pool, or a transaction.
+type rowWaiter interface {
+	querier
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 // playEndOf is PlaySessionEnd asked of q: one read for a session that is
-// alive or has ended, and the write of its end for one whose time ran out.
-func playEndOf(ctx context.Context, q querier, userID, id string) (*PlayEnd, error) {
+// alive or has its end written, and the write of its end for one whose time
+// ran out.
+//
+// Where that write wrote nothing, another transaction holds the row or has
+// just written it: a take that began before the session's time was over gives
+// it more. So the answer then is what the row says once nobody writes it.
+func playEndOf(ctx context.Context, q rowWaiter, userID, id string) (*PlayEnd, error) {
+	end, ranOut, err := playEndRead(ctx, q, userID, id)
+	if err != nil || !ranOut {
+		return end, err
+	}
+	tag, err := q.Exec(ctx, runOut(`id = $1 AND user_id = $2`), id, userID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		if err := awaitPlayRow(ctx, q, userID, id); err != nil {
+			return nil, err
+		}
+		if end, ranOut, err = playEndRead(ctx, q, userID, id); err != nil || !ranOut {
+			return end, err
+		}
+	}
+	return &PlayEnd{By: PlayEndedByTimeout}, nil
+}
+
+// playEndRead is one look at userID's session id: how it ended, nil where it
+// is alive; ranOut is that its time ran out and its end is not written.
+func playEndRead(ctx context.Context, q querier, userID, id string) (end *PlayEnd, ranOut bool, err error) {
 	var (
 		by, name     *string
 		moved, alive bool
 	)
-	err := q.QueryRow(ctx,
+	err = q.QueryRow(ctx,
 		`SELECT ended_by, ended_by_name, moved_to IS NOT NULL, `+playAlive+` FROM play_sessions WHERE id = $1 AND user_id = $2`,
 		id, userID).Scan(&by, &name, &moved, &alive)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return &PlayEnd{By: PlayEndedByTimeout}, nil
+		return &PlayEnd{By: PlayEndedByTimeout}, false, nil
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case moved:
-		return &PlayEnd{By: PlayEndedBySelf, Moved: true}, nil
+		return &PlayEnd{By: PlayEndedBySelf, Moved: true}, false, nil
 	case alive:
-		return nil, nil
+		return nil, false, nil
 	case by != nil:
-		end := &PlayEnd{By: *by}
+		end = &PlayEnd{By: *by}
 		if name != nil {
 			end.Name = *name
 		}
-		return end, nil
+		return end, false, nil
 	}
-	if _, err := q.Exec(ctx, runOut(`id = $1 AND user_id = $2`), id, userID); err != nil {
-		return nil, err
+	return nil, true, nil
+}
+
+// awaitPlayRow waits until no transaction writes userID's session id, holding
+// it FOR SHARE, and gives it back at once, in a transaction of its own (a
+// savepoint where q is one): of two that waited and then both write it, each
+// would else wait for the other to let go.
+func awaitPlayRow(ctx context.Context, q rowWaiter, userID, id string) error {
+	tx, err := q.Begin(ctx)
+	if err != nil {
+		return err
 	}
-	return &PlayEnd{By: PlayEndedByTimeout}, nil
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `SELECT 1 FROM play_sessions WHERE id = $1 AND user_id = $2 FOR SHARE`, id, userID)
+	return err
 }
 
 // SweepPlaySessions writes the end of every session whose time ran out, and
