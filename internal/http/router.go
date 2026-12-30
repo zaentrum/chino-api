@@ -265,7 +265,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			r.Post("/me/watchlists", createWatchlist(st))
 			r.Get("/me/watchlists/memberships", watchlistMemberships(st, g))
 			r.Get("/me/watchlists/{listId}", getWatchlist(st, g, kc))
-			r.Patch("/me/watchlists/{listId}", renameWatchlist(st))
+			r.Patch("/me/watchlists/{listId}", renameWatchlist(st, g, kc))
 			r.Delete("/me/watchlists/{listId}", deleteWatchlist(st))
 			r.With(item).Put("/me/watchlists/{listId}/items/{itemId}", setWatchlistItem(st, true))
 			r.With(item).Delete("/me/watchlists/{listId}/items/{itemId}", setWatchlistItem(st, false))

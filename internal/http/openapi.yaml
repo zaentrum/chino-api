@@ -1781,6 +1781,8 @@ paths:
         "503": { $ref: "#/components/responses/AccountBusy" }
         "404":
           description: Not the caller's list
+        "502":
+          description: The catalog could not say what a capped viewer may be served; the list keeps its name
         "409":
           description: >-
             list_name_taken, with values.name: another list of the caller's has

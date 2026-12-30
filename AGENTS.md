@@ -45,8 +45,8 @@ passes and sessions, play sessions, streams at once, an admin's streams, the
 count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
-collections, a list's number without the titles that are gone, a person's own
-devices: 345 of the 659)
+collections, a list's number without the titles that are gone, a renamed
+list's number, a person's own devices: 346 of the 660)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -120,8 +120,9 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   or portal-api on it.
 - Named watchlists: one test runs the routes that create and rename one
   (`POST /api/v1/me/watchlists`, `PATCH /api/v1/me/watchlists/{listId}`) for
-  their refusals alone; what a rename keeps, and deleting one (`DELETE` of the
-  same route), have no test.
+  their refusals, and `Test101…` renames the default list and reads the
+  answer's name and number; that a rename keeps the rest, and deleting one
+  (`DELETE` of the same route), have no test.
 - A real identity provider: the tests' issuer is a fake. That its tokens
   carry `auth_time`, and a renewed one the time of the sign-in it goes back
   to, which the account lock's fresh sign-in rests on, is unchecked here;
