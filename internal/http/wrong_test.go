@@ -771,6 +771,31 @@ func Test6C32ANumberSentAgainChangesNothing(t *testing.T) {
 	}
 }
 
+// 6.C32: a word whose match was read just before it changed is kept after one of
+// the new match. The catalog refuses the number of the old match, and is told the
+// one of the new; the words of the old have ended.
+func Test6C32ALateWordOfTheOldMatch(t *testing.T) {
+	ww := newWrongWorld(t)
+	ctx := context.Background()
+	was := store.WrongMatch{Revision: 1}
+	ww.match(t, "film")
+	for _, w := range []struct {
+		who string
+		of  store.WrongMatch
+	}{{"early", was}, {"new", store.WrongMatch{Revision: 2}}, {"late", was}} {
+		if err := ww.st.SayWrong(ctx, w.who, "film", w.of); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ww.tell(t)
+	if got := ww.viewers(t, "film"); got != 1 {
+		t.Errorf("%d say it of the new match by the catalog, want 1", got)
+	}
+	if n := ww.cw().count(t, `SELECT count(*) FROM wrong_words WHERE (ended_at IS NULL) = (user_id = 'new')`); n != 3 {
+		t.Errorf("%d of the 3 words are ended or open as they should be", n)
+	}
+}
+
 // forward sends r with body to the server at base and passes its answer on.
 func forward(w http.ResponseWriter, r *http.Request, base string, body []byte) {
 	out, err := http.NewRequestWithContext(r.Context(), r.Method, base+r.URL.RequestURI(), strings.NewReader(string(body)))
