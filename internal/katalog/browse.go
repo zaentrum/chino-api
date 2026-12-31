@@ -90,6 +90,7 @@ type features struct {
 	mu            sync.Mutex
 	browseFilters bool
 	mostWatched   bool
+	match         bool
 	until         time.Time
 	asking        bool
 	// wait, where set, stands in for featuresWait: the tests' catalog never
@@ -140,6 +141,16 @@ func (c *Client) MostWatched() bool {
 	return c.features.mostWatched
 }
 
+// SaysMatch reports whether katalog-api says which match a title has (K.C52):
+// features.match of its /healthz, asked and kept as BrowseFilters is, without
+// waiting.
+func (c *Client) SaysMatch() bool {
+	c.features.mu.Lock()
+	defer c.features.mu.Unlock()
+	c.askIfStale()
+	return c.features.match
+}
+
 // askIfStale starts a request for the features where what is kept is out of
 // date and none runs; c.features.mu is held.
 func (c *Client) askIfStale() {
@@ -167,7 +178,7 @@ func (c *Client) refreshFeatures(wait time.Duration) {
 		c.features.until = c.clock().Add(featuresRetry)
 		return
 	}
-	c.features.browseFilters, c.features.mostWatched = has["browse_filters"], has["most_watched"]
+	c.features.browseFilters, c.features.mostWatched, c.features.match = has["browse_filters"], has["most_watched"], has["match"]
 	c.features.until = c.clock().Add(featuresTTL)
 }
 

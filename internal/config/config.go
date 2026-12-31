@@ -77,6 +77,11 @@ type Config struct {
 	// administrator by.
 	AdminRole string
 
+	// AddonRole is the realm role an addon's account carries: such a caller is
+	// no person, and may not say that a title is the wrong one. ADDON_ROLE, by
+	// default zaentrum-addon, as katalog-manager and portal-api have it.
+	AddonRole string
+
 	// AdminSubjects is DEPRECATED: a comma-separated list of OIDC `sub`
 	// values let through /api/v1/admin/* besides the admin role
 	// (ADMIN_SUBJECTS), for a deployment that granted admin by subject.
@@ -92,7 +97,9 @@ type Config struct {
 	// generate ephemeral random keys at boot; URLs minted by one pod
 	// won't validate at another, so the feature only works on a
 	// single-pod deployment in that case. Production should set this
-	// via a shared k8s Secret.
+	// via a shared k8s Secret. katalog-manager needs it as well: how many
+	// people say a title is the wrong one goes there signed with a key derived
+	// from it, and is not offered while either service has none.
 	StreamSigningKey string
 
 	// OIDC client ids advertised by GET /api/config so a neutral self-host
@@ -184,6 +191,9 @@ const DefaultKatalogManagerURL = "http://katalog-manager-api"
 // DefaultAdminRole is the admin role when ADMIN_ROLE names none.
 const DefaultAdminRole = "zaentrum-admin"
 
+// DefaultAddonRole is an addon's role when ADDON_ROLE names none.
+const DefaultAddonRole = "zaentrum-addon"
+
 func Load() Config {
 	c := Config{
 		Addr:               envDefault("ADDR", ":8080"),
@@ -196,6 +206,7 @@ func Load() Config {
 		KatalogManagerURL:  envBase("KATALOG_MANAGER_URL", envBase("ANALYZER_BASE_URL", DefaultKatalogManagerURL)),
 		PortalBaseURL:      envBase("PORTAL_BASE_URL", "http://portal-api"),
 		AdminRole:          envDefault("ADMIN_ROLE", DefaultAdminRole),
+		AddonRole:          envDefault("ADDON_ROLE", DefaultAddonRole),
 		AdminSubjects:      splitCSV(envDefault("ADMIN_SUBJECTS", "")),
 		PgURL:              envDefault("PG_URL", ""),
 		PgListenURL:        envDefault("PG_LISTEN_URL", envDefault("PG_URL", "")),

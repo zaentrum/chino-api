@@ -31,6 +31,7 @@ and rendered from `internal/http/openapi.yaml`. Highlights:
 | `DELETE /api/v1/me` | bearer JWT (in the header) | deletes the signed-in person's data and their account ([below](#deleting-an-account)) |
 | `GET /api/v1/items` | bearer JWT | catalog browse; with `unwatched=true` (home's rows) it leaves out what the caller has finished and fills the page from the titles after it, four pages at most, so movies and shows, which ask without it, keep a watched title findable; `sort=watched_by_me`, `watched_here` ([below](#most-watched)) |
 | `GET /api/v1/items/{id}` | bearer JWT | item detail, cast and crew by role, its trailers and extras, and the collections it is in |
+| `PUT /api/v1/items/{id}/wrong` · `DELETE /api/v1/items/{id}/wrong` | bearer JWT of a person | the person says that a movie, a series or an episode is the wrong one, or takes it back ([below](#the-wrong-movie)) |
 | `GET /api/v1/collections` · `GET /api/v1/collections/{id}` | bearer JWT | the catalog's collections by name, and one with its titles in order ([below](#collections)) |
 | `GET /api/v1/collections/{id}/poster` · `/backdrop` | bearer JWT or stream token | a collection's pictures (`poster_url`, `backdrop_url`) |
 | `GET /api/v1/search` | bearer JWT | one search: films, series and episodes ranked together, and people apart ([below](#search)) |
@@ -337,7 +338,8 @@ bearer, in the `Authorization` header (a `?token=` bearer is refused: a link
 someone could be sent). chino-api deletes what it keeps of them — playback
 progress, watch history, named watchlists and their items, likes, the legacy
 watchlist rows, the settings their account keeps, their account's code and the
-counts of its wrong tries, their play sessions and devices — once portal-api, asked with the person's bearer and the
+counts of its wrong tries, their play sessions and devices, and which titles
+they say are the wrong ones — once portal-api, asked with the person's bearer and the
 account deletion token (`ACCOUNT_DELETION_TOKEN`, sent as
 `X-Account-Deletion-Token`), has deleted their account in the platform's realm
 (`DELETE /api/portal/me`), or found it gone already. Until then nothing of
@@ -1233,6 +1235,39 @@ has a viewing. It is apart from `episodes`, which stays this account's alone,
 so an app from before 6.C29 shows nothing more. No name, no date and no number
 of accounts of another account is said.
 
+### The wrong movie
+
+A person says that a movie, a series or an episode is another one than the
+catalog has it as (`PUT /api/v1/items/{id}/wrong`), or takes it back
+(`DELETE`), at most 20 times in 10 minutes; a child and an account with an age
+limit too, for a title they may see. An addon's and a service's bearer is
+answered `403 person_only`. `wrong` on `GET /api/v1/items/{id}` and on each
+episode of `GET /api/v1/series/{id}/episodes` says what became of it:
+`reported`; `corrected`, the title has another match since (an episode: its
+series) or was described by hand; `checked`, an admin answered that it is
+right; `null`, the person said nothing.
+
+chino-api keeps the account, the title, which match the title had and when that
+was last answered, when it was said, and once either is another when it ended;
+30 days after that it is deleted, and with the account or the title at once. For
+the limit it keeps the times of an account's last presses, without a title,
+for 10 minutes. katalog-manager is told how many people say it and nothing of
+them, and no log line says who said it of what: the request log has neither the
+title nor the client's address on the two routes.
+
+The number goes to katalog-manager's `PUT /api/library/items/{id}/wrong` right
+after each change, once a minute while it was not taken, and every number once
+an hour, in small groups from a minute of each instance's own on, which is also
+how a new match or an answer is learned of. Each has an order of its own
+(`seq`), so that an earlier one never replaces a later one, whichever instance
+sends it. The request is signed with a key derived from `STREAM_SIGNING_KEY`
+(`internal/auth/wrongsign.go`): chino-api has no account at the catalog. So
+`features.wrongTitle` is true only with a database, sign-in on and
+`STREAM_SIGNING_KEY`, where katalog-manager has the same key and takes numbers
+and katalog-api says a title's match. An installation without the key sets the
+same one, base64 of at least 16 random bytes, on chino-api, katalog-manager and
+chino-stream. While it is false nothing is sent, `PUT` answers
+`503 wrong_title_off`, and a word can still be taken back.
 
 ### Stream tokens
 
@@ -2038,16 +2073,17 @@ An upstream's base address (`KATALOG_BASE_URL`, `STREAM_BASE_URL`,
 | `KATALOG_BASE_URL` | catalog metadata service |
 | `STREAM_BASE_URL` | chino-stream (HLS / trickplay / play info) |
 | `ARTWORK_BASE_URL` | katalog-manager, for artwork |
-| `KATALOG_MANAGER_URL` | katalog-manager, where the admin packaging routes go with the admin's bearer and the subtitle languages are asked for with the viewer's (default `http://katalog-manager-api`; `ANALYZER_BASE_URL`, its former name, is read when it is unset) |
+| `KATALOG_MANAGER_URL` | katalog-manager, where the admin packaging routes go with the admin's bearer and the subtitle languages are asked for with the viewer's, and which is told how many people say a title is the wrong one (default `http://katalog-manager-api`; `ANALYZER_BASE_URL`, its former name, is read when it is unset) |
 | `PG_URL` | Postgres URL for user-state (optional) |
 | `PG_LISTEN_URL` | a direct address of the same database, where `PG_URL` is a pooler's that hands connections out by transaction ([a person's own devices](#a-persons-own-devices); default `PG_URL`) |
 | `ADMIN_ROLE` | the realm role (`realm_access.roles` of the access token) that opens `/api/v1/admin/*` (default `zaentrum-admin`, as katalog-manager and the portal) |
+| `ADDON_ROLE` | the realm role an addon's account carries, which is no person's ([the wrong movie](#the-wrong-movie); default `zaentrum-addon`, as katalog-manager and the portal) |
 | `ADMIN_SUBJECTS` | deprecated: comma-separated OIDC `sub` values let through `/api/v1/admin/*` besides the role; empty by default, and it goes in a coming release |
 | `OPENPROJECT_URL` / `OPENPROJECT_TOKEN` / `OPENPROJECT_PROJECT_ID` / `OPENPROJECT_BUG_TYPE_ID` | feedback pipeline (optional); the URL and the token are the GitLab's too, with `FEEDBACK_KIND` `gitlab` |
 | `FEEDBACK_KIND` / `FEEDBACK_PROJECT` | the tracker reports go into: `openproject` (or empty) or `gitlab`, and the GitLab project's path or id (optional) |
 | `DOWNLOADS_ENABLED` | whether `/api/config` lets the apps offer downloads (`features.downloads`; default `true`) |
 | `EXTENSIONS_ENABLED` | whether `/api/config` says the platform serves what its addons add to the apps (`features.extensions`; default `true`, as a portal-api of the same release serves it) |
-| `STREAM_SIGNING_KEY` | shared HMAC secret for signed `?stream=` URLs, base64, at least 16 bytes (optional: unset, a key of this process's own — [stream tokens](#stream-tokens)) |
+| `STREAM_SIGNING_KEY` | shared HMAC secret for signed `?stream=` URLs, base64, at least 16 bytes (optional: unset, a key of this process's own — [stream tokens](#stream-tokens) — and [the wrong movie](#the-wrong-movie) is off) |
 | `ACCOUNT_DELETION_TOKEN` | the token chino-api and portal-api delete an account with (Secret `zaentrum-people`, key `deletion-token`, on the platform); empty: `DELETE /api/v1/me` answers 501 |
 | `PORTAL_BASE_URL` | portal-api, for addon slots, notices and account deletion (default `http://portal-api`) |
 
@@ -2064,6 +2100,7 @@ internal/katalog/                   catalog + people read clients
 internal/store/                     Postgres store + SQL migrations
 internal/openproject/               minimal OpenProject client (feedback)
 internal/gitlab/                    minimal GitLab client (feedback into a project's issues)
+internal/wrongcounts/               how many people say a title is the wrong one, told to katalog-manager
 internal/metrics/                   Prometheus surface
 k8s/                                sample Deployment / Service / Route / ServiceMonitor / Dashboard
 Dockerfile                          distroless multi-stage build

@@ -26,10 +26,15 @@ import (
 	"github.com/zaentrum/chino-api/internal/metrics"
 	"github.com/zaentrum/chino-api/internal/portal"
 	"github.com/zaentrum/chino-api/internal/store"
+	"github.com/zaentrum/chino-api/internal/wrongcounts"
 )
 
 func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
-	return newRouter(cfg, st, events, katalog.New(cfg.KatalogBaseURL), nil)
+	sender, err := wrongcounts.New(st, cfg.StreamSigningKey, cfg.KatalogManagerURL)
+	if err != nil {
+		return nil, err
+	}
+	return newRouter(cfg, st, events, katalog.New(cfg.KatalogBaseURL), nil, sender)
 }
 
 // StartRouter is NewRouter for a server that starts: it has katalog-api
@@ -37,7 +42,8 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 // (katalog.Client.KeepFeatures), so that /api/config knows them before the
 // first client asks it, also where katalog-api comes up after this server. And
 // it hears, until ctx ends, what the instances tell each other of people's
-// devices; then the devices' connections end at once.
+// devices; then the devices' connections end at once. And it tells the catalog,
+// until ctx ends, how many people say a title is the wrong one.
 func StartRouter(ctx context.Context, cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
 	catalog := katalog.New(cfg.KatalogBaseURL)
 	go catalog.KeepFeatures(ctx)
@@ -45,18 +51,26 @@ func StartRouter(ctx context.Context, cfg config.Config, st *store.Store, events
 	if st != nil && cfg.OIDCEnabled {
 		hub = devices.New(st, cfg.PgListenURL)
 	}
-	h, err := newRouter(cfg, st, events, catalog, hub)
+	sender, err := wrongcounts.New(st, cfg.StreamSigningKey, cfg.KatalogManagerURL)
+	if err != nil {
+		return nil, err
+	}
+	h, err := newRouter(cfg, st, events, catalog, hub, sender)
 	if err == nil {
 		go hub.Run(ctx)
+		go sender.Run(ctx)
 	}
 	return h, err
 }
 
 // newRouter is the server's router; catalog is the client whose answer of
 // katalog-api's features /api/config says, and hub holds the connections of
-// people's devices, nil for a server that takes none.
-func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, catalog *katalog.Client, hub *devices.Hub) (http.Handler, error) {
+// people's devices, nil for a server that takes none. sender knows whether
+// katalog-manager takes how many people say a title is the wrong one.
+func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, catalog *katalog.Client, hub *devices.Hub,
+	sender *wrongcounts.Sender) (http.Handler, error) {
 	r := chi.NewRouter()
+	wrong := newWrongTitles(cfg, st, catalog, sender)
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -83,7 +97,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 	// features.watchlist_kinds holds with a database and sign-in on, where
 	// the account keeps its settings.
 	// features.browse_filters is katalog-api's to say (katalog.BrowseFilters).
-	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters, catalog.MostWatched, hub.Proven))
+	r.Get("/api/config", appConfig(cfg, st != nil, catalog.BrowseFilters, catalog.MostWatched, hub.Proven, wrong.on))
 
 	// What an admin does here from a terminal, declared to the zae command
 	// line: metadata, read in the cluster without a sign-in (capability.go).
@@ -102,6 +116,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 	kc := katalog.New(cfg.KatalogBaseURL)
 	kc.StreamBaseURL = cfg.StreamBaseURL
 	kc.ArtworkBaseURL = cfg.ArtworkBaseURL
+	wrong.kc = kc
 	// streamKC keeps the same shape but its BaseURL points directly at
 	// chino-stream so /api/play/* proxy calls don't have to re-route
 	// through ProxyStream's path-prefix check. PlayInfoDurationMs reads
@@ -200,7 +215,11 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// together by how they match the query, and the people apart
 			// (search.go).
 			r.Get("/search", search(st, kc))
-			r.With(title).Get("/items/{id}", itemDetail(st, kc))
+			r.With(title).Get("/items/{id}", itemDetail(st, kc, wrong))
+			// The person says that the title is the wrong one, or takes it back
+			// (6.C32, wrong.go).
+			r.With(title).Put("/items/{id}/wrong", wrong.put)
+			r.With(title).Delete("/items/{id}/wrong", wrong.delete)
 			// Watched, and the progress below, are a file's: a write for an
 			// episode of a file that holds several goes to each (files.go).
 			r.With(title).Post("/me/items/{id}/watched", postWatched(st, kc))
@@ -224,7 +243,7 @@ func newRouter(cfg config.Config, st *store.Store, events *eventsse.Broker, cata
 			// same poster + watched_at enrichment as the browse lists.
 			r.Get("/people", searchPeople(kc))
 			r.Get("/people/{id}", getPerson(st, kc))
-			r.With(title).Get("/series/{id}/episodes", seriesEpisodes(kc, streamKC, st))
+			r.With(title).Get("/series/{id}/episodes", seriesEpisodes(kc, streamKC, st, wrong))
 			r.With(title).Get("/series/{id}/next-episode", nextEpisode(kc, st))
 			r.Get("/genres", listGenres(kc))
 			r.With(title).Get("/items/{id}/subtitles", subtitlesList(kc))
@@ -946,7 +965,7 @@ func similarItems(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 // safely call this too — the extra fields are small. trailers are the links
 // to online videos installed clients know; the extras, each with the
 // play_path of its master here, are beside them, never in them.
-func itemDetail(st *store.Store, kc *katalog.Client) http.HandlerFunc {
+func itemDetail(st *store.Store, kc *katalog.Client, wrong wrongTitles) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		item, err := kc.GetTitleDetail(r.Context(), bearerFrom(r), id)
@@ -960,6 +979,7 @@ func itemDetail(st *store.Store, kc *katalog.Client) http.HandlerFunc {
 		}
 		userID, _ := auth.SubjectFromContext(r.Context())
 		stampWatched(r.Context(), st, userID, []*katalog.Item{item})
+		wrong.stamp(r.Context(), userID, []*katalog.Item{item})
 		writeJSON(w, http.StatusOK, item)
 	}
 }

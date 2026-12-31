@@ -46,7 +46,8 @@ count of accounts that are gone and the deletion of one's data, the
 connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
 collections, a list's number without the titles that are gone, a renamed
-list's number, a person's own devices, moving a stream: 381 of the 695)
+list's number, a person's own devices, moving a stream, the words that a title
+is the wrong one: 400 of the 719)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -79,7 +80,9 @@ routes and on `/api/v1/holdings`), and `/api/v1/me` 401. With it on, a bearer of
 `OIDC_AUDIENCE` (`chino-web`) is checked and passed on upstream. `PG_URL` names the database for what chino-api keeps (it applies its
 migrations at start); empty, progress and telemetry answer and keep nothing.
 `STREAM_SIGNING_KEY` (base64, at least 16 bytes) is the key chino-stream and
-katalog-manager check its stream tokens with. `KAFKA_BROKERS` feeds
+katalog-manager check its stream tokens with, and the one that how many people
+say a title is the wrong one is signed with for `KATALOG_MANAGER_URL`; without it
+`features.wrongTitle` stays false. `KAFKA_BROKERS` feeds
 `/api/v1/events`, which sends heartbeats only without it; `OPENPROJECT_TOKEN`
 turns bug reports on, into OpenProject, or with `FEEDBACK_KIND=gitlab`,
 `OPENPROJECT_URL` and `FEEDBACK_PROJECT` into a GitLab project's issues. There is no mock server and no recorded answers. The
@@ -188,6 +191,15 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   who is given a collection and its pictures is theirs and not tested here; no
   test runs a real one behind chino-api, and none times a title's detail with
   its collections.
+- "This is the wrong movie" (`Test6C32…`): katalog-api and katalog-manager are
+  one fake that does with a title's match, its answers and the numbers what
+  theirs do. The model of 300 rounds
+  (`Test6C32TheCatalogsNumberIsHowManySayIt`) takes another catalog where a file
+  beside the tests sets `newRealCatalog`; it was run so on the two real servers
+  out of this tree. Two instances are two routers and senders of one process. No
+  test waits the minute, the hour, the 10 minutes or the 30 days: they move the
+  times the database keeps. The access log of a proxy in front of chino-api is
+  the installation's own, and is not looked at.
 - The process's start (`cmd/server`) has no test, the hourly sweeps it starts
   among it, of the cast passes and sessions (`store.SweepCast` itself has
   one) and of the play sessions (`store.SweepPlaySessions` has one).

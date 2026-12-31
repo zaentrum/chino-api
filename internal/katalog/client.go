@@ -207,6 +207,47 @@ type Item struct {
 	// series' poster.
 	Match  string        `json:"match,omitempty"`
 	Series *SearchSeries `json:"series,omitempty"`
+
+	// TitleMatch is which match a movie, a series or an episode has, on a
+	// title's detail and a series' episodes (K.C52); nil where katalog-api says
+	// none, as an older one. Not sent on.
+	TitleMatch *TitleMatch `json:"-"`
+	// Wrong is what became of the person's word that the title is the wrong one,
+	// on the same two answers, set by chino-api (6.C32); left out where the
+	// platform takes none.
+	Wrong *WrongState `json:"wrong,omitempty"`
+}
+
+// TitleMatch is a title's match as katalog-api's detail says it: which one
+// (Revision, higher with each new one), and what an admin last answered to it
+// and when: checked, corrected, or "" with no At where nobody did.
+type TitleMatch struct {
+	Revision int        `json:"revision"`
+	Answered string     `json:"answered"`
+	At       *time.Time `json:"at"`
+}
+
+// WrongState is what became of a person's word that a title is the wrong one:
+// reported, corrected, checked, or "", sent as null, where they said nothing.
+type WrongState string
+
+func (s WrongState) MarshalJSON() ([]byte, error) {
+	if s == "" {
+		return []byte("null"), nil
+	}
+	return json.Marshal(string(s))
+}
+
+// upstreamMatch reads a title's match, an object. A list ranked by a query sends
+// under the same name how the title matched it, a word, which is none.
+type upstreamMatch struct{ is *TitleMatch }
+
+func (m *upstreamMatch) UnmarshalJSON(b []byte) error {
+	var is TitleMatch
+	if len(b) > 0 && b[0] == '{' && json.Unmarshal(b, &is) == nil {
+		m.is = &is
+	}
+	return nil
 }
 
 // CastEntry is one credit, as katalog-api sends it. Role is an open
@@ -374,6 +415,9 @@ type upstreamItem struct {
 
 	// Populated only on GET /people/{id}'s filmography.
 	Roles []string `json:"roles,omitempty"`
+
+	// Item's TitleMatch.
+	Match upstreamMatch `json:"match"`
 }
 
 // upstreamExtra is one of an item's extras as katalog-api sends it; the list
@@ -425,6 +469,7 @@ func (u upstreamItem) toItem() Item {
 		Trailers:      u.Trailers,
 		Roles:         u.Roles,
 		Collections:   u.Collections,
+		TitleMatch:    u.Match.is,
 
 		Certification:        u.Certification,
 		CertificationCountry: u.CertificationCountry,

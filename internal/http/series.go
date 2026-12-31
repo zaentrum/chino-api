@@ -18,7 +18,7 @@ import (
 // The Series detail page renders each season as an accordion / list. 404
 // when katalog-api has no such series, or the viewer's rating cap leaves it
 // out; the episodes the cap leaves out are not listed.
-func seriesEpisodes(kc, streamKC *katalog.Client, st *store.Store) http.HandlerFunc {
+func seriesEpisodes(kc, streamKC *katalog.Client, st *store.Store, wrong wrongTitles) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		bearer := bearerFrom(r)
@@ -37,6 +37,11 @@ func seriesEpisodes(kc, streamKC *katalog.Client, st *store.Store) http.HandlerF
 		// finished. stampWatchedSlice no-ops if userID / st is empty.
 		stampWatchedSlice(r.Context(), st, userID, eps)
 		stampFileDurations(r.Context(), streamKC, bearer, eps)
+		each := make([]*katalog.Item, len(eps))
+		for i := range eps {
+			each[i] = &eps[i]
+		}
+		wrong.stamp(r.Context(), userID, each)
 		// Group by season.
 		seasonMap := map[int][]katalog.Item{}
 		for _, e := range eps {

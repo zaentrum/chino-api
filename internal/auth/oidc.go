@@ -27,6 +27,7 @@ const (
 	rightsKey
 	nameKey
 	playKey
+	serviceKey
 )
 
 type Verifier struct {
@@ -286,6 +287,8 @@ func (v *Verifier) middleware(next http.Handler, allowStream bool, played func(*
 		claims, readable := claimsOf(tok)
 		ctx = withRights(ctx, rightsOf(claims, readable, tok.Subject))
 		ctx = context.WithValue(ctx, nameKey, nameIn(claims))
+		// Whether it is a client's own and no person's (person.go).
+		ctx = context.WithValue(ctx, serviceKey, isService(claims))
 		// When the person signed in, where the token says it (signin.go).
 		if at, ok := authTimeOf(tok); ok {
 			ctx = context.WithValue(ctx, signInKey, at)

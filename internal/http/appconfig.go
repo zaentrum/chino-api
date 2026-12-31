@@ -20,8 +20,9 @@ import (
 // account, and it keeps them for nobody. browseFilters is whether the
 // catalog's lists take the filter bar's filters, as last heard, and it does
 // not wait; nil is that they do not. mostWatched is the same of the most
-// watched sorts, and devices of telling a person's devices of each other.
-func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched, devices func() bool) http.HandlerFunc {
+// watched sorts, devices of telling a person's devices of each other, and
+// wrongTitle of taking that a title is the wrong one.
+func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched, devices, wrongTitle func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Non-secret, so open CORS, and a cache of a minute: it changes when
 		// the deployment is reconfigured, and browse_filters also when
@@ -86,7 +87,12 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 			// through the database has arrived. An older server has no such
 			// field. device_moves: a second device of a person takes a stream
 			// over (14.C13: from at the opening, take, session in a saved
-			// place); true where devices is.
+			// place); true where devices is. wrongTitle: a person says that a
+			// title is the wrong one (PUT and DELETE /api/v1/items/{id}/wrong,
+			// wrong on a title and its episodes, change 6.C32); true with a
+			// database, sign-in and STREAM_SIGNING_KEY, where katalog-manager
+			// takes how many say it, having the same key, and katalog-api says
+			// which match a title has.
 			"features": map[string]bool{
 				"browse_filters":       browseFilters != nil && browseFilters(),
 				"most_watched":         keepsSettings && cfg.OIDCEnabled && mostWatched != nil && mostWatched(),
@@ -100,6 +106,7 @@ func appConfig(cfg config.Config, keepsSettings bool, browseFilters, mostWatched
 				"extensions":           cfg.ExtensionsEnabled,
 				"devices":              devices != nil && devices(),
 				"device_moves":         devices != nil && devices(),
+				"wrongTitle":           wrongTitle != nil && wrongTitle(),
 			},
 		}
 		// The redirect URIs registered for the phone app's client (3.C21): an

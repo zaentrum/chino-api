@@ -993,6 +993,65 @@ paths:
           description: No such item, or one the viewer's rating cap does not allow
         "502":
           description: The catalog failed
+  /v1/items/{id}/wrong:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: "A movie, a series or an episode" }
+    put:
+      summary: Say that a title is another one than the catalog has it as
+      security: [{ bearerAuth: [] }]
+      description: >-
+        Kept for the account, of the match the title has now; saying it again
+        changes nothing. Offered where features.wrongTitle is true. The
+        catalog is told how many people say it, never who. It is kept until 30
+        days after an admin answered it or the title got another match, and
+        goes with the account.
+      responses:
+        "200":
+          description: It is kept, or was before
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WrongWord" }
+              example: { state: reported }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PersonOnly" }
+        "404": { description: "No such title, or none the account may see; a season, an album and a track too" }
+        "429": { $ref: "#/components/responses/TooManyWords" }
+        "502": { description: "catalog unavailable, as plain text" }
+        "503":
+          description: >-
+            wrong_title_off, features.wrongTitle is false; or "account busy",
+            as plain text, with Retry-After (AccountBusy)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WrongRefusal" }
+              example: { error: wrong_title_off, detail: "this platform takes no word that a title is the wrong one (features.wrongTitle)" }
+            text/plain:
+              schema: { type: string, example: account busy }
+    delete:
+      summary: Take it back
+      security: [{ bearerAuth: [] }]
+      description: Also where nothing was said, and while features.wrongTitle is false.
+      responses:
+        "200":
+          description: Nothing is kept of it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WrongWord" }
+              example: { state: null }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PersonOnly" }
+        "404": { description: "As for PUT" }
+        "429": { $ref: "#/components/responses/TooManyWords" }
+        "502": { description: "catalog unavailable, as plain text" }
+        "503":
+          description: >-
+            wrong_title_off, a server without a database; or "account busy", as
+            plain text, with Retry-After (AccountBusy)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WrongRefusal" }
+            text/plain:
+              schema: { type: string, example: account busy }
   /v1/collections:
     get:
       summary: The catalog's collections, by name
@@ -3633,6 +3692,24 @@ components:
       description: The session's id, as its opening answered it
       schema: { type: string, pattern: "^[0-9a-f]{32}$" }
   responses:
+    PersonOnly:
+      description: person_only, the bearer is an addon's or a service's, not a person's
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/WrongRefusal" }
+          example: { error: person_only, detail: "a person says that a title is the wrong one: neither an addon nor a service" }
+    TooManyWords:
+      description: >-
+        too_many, the account said it or took it back 20 times within 10
+        minutes, of any titles
+      headers:
+        Retry-After:
+          description: Seconds until the next is taken
+          schema: { type: integer, example: 240 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/WrongRefusal" }
+          example: { error: too_many, values: { retryAfterSeconds: 240 }, detail: "at most 20 words in 10 minutes" }
     DownloadOtherTitle:
       description: >-
         download_other_title, the pass is of a play session of the kind
@@ -3825,7 +3902,7 @@ components:
         features:
           type: object
           description: What this server offers; a client shows each only where it is true
-          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched, devices, device_moves]
+          required: [browse_filters, most_watched, feedback, downloads, watchlist_kinds, home_rows, language, playback_settings, extensions, history_most_watched, devices, device_moves, wrongTitle]
           properties:
             browse_filters:
               type: boolean
@@ -3915,6 +3992,34 @@ components:
                 .../{sessionId}/take). True where devices is. False or
                 missing, a client offers no move, and sends no from, no handover
                 in can and no session with a saved position or a start.
+            wrongTitle:
+              type: boolean
+              description: >-
+                A person says that a title is the wrong one (PUT and DELETE
+                /v1/items/{id}/wrong), and a title and its episodes say what
+                became of it (wrong). True on a server with a database, sign-in
+                on and STREAM_SIGNING_KEY, whose catalog has the same key and
+                takes how many people say it, and whose catalog service says
+                which match a title has; asked as for browse_filters. False or
+                missing, a client offers it nowhere.
+    WrongWord:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          nullable: true
+          enum: [reported, null]
+    WrongRefusal:
+      type: object
+      required: [error, detail]
+      properties:
+        error: { type: string, enum: [person_only, too_many, wrong_title_off] }
+        values:
+          type: object
+          properties:
+            retryAfterSeconds: { type: integer }
+        detail: { type: string, description: A line of English for the log and for details }
     Notice:
       type: object
       required: [id, addon, addonTitle, title, body, link, itemId, open, createdAt, readAt]
@@ -4191,6 +4296,18 @@ components:
             matched: { type: boolean, description: "the series matched the query by its own title too" }
             poster_url: { type: string }
         watched_at: { type: string, format: date-time }
+        wrong:
+          type: string
+          nullable: true
+          enum: [reported, corrected, checked, null]
+          description: >
+            On GET /v1/items/{id} and in a series' episode list, where
+            features.wrongTitle is true: what became of the account's word that
+            the title is the wrong one. reported, nobody answered since;
+            corrected, the title, or the episode's series, has another match
+            since, or an admin described it by hand; checked, an admin answered
+            that the match is right, or that the file is a part of it; null, the
+            account said nothing. Omitted where words are not taken.
     Collection:
       type: object
       required: [id, name, count, has_poster, has_backdrop]

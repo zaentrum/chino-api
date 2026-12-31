@@ -25,19 +25,28 @@ type redactingLogFormatter struct {
 var (
 	refInURI = regexp.MustCompile(`(/me/devices/)[^/?#]+(/ask)`)
 	askInURI = regexp.MustCompile(`(/me/devices/asks/)[^/?#]+`)
+	// The title somebody says is the wrong one (wrong.go), however the address
+	// is spelled.
+	wrongInURI = regexp.MustCompile(`^((?:https?://[^/]*)?/api/v1/items/)[^/?#]*(/wrong)/?(\?|$)`)
 )
 
 // loggedURI is uri as the request log has it.
 func loggedURI(uri string) string {
 	uri = refInURI.ReplaceAllString(redact.Text(uri), "${1}"+redact.Redacted+"${2}")
+	uri = wrongInURI.ReplaceAllString(uri, "${1}"+redact.Redacted+"${2}${3}")
 	return askInURI.ReplaceAllString(uri, "${1}"+redact.Redacted)
 }
 
 func (f *redactingLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
-	if red := loggedURI(r.RequestURI); red != r.RequestURI {
+	wrong := wrongInURI.MatchString(r.RequestURI)
+	if red := loggedURI(r.RequestURI); red != r.RequestURI || wrong {
 		// A copy for the log line only: the handlers keep the real URI.
 		r = r.WithContext(r.Context())
 		r.RequestURI = red
+		if wrong {
+			// Nor from where it was said.
+			r.RemoteAddr = redact.Redacted
+		}
 	}
 	return f.DefaultLogFormatter.NewLogEntry(r)
 }

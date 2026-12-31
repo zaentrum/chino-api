@@ -23,6 +23,17 @@ func TestKatalogManagerURL(t *testing.T) {
 	}
 }
 
+// 6.C32: an addon is known by the role ADDON_ROLE names, zaentrum-addon where it
+// names none.
+func Test6C32AddonRole(t *testing.T) {
+	for value, want := range map[string]string{"": "zaentrum-addon", "  ": "zaentrum-addon", "our-addons": "our-addons"} {
+		t.Setenv("ADDON_ROLE", value)
+		if got := Load().AddonRole; got != want {
+			t.Errorf("ADDON_ROLE %q: %q, want %q", value, got, want)
+		}
+	}
+}
+
 // Downloads are on unless DOWNLOADS_ENABLED turns them off; a value that is
 // neither on nor off leaves them on.
 func TestDownloadsEnabled(t *testing.T) {
