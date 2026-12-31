@@ -16,7 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Store struct{ p *pgxpool.Pool }
+type Store struct {
+	p *pgxpool.Pool
+	// wrong is ready after words changed here (WrongChanged).
+	wrong chan struct{}
+}
 
 // New connects to Postgres and pings once to fail fast on bad creds.
 // Returns nil + nil error when pgURL is empty so the rest of chino-api
@@ -40,7 +44,7 @@ func New(ctx context.Context, pgURL string) (*Store, error) {
 	if err := p.Ping(pingCtx); err != nil {
 		return nil, err
 	}
-	return &Store{p: p}, nil
+	return &Store{p: p, wrong: make(chan struct{}, 1)}, nil
 }
 
 // inUTC puts every connection's session in UTC. Columns of a TIMESTAMP

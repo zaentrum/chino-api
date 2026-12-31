@@ -55,6 +55,10 @@ var accountTables = []accountTable{
 	// The devices that are there (devices.go): one deleted loses its
 	// connection.
 	{name: "devices", at: "r.refreshed_at"},
+	// Which titles the person says are the wrong ones, and when they last said so
+	// or took it back (wrong.go).
+	{name: "wrong_words", at: "r.said_at"},
+	{name: "wrong_presses", at: "(SELECT max(p) FROM unnest(r.at) p)"},
 	// The account's code and the counts of its wrong tries (lock.go), and what
 	// is kept of the person's own deletion (own_deletions.go). Deleted counts
 	// none of them: it says nothing of a code.

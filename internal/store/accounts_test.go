@@ -43,6 +43,8 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 		"watchlist":         {"added_at", "item_id", "user_id"},
 		"watchlist_items":   {"added_at", "item_id", "list_id"},
 		"watchlists":        {"created_at", "id", "is_default", "name", "user_id"},
+		"wrong_presses":     {"at", "user_id"},
+		"wrong_words":       {"answered_at", "ended_at", "item_id", "revision", "said_at", "user_id"},
 	}
 	other := map[string][]string{
 		// The mark a deletion writes, by the account's id, for an hour: not
@@ -50,6 +52,8 @@ func TestEveryTableIsCountedOrNamed(t *testing.T) {
 		"deleted_accounts":  {"deleted_at", "deletion", "user_id"},
 		"feedback_reports":  {"count", "fingerprint", "first_seen", "last_seen", "project_id", "tracker", "work_package_id"},
 		"schema_migrations": {"applied_at", "version"},
+		// What the catalog is told of a title: how many, never who (wrong.go).
+		"wrong_titles": {"answered_at", "item_id", "next_at", "revision", "sent", "seq", "told_at"},
 	}
 
 	rows, err := st.p.Query(context.Background(),
@@ -141,6 +145,9 @@ func TestAccountsWithData(t *testing.T) {
 			VALUES ('p', $1, 'n', 'play', 'm', 'd', 'n', 'tv', 'c', '2025-01-01', $2, '2099-01-01')`,
 		"devices": `INSERT INTO devices (user_id, device_id, name, kind, client, shown, can, instance, conn, since, refreshed_at)
 			VALUES ($1, 'd', 'n', 'tv', 'c', true, '{}', 'i', 'c', '2025-01-01', $2)`,
+		"wrong_words": `INSERT INTO wrong_words (user_id, item_id, revision, said_at) VALUES ($1, 'm', 1, $2)`,
+		// The latest of its times counts.
+		"wrong_presses":      `INSERT INTO wrong_presses (user_id, at) VALUES ($1, ARRAY[$2::timestamptz, '2025-01-01'])`,
 		"account_lock_tries": `INSERT INTO account_lock_tries (user_id, device, tries, tried_at) VALUES ($1, 'd', 1, $2)`,
 		"account_locks":      `INSERT INTO account_locks (user_id, code_hash, set_at) VALUES ($1, 'h', $2)`,
 		"own_deletions":      `INSERT INTO own_deletions (user_id, deletion, begun_at, try_after) VALUES ($1, 'x', $2, '2099-01-01')`,

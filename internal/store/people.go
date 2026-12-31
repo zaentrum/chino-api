@@ -9,8 +9,8 @@ import (
 
 // A person's data, deleted: what chino-api keeps of a signed-in person, by
 // their subject — playback progress, watch history, named watchlists and
-// their items, likes, the legacy single-watchlist rows, the settings
-// their account keeps, and their account's code with its wrong tries (after
+// their items, likes, the legacy single-watchlist rows, which titles they say
+// are the wrong ones, the settings their account keeps, and their account's code with its wrong tries (after
 // an admin's deletion, once chino-api is told that the account is gone:
 // DeleteUserDataBeforeAccount). The bug-report
 // ledger (feedback_reports) holds no person's data: a fingerprint and a work
@@ -44,6 +44,9 @@ type Deletion struct {
 	ID      string
 	Deleted Deleted
 	Rows    int64
+	// done is called once it is committed: the catalog is told the lower numbers
+	// of who says a title is the wrong one (wrong.go).
+	done func()
 }
 
 // DeleteUserData begins the deletion of userID's account (markDeleted),
@@ -85,8 +88,12 @@ func (s *Store) deleteUserData(ctx context.Context, userID string, gone bool) (*
 	if err != nil {
 		return nil, err
 	}
-	d := &Deletion{tx: tx, ID: newDeletion()}
+	d := &Deletion{tx: tx, ID: newDeletion(), done: s.wrongTold}
 	if err := markDeleted(ctx, tx, userID, d.ID); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	if err := holdWrongTitles(ctx, tx, userID); err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, err
 	}
@@ -117,7 +124,11 @@ func (d *Deletion) Commit(ctx context.Context) error {
 	if d == nil || d.tx == nil {
 		return nil
 	}
-	return d.tx.Commit(ctx)
+	if err := d.tx.Commit(ctx); err != nil {
+		return err
+	}
+	d.done()
+	return nil
 }
 
 // Rollback puts the rows back, as if nothing was asked.
