@@ -37,7 +37,7 @@ The workflow `.github/workflows/build.yml` runs `go build ./...`,
 `go vet ./...` and `go test -race ./...` on every pull request and on main, with a
 throwaway PostgreSQL 16 for the tests that need one. The tests
 of what chino-api keeps (progress, watched, finished titles, Continue
-Watching, a show's watched mark, account deletion, its later end and the writes refused after it, a capped viewer's
+Watching, the audio and subtitles picked, a show's watched mark, account deletion, its later end and the writes refused after it, a capped viewer's
 lists, those of a viewer limited to some libraries, the account's settings, a
 database error's answer, lists by kind, a
 report joining its GitLab issue, a report's tracker, the account lock, cast
@@ -47,7 +47,7 @@ connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
 collections, a list's number without the titles that are gone, a renamed
 list's number, a person's own devices, moving a stream, the words that a title
-is the wrong one: 412 of the 731)
+is the wrong one: 416 of the 735)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
