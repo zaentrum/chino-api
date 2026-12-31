@@ -250,14 +250,14 @@ func Test6C32TheCatalogsNumberIsHowManySayIt(t *testing.T) {
 	tables := []string{"wrong_words", "wrong_titles", "deleted_accounts"}
 	copyOwn := func() func() {
 		for _, table := range tables {
-			exec(`DROP TABLE IF EXISTS copy_of_`+table)
-			exec(`CREATE TABLE copy_of_`+table+` AS TABLE `+table)
+			exec(`DROP TABLE IF EXISTS copy_of_` + table)
+			exec(`CREATE TABLE copy_of_` + table + ` AS TABLE ` + table)
 		}
 		wasWords, wasLive, wasPeople := words.copied(), maps.Clone(live), slices.Clone(people)
 		return func() {
 			for _, table := range tables { // TRUNCATE runs no trigger of a deletion
-				exec(`TRUNCATE `+table)
-				exec(`INSERT INTO `+table+` SELECT * FROM copy_of_`+table)
+				exec(`TRUNCATE ` + table)
+				exec(`INSERT INTO ` + table + ` SELECT * FROM copy_of_` + table)
 			}
 			since := words
 			words, people = wasWords.copied(), slices.Clone(wasPeople)
