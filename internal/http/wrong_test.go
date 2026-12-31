@@ -33,10 +33,18 @@ type wrongTitle struct {
 	answered             string
 	at                   *time.Time
 
-	count, countRevision int
-	countAt              *time.Time
-	seq                  int64
+	count   int
+	countOf store.WrongMatch
+	seq     int64
+	toldAt  time.Time
 }
+
+// The catalog's own: how long a number counts after it was told, and the highest
+// seq it takes.
+const (
+	wrongCounts  = 24 * time.Hour
+	wrongMostSeq = int64(1) << 53
+)
 
 // wrongCatalog is a katalog-api and a katalog-manager of one catalog, which do
 // with a title's match, its answers and the numbers what theirs do.
@@ -90,12 +98,14 @@ func (c *wrongCatalog) put(id, typ, parent string) *wrongTitle {
 	return w
 }
 
-// revisionOf is a title's match, an episode's its series'; c.mu is held.
-func (c *wrongCatalog) revisionOf(w *wrongTitle) int {
+// matchOf is the title's match and last answer, an episode's match its series';
+// c.mu is held.
+func (c *wrongCatalog) matchOf(id string) store.WrongMatch {
+	w := c.titles[id]
 	if p := c.titles[w.parent]; p != nil {
-		return p.revision
+		return store.WrongMatch{Of: w.parent, Revision: p.revision, At: w.at}
 	}
-	return w.revision
+	return store.WrongMatch{Of: id, Revision: w.revision, At: w.at}
 }
 
 func (c *wrongCatalog) katalogAPI(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +144,8 @@ func (c *wrongCatalog) katalogAPI(w http.ResponseWriter, r *http.Request) {
 			out["parent_id"] = it.parent
 		}
 		if c.says && (it.typ == "movie" || it.typ == "series" || it.typ == "episode") {
-			match := map[string]any{"revision": c.revisionOf(it), "answered": nil, "at": it.at}
+			is := c.matchOf(id)
+			match := map[string]any{"of": is.Of, "revision": is.Revision, "answered": nil, "at": is.At}
 			if it.answered != "" {
 				match["answered"] = it.answered
 			}
@@ -188,6 +199,10 @@ func (c *wrongCatalog) katalogManager(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	if c.refuse == http.StatusNotFound { // one that has no such route
+		http.NotFound(w, r)
+		return
+	}
 	if c.refuse != 0 {
 		answer(c.refuse, map[string]any{"code": "OFF"})
 		return
@@ -206,27 +221,31 @@ func (c *wrongCatalog) katalogManager(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusOK, map[string]any{"takes": true})
 		return
 	}
-	it := c.titles[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/library/items/"), "/wrong")]
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/library/items/"), "/wrong")
+	it := c.titles[id]
 	var n struct {
 		Count    int
+		Of       *string
 		Revision int
 		At       *time.Time
 		Seq      int64
 	}
-	if err := json.Unmarshal(body, &n); err != nil {
+	if err := json.Unmarshal(body, &n); err != nil || n.Of == nil || n.Seq > wrongMostSeq {
 		answer(http.StatusBadRequest, map[string]any{"code": "BAD_REQUEST"})
 		return
 	}
-	said1 := store.WrongMatch{Revision: n.Revision, At: n.At}
-	switch {
-	case it == nil:
+	if it == nil {
 		answer(http.StatusNotFound, map[string]any{"code": "NOT_FOUND"})
-	case !said1.Same(store.WrongMatch{Revision: c.revisionOf(it), At: it.at}):
-		answer(http.StatusConflict, map[string]any{"code": "MATCH_CHANGED", "revision": c.revisionOf(it), "at": it.at})
-	case n.Seq < it.seq || n.Seq == it.seq && (n.Count != it.count || !said1.Same(store.WrongMatch{Revision: it.countRevision, At: it.countAt})):
+		return
+	}
+	of, is := store.WrongMatch{Of: *n.Of, Revision: n.Revision, At: n.At}, c.matchOf(id)
+	switch {
+	case !of.Same(is):
+		answer(http.StatusConflict, map[string]any{"code": "MATCH_CHANGED", "of": is.Of, "revision": is.Revision, "at": is.At})
+	case time.Since(it.toldAt) < wrongCounts && (n.Seq < it.seq || n.Seq == it.seq && (n.Count != it.count || !of.Same(it.countOf))):
 		answer(http.StatusConflict, map[string]any{"code": "NUMBER_OLDER", "seq": it.seq})
 	default:
-		it.count, it.countRevision, it.countAt, it.seq = n.Count, n.Revision, n.At, n.Seq
+		it.count, it.countOf, it.seq, it.toldAt = n.Count, of, n.Seq, time.Now()
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -236,10 +255,39 @@ func (c *wrongCatalog) viewers(_ *testing.T, id string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	it := c.titles[id]
-	if it == nil || !(store.WrongMatch{Revision: it.countRevision, At: it.countAt}).Same(store.WrongMatch{Revision: c.revisionOf(it), At: it.at}) {
+	if it == nil || !it.countOf.Same(c.matchOf(id)) || time.Since(it.toldAt) >= wrongCounts {
 		return 0
 	}
 	return it.count
+}
+
+// aDayOn has a day pass since every number was told.
+func (c *wrongCatalog) aDayOn(_ *testing.T) {
+	c.set(func() {
+		for _, it := range c.titles {
+			it.toldAt = it.toldAt.Add(-wrongCounts)
+		}
+	})
+}
+
+// move puts the episode under another series.
+func (c *wrongCatalog) move(_ *testing.T, id, series string) {
+	c.set(func() { c.titles[id].parent = series })
+}
+
+// copied is the catalog's database as it is now: called, it is put back to that.
+func (c *wrongCatalog) copied(_ *testing.T) func() {
+	take := func(from map[string]*wrongTitle) map[string]*wrongTitle {
+		out := map[string]*wrongTitle{}
+		for id, it := range from {
+			is := *it
+			out[id] = &is
+		}
+		return out
+	}
+	var was map[string]*wrongTitle
+	c.set(func() { was = take(c.titles) })
+	return func() { c.set(func() { c.titles = take(was) }) }
 }
 
 // answer has an admin answer the title's match: checked or corrected.
@@ -572,7 +620,7 @@ func Test6C32WhereItIsOffered(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			ww := newWrongWorld(t)
 			person := bearerWith(t, ww.is, "person", nil)
-			if err := ww.st.SayWrong(context.Background(), "person", "film", store.WrongMatch{Revision: 1}); err != nil {
+			if err := ww.st.SayWrong(context.Background(), "person", "film", store.WrongMatch{Of: "film", Revision: 1}); err != nil {
 				t.Fatal(err)
 			}
 			cfg, st := ww.config(), ww.st
@@ -777,12 +825,12 @@ func Test6C32ANumberSentAgainChangesNothing(t *testing.T) {
 func Test6C32ALateWordOfTheOldMatch(t *testing.T) {
 	ww := newWrongWorld(t)
 	ctx := context.Background()
-	was := store.WrongMatch{Revision: 1}
+	was := store.WrongMatch{Of: "film", Revision: 1}
 	ww.match(t, "film")
 	for _, w := range []struct {
 		who string
 		of  store.WrongMatch
-	}{{"early", was}, {"new", store.WrongMatch{Revision: 2}}, {"late", was}} {
+	}{{"early", was}, {"new", store.WrongMatch{Of: "film", Revision: 2}}, {"late", was}} {
 		if err := ww.st.SayWrong(ctx, w.who, "film", w.of); err != nil {
 			t.Fatal(err)
 		}
@@ -793,6 +841,210 @@ func Test6C32ALateWordOfTheOldMatch(t *testing.T) {
 	}
 	if n := ww.cw().count(t, `SELECT count(*) FROM wrong_words WHERE (ended_at IS NULL) = (user_id = 'new')`); n != 3 {
 		t.Errorf("%d of the 3 words are ended or open as they should be", n)
+	}
+}
+
+// hourly is an hourly round, whole.
+func (ww *wrongWorld) hourly(t *testing.T) {
+	t.Helper()
+	ww.cw().exec(t, `UPDATE wrong_titles SET sent = seq - 1, next_at = now()`)
+	ww.tell(t)
+}
+
+// 6.C32: an episode that comes to another series has another match, though of the
+// same revision: who said it sees it corrected, and nobody says it until they do
+// again.
+func Test6C32AnEpisodeUnderAnotherSeries(t *testing.T) {
+	ww := newWrongWorld(t)
+	h := ww.server(t)
+	ww.put("show2", "series", "")
+	one := bearerWith(t, ww.is, "one", nil)
+	is := func(when, state string, count int) {
+		t.Helper()
+		if got := wrongOf(t, h, one, "ep1"); got != state {
+			t.Errorf("%s: %s, want %s", when, got, state)
+		}
+		if got := ww.viewers(t, "ep1"); got != count {
+			t.Errorf("%s: %d say it, want %d", when, got, count)
+		}
+	}
+	says(h, one, "PUT", "ep1")
+	ww.tell(t)
+	is("said", "reported", 1)
+	ww.move(t, "ep1", "show2")
+	is("under another series", "corrected", 0)
+	ww.hourly(t)
+	is("after the hourly round", "corrected", 0)
+	says(h, one, "PUT", "ep1")
+	ww.tell(t)
+	is("said again", "reported", 1)
+	ww.move(t, "ep1", "show")
+	says(h, one, "PUT", "ep1") // before any number told that the match is another
+	ww.tell(t)
+	is("back and said again at once", "reported", 1)
+}
+
+// 6.C32: one of the two databases is put back to an earlier state. A number of a
+// title people say it of is right again after the hourly round, whichever side has
+// the later one, and one that chino-api knows nothing of ends within a day.
+func Test6C32ADatabaseIsPutBack(t *testing.T) {
+	ww := newWrongWorld(t)
+	h := ww.server(t)
+	is := func(when, id string, want int) {
+		t.Helper()
+		if got := ww.viewers(t, id); got != want {
+			t.Errorf("%s: %d say it of %s, want %d", when, got, id, want)
+		}
+	}
+	for i := range 4 {
+		says(h, bearerWith(t, ww.is, fmt.Sprint("p", i), nil), "PUT", "film")
+		ww.tell(t)
+	}
+	one := bearerWith(t, ww.is, "one", nil)
+	says(h, one, "PUT", "show")
+	ww.tell(t)
+	whileSaid := ww.copied(t)
+	says(h, one, "DELETE", "show")
+	says(h, one, "PUT", "film")
+	ww.tell(t)
+	is("before", "show", 0)
+	is("before", "film", 5)
+
+	whileSaid()
+	is("the catalog put back", "show", 1)
+	ww.hourly(t)
+	is("the catalog put back, an hour on", "film", 5)
+	ww.aDayOn(t)
+	ww.hourly(t)
+	is("the catalog put back, a day on", "show", 0)
+	is("the catalog put back, a day on", "film", 5)
+
+	ww.cw().exec(t, `UPDATE wrong_titles SET seq = 2, sent = 2`)
+	ww.cw().exec(t, `ALTER TABLE wrong_words DISABLE TRIGGER USER`)
+	ww.cw().exec(t, `DELETE FROM wrong_words WHERE user_id <> 'p0'`)
+	ww.cw().exec(t, `ALTER TABLE wrong_words ENABLE TRIGGER USER`)
+	ww.hourly(t)
+	is("chino-api put back to the first word", "film", 1)
+	ww.cw().exec(t, `TRUNCATE wrong_words, wrong_titles`)
+	ww.hourly(t)
+	is("chino-api put back to before any", "film", 1)
+	ww.aDayOn(t)
+	is("chino-api put back to before any, a day on", "film", 0)
+}
+
+// 6.C32: a number of an order no title comes to holds up its title alone, for a
+// day at most.
+func Test6C32AnOrderNoTitleComesTo(t *testing.T) {
+	ww := newWrongWorld(t)
+	h := ww.server(t)
+	one := bearerWith(t, ww.is, "one", nil)
+	ww.set(func() {
+		f := ww.titles["film"]
+		f.count, f.countOf, f.seq, f.toldAt = 999, store.WrongMatch{Of: "film", Revision: 1}, wrongMostSeq, time.Now()
+	})
+	says(h, one, "PUT", "film")
+	says(h, one, "PUT", "show")
+	ww.tell(t)
+	if got := ww.viewers(t, "show"); got != 1 {
+		t.Errorf("%d say it of the next title, want 1", got)
+	}
+	if sent := ww.numbers(); len(sent) != 2 {
+		t.Errorf("%d numbers were sent of two titles", len(sent))
+	}
+	ww.aDayOn(t)
+	ww.hourly(t)
+	if got := ww.viewers(t, "film"); got != 1 {
+		t.Errorf("a day on %d say it, want 1", got)
+	}
+}
+
+// 6.C32: a catalog of before the numbers answers 404 to any title: that says
+// nothing of the title, whose words stay, and that it takes none, at once. Once it
+// takes them it has the number.
+func Test6C32AnOlderCatalogKeepsTheWords(t *testing.T) {
+	ww := newWrongWorld(t)
+	h := ww.server(t)
+	for _, who := range []string{"one", "two"} {
+		says(h, bearerWith(t, ww.is, who, nil), "PUT", "film")
+	}
+	s, err := wrongcounts.New(ww.st, signingKey, ww.km.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); !s.Takes(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the catalog takes no numbers")
+		}
+	}
+	ww.set(func() { ww.refuse = http.StatusNotFound })
+	if s.Tell(context.Background()) {
+		t.Error("the pass went on")
+	}
+	if s.Takes() {
+		t.Error("it still counts as one that takes numbers")
+	}
+	if n := ww.cw().count(t, `SELECT count(*) FROM wrong_words WHERE item_id = 'film' AND ended_at IS NULL`); n != 2 {
+		t.Errorf("%d of the 2 words are kept", n)
+	}
+	ww.set(func() { ww.refuse = 0 })
+	ww.hourly(t)
+	if got := ww.viewers(t, "film"); got != 2 {
+		t.Errorf("%d say it, want 2", got)
+	}
+}
+
+// 6.C32: a redirect is not followed: the signed number goes to no other address.
+func Test6C32ARedirectIsNotFollowed(t *testing.T) {
+	ww := newWrongWorld(t)
+	h := ww.server(t)
+	says(h, bearerWith(t, ww.is, "one", nil), "PUT", "film")
+	ww.numbers()
+	aside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, ww.km.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer aside.Close()
+	s, err := wrongcounts.New(ww.st, signingKey, aside.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tell(context.Background())
+	if sent := ww.numbers(); len(sent) != 0 {
+		t.Errorf("sent on: %s", sent)
+	}
+	if n := ww.cw().count(t, `SELECT count(*) FROM wrong_titles WHERE seq > sent`); n != 1 {
+		t.Error("the number counts as told")
+	}
+}
+
+// 6.C32: also without the key, where no number is told and a word can be taken
+// back, the presses go after their 10 minutes and the ended words after 30 days.
+func Test6C32WithoutTheKeyItIsSweptToo(t *testing.T) {
+	ww := newWrongWorld(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	for _, who := range []string{"ended", "stands"} {
+		if err := ww.st.SayWrong(ctx, who, "film", store.WrongMatch{Of: "film", Revision: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ww.cw().exec(t, `UPDATE wrong_words SET ended_at = now() - interval '31 days' WHERE user_id = 'ended'`)
+	ww.cw().exec(t, `UPDATE wrong_presses SET at = ARRAY[now() - interval '11 minutes']`)
+	cfg := ww.config()
+	cfg.StreamSigningKey = ""
+	if _, err := StartRouter(ctx, cfg, ww.st, eventsse.NewBroker()); err != nil {
+		t.Fatal(err)
+	}
+	kept := func() (presses, words int) {
+		return ww.cw().count(t, `SELECT count(*) FROM wrong_presses`), ww.cw().count(t, `SELECT count(*) FROM wrong_words`)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		presses, words := kept()
+		if presses == 0 && words == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d presses and %d words are kept, want none and the one that stands", presses, words)
+		}
 	}
 }
 

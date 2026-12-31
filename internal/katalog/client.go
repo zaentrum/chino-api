@@ -218,10 +218,12 @@ type Item struct {
 	Wrong *WrongState `json:"wrong,omitempty"`
 }
 
-// TitleMatch is a title's match as katalog-api's detail says it: which one
-// (Revision, higher with each new one), and what an admin last answered to it
-// and when: checked, corrected, or "" with no At where nobody did.
+// TitleMatch is a title's match as katalog-api's detail says it: whose it is (Of,
+// the title's own id, an episode's series'), which one (Revision, higher with each
+// new one), and what an admin last answered to it and when: checked, corrected, or
+// "" with no At where nobody did.
 type TitleMatch struct {
+	Of       string     `json:"of"`
 	Revision int        `json:"revision"`
 	Answered string     `json:"answered"`
 	At       *time.Time `json:"at"`

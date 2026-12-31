@@ -32,10 +32,13 @@ const (
 	// unsentEvery is how often a number the catalog did not take is looked for.
 	unsentEvery = time.Minute
 	// againEvery is how often every number is told again, groups of againMost
-	// with againPause between them.
+	// with againPause between them. The catalog lets go of one that was not told
+	// for a day.
 	againEvery = time.Hour
 	againMost  = 20
 	againPause = 2 * time.Second
+	// sweepEvery is how often what has had its time is deleted.
+	sweepEvery = time.Minute
 )
 
 // Sender tells the numbers. The nil one, without a database or a key, tells
@@ -45,6 +48,8 @@ type Sender struct {
 	signer *auth.WrongSigner
 	base   string
 	http   *http.Client
+	// unsent and again are unsentEvery and againEvery, shorter in a test.
+	unsent, again time.Duration
 
 	mu     sync.Mutex
 	takes  bool
@@ -59,7 +64,7 @@ func New(st *store.Store, streamKeyB64, base string) (*Sender, error) {
 	if err != nil || signer == nil || st == nil {
 		return nil, err
 	}
-	return &Sender{st: st, signer: signer, base: base, http: &http.Client{Timeout: wait,
+	return &Sender{st: st, signer: signer, base: base, unsent: unsentEvery, again: againEvery, http: &http.Client{Timeout: wait,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -100,18 +105,43 @@ func (s *Sender) off() {
 	s.takes, s.until = false, time.Now().Add(askedEvery)
 }
 
+// Sweep deletes what st keeps of people's words once it has had its time
+// (store.SweepWrong), at once and each minute until ctx ends: also where there is
+// no Sender, as a word can be taken back without one. It returns at once without a
+// database.
+func Sweep(ctx context.Context, st *store.Store) {
+	if st != nil {
+		sweep(ctx, st, sweepEvery)
+	}
+}
+
+func sweep(ctx context.Context, st *store.Store, every time.Duration) {
+	next := time.NewTicker(every)
+	defer next.Stop()
+	for {
+		if err := st.SweepWrong(ctx); err != nil {
+			failed(ctx, "the sweep", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-next.C:
+		}
+	}
+}
+
 // Run tells the numbers until ctx ends: one that changed at once, one the
 // catalog did not take each minute, and each once an hour, from a minute of this
-// instance's own on. It deletes what has had its time as well.
+// instance's own on.
 func (s *Sender) Run(ctx context.Context) {
 	if s == nil {
 		return
 	}
-	unsent := time.NewTicker(unsentEvery)
+	unsent := time.NewTicker(s.unsent)
 	defer unsent.Stop()
 	probe := time.NewTicker(askedRetry)
 	defer probe.Stop()
-	round := time.NewTimer(rand.N(againEvery))
+	round := time.NewTimer(rand.N(s.again))
 	defer round.Stop()
 	var again time.Time // of the round under way: what was told before it
 	pause := time.NewTimer(0)
@@ -130,14 +160,11 @@ func (s *Sender) Run(ctx context.Context) {
 			}
 		case <-s.st.WrongChanged():
 		case <-unsent.C:
-			if err := s.st.SweepWrong(ctx); err != nil {
-				s.failed(ctx, "the sweep", err)
-			}
 		case <-round.C:
-			round.Reset(againEvery)
+			round.Reset(s.again)
 			now, err := s.st.WrongClock(ctx)
 			if err != nil {
-				s.failed(ctx, "the hourly round", err)
+				failed(ctx, "the hourly round", err)
 				continue
 			}
 			again = now
@@ -148,12 +175,12 @@ func (s *Sender) Run(ctx context.Context) {
 				continue
 			}
 			if !s.Takes() {
-				pause.Reset(unsentEvery)
+				pause.Reset(s.unsent)
 				continue
 			}
 			n, err := s.st.WrongAgain(ctx, again, againMost)
 			if err != nil {
-				s.failed(ctx, "the hourly round", err)
+				failed(ctx, "the hourly round", err)
 			} else if n == 0 {
 				again = time.Time{}
 				continue
@@ -161,7 +188,7 @@ func (s *Sender) Run(ctx context.Context) {
 			if s.Tell(ctx) {
 				pause.Reset(againPause)
 			} else {
-				pause.Reset(unsentEvery)
+				pause.Reset(s.unsent)
 			}
 			continue
 		}
@@ -183,7 +210,7 @@ func (s *Sender) Tell(ctx context.Context) bool {
 	for {
 		n, due, err := s.st.NextWrong(ctx)
 		if err != nil {
-			s.failed(ctx, "the next number", err)
+			failed(ctx, "the next number", err)
 			return false
 		}
 		if !due {
@@ -192,14 +219,14 @@ func (s *Sender) Tell(ctx context.Context) bool {
 		if err := s.tell(ctx, n); errors.Is(err, errNotNow) {
 			refused++
 		} else if err != nil {
-			s.failed(ctx, "katalog-manager", err)
+			failed(ctx, "katalog-manager", err)
 			return false
 		}
 	}
 }
 
 // failed logs a failure, which names neither a title nor an account.
-func (s *Sender) failed(ctx context.Context, what string, err error) {
+func failed(ctx context.Context, what string, err error) {
 	if ctx.Err() == nil {
 		log.Printf("chino-api: wrong counts: %s failed: %s", what, logline.Quote(err.Error()))
 	}
@@ -208,6 +235,7 @@ func (s *Sender) failed(ctx context.Context, what string, err error) {
 // refusal is why the catalog did not take a number.
 type refusal struct {
 	Code     string     `json:"code"`
+	Of       *string    `json:"of"`
 	Revision *int       `json:"revision"`
 	At       *time.Time `json:"at"`
 	Seq      *int64     `json:"seq"`
@@ -221,10 +249,11 @@ var errNotNow = errors.New("not taken now")
 func (s *Sender) tell(ctx context.Context, n store.WrongNumber) error {
 	body, err := json.Marshal(struct {
 		Count    int        `json:"count"`
+		Of       string     `json:"of"`
 		Revision int        `json:"revision"`
 		At       *time.Time `json:"at"`
 		Seq      int64      `json:"seq"`
-	}{n.Count, n.Match.Revision, n.Match.At, n.Seq})
+	}{n.Count, n.Match.Of, n.Match.Revision, n.Match.At, n.Seq})
 	if err != nil {
 		return err
 	}
@@ -239,8 +268,8 @@ func (s *Sender) tell(ctx context.Context, n store.WrongNumber) error {
 	switch {
 	case status == http.StatusNoContent:
 		return s.st.WrongTaken(ctx, n)
-	case status == http.StatusConflict && why.Code == "MATCH_CHANGED" && why.Revision != nil:
-		now := store.WrongMatch{Revision: *why.Revision, At: why.At}
+	case status == http.StatusConflict && why.Code == "MATCH_CHANGED" && why.Of != nil && why.Revision != nil:
+		now := store.WrongMatch{Of: *why.Of, Revision: *why.Revision, At: why.At}
 		if now.Same(n.Match) {
 			return errNotNow
 		}

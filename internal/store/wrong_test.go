@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -115,7 +116,8 @@ func Test6C32AnAnswerEndsTheWords(t *testing.T) {
 	for _, item := range []string{"answered", "anew", "stands", "long ago"} {
 		okWrong(t, st.SayWrong(ctx, "one", item, WrongMatch{Revision: 1}))
 	}
-	answers := map[string]WrongMatch{"answered": {1, at(-29 * day)}, "anew": {Revision: 2}, "stands": {Revision: 1}, "long ago": {1, at(-31 * day)}}
+	answers := map[string]WrongMatch{"answered": {Revision: 1, At: at(-29 * day)}, "anew": {Revision: 2}, "stands": {Revision: 1},
+		"long ago": {Revision: 1, At: at(-31 * day)}}
 	for range 8 {
 		n, due, err := st.NextWrong(ctx)
 		okWrong(t, err)
@@ -163,8 +165,77 @@ func Test6C32AnAnswerEndsTheWords(t *testing.T) {
 	}
 }
 
-// 6.C32: the catalog's later number, of before this database's, is passed; a
-// title it has not takes its words along.
+// 6.C32: a word that ended and is said again of the match there is now stands
+// again, and no sweep takes it; so does one whose match comes back.
+func Test6C32AWordSaidAgainStandsAgain(t *testing.T) {
+	st, ctx := testStore(t), context.Background()
+	was, now := WrongMatch{Of: "film", Revision: 1}, WrongMatch{Of: "film", Revision: 2}
+	open := func() (n int) {
+		t.Helper()
+		okWrong(t, st.p.QueryRow(ctx, `SELECT count(*) FROM wrong_words WHERE ended_at IS NULL`).Scan(&n))
+		return n
+	}
+	for _, who := range []string{"again", "silent"} {
+		okWrong(t, st.SayWrong(ctx, who, "film", was))
+	}
+	okWrong(t, st.WrongMatchChanged(ctx, nextWrong(t, st), now))
+	if n := open(); n != 0 {
+		t.Fatalf("%d words stand of another match", n)
+	}
+	execWrong(t, st, `UPDATE wrong_words SET ended_at = now() - interval '40 days'`)
+	okWrong(t, st.SayWrong(ctx, "again", "film", now))
+	if n := open(); n != 1 {
+		t.Errorf("said again %d words stand, want 1", n)
+	}
+	okWrong(t, st.SweepWrong(ctx))
+	if words, err := st.WrongWords(ctx, "again", []string{"film"}); err != nil || !words["film"].Same(now) {
+		t.Errorf("after the sweep the word is %+v, %v", words, err)
+	}
+	if words, err := st.WrongWords(ctx, "silent", []string{"film"}); err != nil || len(words) != 0 {
+		t.Errorf("the other's is kept: %+v, %v", words, err)
+	}
+	okWrong(t, st.WrongMatchChanged(ctx, nextWrong(t, st), was))
+	okWrong(t, st.WrongMatchChanged(ctx, nextWrong(t, st), now))
+	if n := open(); n != 1 {
+		t.Errorf("its match came back, and %d words stand, want 1", n)
+	}
+}
+
+// 6.C32: a match of the same revision and answer is another one where it is
+// another series': the word of before ends and is not counted.
+func Test6C32AnotherSeriesMatchIsAnother(t *testing.T) {
+	st, ctx := testStore(t), context.Background()
+	was, now := WrongMatch{Of: "show", Revision: 1}, WrongMatch{Of: "another", Revision: 1}
+	okWrong(t, st.SayWrong(ctx, "one", "ep", was))
+	okWrong(t, st.WrongMatchChanged(ctx, nextWrong(t, st), now))
+	n := nextWrong(t, st)
+	if n.Count != 0 || !n.Match.Same(now) {
+		t.Errorf("of the other series' match: %+v", n)
+	}
+	okWrong(t, st.SayWrong(ctx, "one", "ep", now))
+	if n = nextWrong(t, st); n.Count != 1 || !n.Match.Same(now) {
+		t.Errorf("said again: %+v", n)
+	}
+}
+
+// 6.C32: a deletion that is committed has the catalog told at once.
+func Test6C32ADeletionIsToldAtOnce(t *testing.T) {
+	st, ctx := testStore(t), context.Background()
+	okWrong(t, st.SayWrong(ctx, "one", "film", WrongMatch{}))
+	<-st.WrongChanged()
+	d, err := st.DeleteUserData(ctx, "one")
+	okWrong(t, err)
+	okWrong(t, d.Commit(ctx))
+	select {
+	case <-st.WrongChanged():
+	default:
+		t.Error("nobody is told of the deletion")
+	}
+}
+
+// 6.C32: the catalog's later number, of before this database's, is passed; one
+// that no title comes to is not, and leaves the title's own due later; a title it
+// has not takes its words along.
 func Test6C32WhatTheCatalogRefuses(t *testing.T) {
 	st, ctx := testStore(t), context.Background()
 	okWrong(t, st.SayWrong(ctx, "one", "film", WrongMatch{Revision: 1}))
@@ -176,6 +247,13 @@ func Test6C32WhatTheCatalogRefuses(t *testing.T) {
 	okWrong(t, st.WrongOlder(ctx, n, 7))
 	if got := wrongRowOf(t, st, "film").Seq; got != 51 {
 		t.Errorf("an earlier one put it to %d", got)
+	}
+	for _, seq := range []int64{wrongSeqMost + 1, 1 << 53, math.MaxInt64} {
+		okWrong(t, st.WrongOlder(ctx, n, seq))
+		if got := wrongRowOf(t, st, "film").Seq; got != 51 {
+			t.Errorf("%d put it to %d", seq, got)
+		}
+		noneDue(t, st, "after a number no title comes to")
 	}
 	okWrong(t, st.WrongTitleGone(ctx, WrongNumber{ItemID: "film", Seq: n.Seq - 1}))
 	if r := wrongRowOf(t, st, "film"); r.Words != 1 {

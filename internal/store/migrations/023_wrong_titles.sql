@@ -1,8 +1,9 @@
 -- "This is the wrong movie" (6.C32, K.C52; store, wrong.go).
 --
 -- wrong_words: who says it of which title, of which match and which answer to
--- it (revision and answered_at, as katalog-api gave them), and once either is
--- another, since when (ended_at): 30 days later the row goes.
+-- it (match_of, an episode's series, revision and answered_at, as katalog-api
+-- gave them), and once one of them is another, since when (ended_at): 30 days
+-- later the row goes.
 --
 -- wrong_titles: how the catalog is told how many people say it of a title, and
 -- of which match. seq rises with each change, sent is the last one the catalog
@@ -22,6 +23,7 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS wrong_words (
   user_id     TEXT        NOT NULL,
   item_id     TEXT        NOT NULL,
+  match_of    TEXT        NOT NULL,
   revision    INTEGER     NOT NULL,
   answered_at TIMESTAMPTZ,
   said_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -36,6 +38,7 @@ CREATE TABLE IF NOT EXISTS wrong_titles (
   item_id     TEXT        PRIMARY KEY,
   seq         BIGINT      NOT NULL DEFAULT 1,
   sent        BIGINT      NOT NULL DEFAULT 0,
+  match_of    TEXT        NOT NULL,
   revision    INTEGER     NOT NULL,
   answered_at TIMESTAMPTZ,
   next_at     TIMESTAMPTZ NOT NULL DEFAULT now(),

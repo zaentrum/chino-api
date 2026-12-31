@@ -25,18 +25,23 @@ const (
 	WrongKept = 30 * 24 * time.Hour
 	// wrongRetry is when a number the catalog did not take is told again.
 	wrongRetry = time.Minute
+	// wrongSeqMost is the highest seq of the catalog's that a title goes on from:
+	// far below the 2^53 the catalog takes, so that no title comes there.
+	wrongSeqMost = int64(1) << 52
 )
 
 // WrongMatch is which match a title has and when it was last answered, nil for
-// never, as katalog-api says it.
+// never, as katalog-api says it. Of is whose match it is: the title, an episode's
+// series.
 type WrongMatch struct {
+	Of       string
 	Revision int
 	At       *time.Time
 }
 
 // Same reports whether m is o, to the microsecond the database keeps.
 func (m WrongMatch) Same(o WrongMatch) bool {
-	return m.Revision == o.Revision && (m.At == nil) == (o.At == nil) &&
+	return m.Of == o.Of && m.Revision == o.Revision && (m.At == nil) == (o.At == nil) &&
 		(m.At == nil || m.At.Truncate(time.Microsecond).Equal(o.At.Truncate(time.Microsecond)))
 }
 
@@ -53,20 +58,21 @@ func (e *TooManyWrong) Error() string {
 func (s *Store) SayWrong(ctx context.Context, userID, itemID string, m WrongMatch) error {
 	return s.wrongWord(ctx, userID, func(tx pgx.Tx) error {
 		// The row is there and held before the word is looked at.
-		if _, err := tx.Exec(ctx, `INSERT INTO wrong_titles (item_id, revision, answered_at) VALUES ($1, $2, $3)
-			ON CONFLICT (item_id) DO UPDATE SET item_id = excluded.item_id`, itemID, m.Revision, m.At); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO wrong_titles (item_id, match_of, revision, answered_at) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (item_id) DO UPDATE SET item_id = excluded.item_id`, itemID, m.Of, m.Revision, m.At); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO wrong_words AS w (user_id, item_id, revision, answered_at) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (user_id, item_id) DO UPDATE SET revision = excluded.revision, answered_at = excluded.answered_at,
-				said_at = now(), ended_at = NULL
-			WHERE w.ended_at IS NOT NULL OR w.revision <> excluded.revision OR w.answered_at IS DISTINCT FROM excluded.answered_at`,
-			userID, itemID, m.Revision, m.At)
+		tag, err := tx.Exec(ctx, `INSERT INTO wrong_words AS w (user_id, item_id, match_of, revision, answered_at) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (user_id, item_id) DO UPDATE SET match_of = excluded.match_of, revision = excluded.revision,
+				answered_at = excluded.answered_at, said_at = now(), ended_at = NULL
+			WHERE w.ended_at IS NOT NULL OR (w.match_of, w.revision) <> (excluded.match_of, excluded.revision)
+				OR w.answered_at IS DISTINCT FROM excluded.answered_at`,
+			userID, itemID, m.Of, m.Revision, m.At)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE wrong_titles SET seq = seq + 1, next_at = now(), revision = $2, answered_at = $3
-			WHERE item_id = $1`, itemID, m.Revision, m.At)
+		_, err = tx.Exec(ctx, `UPDATE wrong_titles SET seq = seq + 1, next_at = now(), match_of = $2, revision = $3, answered_at = $4
+			WHERE item_id = $1`, itemID, m.Of, m.Revision, m.At)
 		return err
 	})
 }
@@ -126,7 +132,7 @@ func wrongPress(ctx context.Context, tx pgx.Tx, userID string) error {
 // WrongWords are the matches userID's words of the titles ids are of, by title;
 // one they said nothing of is not in it.
 func (s *Store) WrongWords(ctx context.Context, userID string, ids []string) (map[string]WrongMatch, error) {
-	rows, err := s.p.Query(ctx, `SELECT item_id, revision, answered_at FROM wrong_words
+	rows, err := s.p.Query(ctx, `SELECT item_id, match_of, revision, answered_at FROM wrong_words
 		WHERE user_id = $1 AND item_id = ANY($2::text[])`, userID, ids)
 	if err != nil {
 		return nil, err
@@ -134,7 +140,7 @@ func (s *Store) WrongWords(ctx context.Context, userID string, ids []string) (ma
 	out := map[string]WrongMatch{}
 	var id string
 	var m WrongMatch
-	_, err = pgx.ForEachRow(rows, []any{&id, &m.Revision, &m.At}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &m.Of, &m.Revision, &m.At}, func() error {
 		out[id] = m
 		return nil
 	})
@@ -167,8 +173,8 @@ func (s *Store) NextWrong(ctx context.Context) (n WrongNumber, due bool, err err
 		err := tx.QueryRow(ctx, `UPDATE wrong_titles SET next_at = now() + $1::bigint * interval '1 second'
 			WHERE item_id = (SELECT item_id FROM wrong_titles WHERE seq > sent AND next_at <= now()
 				ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-			RETURNING item_id, seq, revision, answered_at`, int64(wrongRetry/time.Second)).
-			Scan(&n.ItemID, &n.Seq, &n.Match.Revision, &n.Match.At)
+			RETURNING item_id, seq, match_of, revision, answered_at`, int64(wrongRetry/time.Second)).
+			Scan(&n.ItemID, &n.Seq, &n.Match.Of, &n.Match.Revision, &n.Match.At)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -179,8 +185,8 @@ func (s *Store) NextWrong(ctx context.Context) (n WrongNumber, due bool, err err
 		// Counted in a statement of its own, which sees what was committed
 		// before the row was held.
 		return tx.QueryRow(ctx, `SELECT count(*) FROM wrong_words
-			WHERE item_id = $1 AND revision = $2 AND answered_at IS NOT DISTINCT FROM $3`,
-			n.ItemID, n.Match.Revision, n.Match.At).Scan(&n.Count)
+			WHERE item_id = $1 AND match_of = $2 AND revision = $3 AND answered_at IS NOT DISTINCT FROM $4`,
+			n.ItemID, n.Match.Of, n.Match.Revision, n.Match.At).Scan(&n.Count)
 	})
 	return n, due && err == nil, err
 }
@@ -220,8 +226,8 @@ func (s *Store) WrongTaken(ctx context.Context, n WrongNumber) error {
 // WrongMatchChanged: the catalog refused n, as the title's match is now.
 func (s *Store) WrongMatchChanged(ctx context.Context, n WrongNumber, now WrongMatch) error {
 	return s.ofWrong(ctx, n, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE wrong_titles SET seq = seq + 1, next_at = now(), revision = $2, answered_at = $3
-			WHERE item_id = $1`, n.ItemID, now.Revision, now.At); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE wrong_titles SET seq = seq + 1, next_at = now(), match_of = $2, revision = $3, answered_at = $4
+			WHERE item_id = $1`, n.ItemID, now.Of, now.Revision, now.At); err != nil {
 			return err
 		}
 		return endWrong(ctx, tx, n.ItemID, now)
@@ -232,17 +238,21 @@ func (s *Store) WrongMatchChanged(ctx context.Context, n WrongNumber, now WrongM
 // was given, else now. A word that is of m has not ended.
 func endWrong(ctx context.Context, tx pgx.Tx, itemID string, m WrongMatch) error {
 	_, err := tx.Exec(ctx, `UPDATE wrong_words SET ended_at = CASE
-				WHEN revision = $2 AND answered_at IS NOT DISTINCT FROM $3 THEN NULL
-				WHEN revision = $2 THEN COALESCE($3::timestamptz, now())
+				WHEN match_of = $2 AND revision = $3 AND answered_at IS NOT DISTINCT FROM $4 THEN NULL
+				WHEN match_of = $2 AND revision = $3 THEN COALESCE($4::timestamptz, now())
 				ELSE now() END
-			WHERE item_id = $1 AND (ended_at IS NULL) <> (revision = $2 AND answered_at IS NOT DISTINCT FROM $3)`,
-		itemID, m.Revision, m.At)
+			WHERE item_id = $1 AND (ended_at IS NULL) <> (match_of = $2 AND revision = $3 AND answered_at IS NOT DISTINCT FROM $4)`,
+		itemID, m.Of, m.Revision, m.At)
 	return err
 }
 
 // WrongOlder: the catalog refused n, as it has the later number seq, of before
-// this database's.
+// this database's. One past wrongSeqMost is none a title came to: n stays due
+// until the catalog, a day after it was last told that one, takes any.
 func (s *Store) WrongOlder(ctx context.Context, n WrongNumber, seq int64) error {
+	if seq > wrongSeqMost {
+		return nil
+	}
 	_, err := s.p.Exec(ctx, `UPDATE wrong_titles SET seq = $2::bigint + 1, next_at = now() WHERE item_id = $1 AND seq <= $2::bigint`,
 		n.ItemID, seq)
 	return err

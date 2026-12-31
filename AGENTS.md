@@ -47,7 +47,7 @@ connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
 collections, a list's number without the titles that are gone, a renamed
 list's number, a person's own devices, moving a stream, the words that a title
-is the wrong one: 400 of the 719)
+is the wrong one: 412 of the 731)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.
@@ -196,9 +196,13 @@ inside its cluster ([how it is deployed](https://github.com/zaentrum/zaentrum/bl
   theirs do. The model of 300 rounds
   (`Test6C32TheCatalogsNumberIsHowManySayIt`) takes another catalog where a file
   beside the tests sets `newRealCatalog`; it was run so on the two real servers
-  out of this tree. Two instances are two routers and senders of one process. No
-  test waits the minute, the hour, the 10 minutes or the 30 days: they move the
-  times the database keeps. The access log of a proxy in front of chino-api is
+  out of this tree. Two instances are two routers and senders of one process. A
+  database put back to an earlier state is its tables written anew from a copy, no
+  restore of a real backup; that a match and its revision come again after one
+  cannot be told from the match before. No
+  test waits the minute, the hour, the 10 minutes, the catalog's day or the 30
+  days: they move the times the database keeps, or give the sender and the sweep
+  shorter ones. The access log of a proxy in front of chino-api is
   the installation's own, and is not looked at.
 - The process's start (`cmd/server`) has no test, the hourly sweeps it starts
   among it, of the cast passes and sessions (`store.SweepCast` itself has

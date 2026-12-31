@@ -181,7 +181,7 @@ func (t wrongTitles) stamp(ctx context.Context, userID string, items []*katalog.
 func wrongState(word store.WrongMatch, it *katalog.Item) katalog.WrongState {
 	now := matchOf(it)
 	switch {
-	case word.Revision != now.Revision:
+	case word.Of != now.Of || word.Revision != now.Revision:
 		return wrongCorrected
 	case word.Same(now) || now.At == nil:
 		return wrongReported
@@ -192,5 +192,5 @@ func wrongState(word store.WrongMatch, it *katalog.Item) katalog.WrongState {
 }
 
 func matchOf(it *katalog.Item) store.WrongMatch {
-	return store.WrongMatch{Revision: it.TitleMatch.Revision, At: it.TitleMatch.At}
+	return store.WrongMatch{Of: it.TitleMatch.Of, Revision: it.TitleMatch.Revision, At: it.TitleMatch.At}
 }

@@ -43,7 +43,8 @@ func NewRouter(cfg config.Config, st *store.Store, events *eventsse.Broker) (htt
 // first client asks it, also where katalog-api comes up after this server. And
 // it hears, until ctx ends, what the instances tell each other of people's
 // devices; then the devices' connections end at once. And it tells the catalog,
-// until ctx ends, how many people say a title is the wrong one.
+// until ctx ends, how many people say a title is the wrong one, and deletes what
+// is kept of that once it has had its time, also where it tells none.
 func StartRouter(ctx context.Context, cfg config.Config, st *store.Store, events *eventsse.Broker) (http.Handler, error) {
 	catalog := katalog.New(cfg.KatalogBaseURL)
 	go catalog.KeepFeatures(ctx)
@@ -59,6 +60,7 @@ func StartRouter(ctx context.Context, cfg config.Config, st *store.Store, events
 	if err == nil {
 		go hub.Run(ctx)
 		go sender.Run(ctx)
+		go wrongcounts.Sweep(ctx, st)
 	}
 	return h, err
 }

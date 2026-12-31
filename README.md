@@ -1247,11 +1247,12 @@ episode of `GET /api/v1/series/{id}/episodes` says what became of it:
 series) or was described by hand; `checked`, an admin answered that it is
 right; `null`, the person said nothing.
 
-chino-api keeps the account, the title, which match the title had and when that
-was last answered, when it was said, and once either is another when it ended;
-30 days after that it is deleted, and with the account or the title at once. For
-the limit it keeps the times of an account's last presses, without a title,
-for 10 minutes. katalog-manager is told how many people say it and nothing of
+chino-api keeps the account, the title, which match the title had (an episode's is
+its series', and another one under another series) and when that was last answered,
+when it was said, and once either is another when it ended; 30 days after that it
+is deleted, and with the account or the title at once. For the limit it keeps the
+times of an account's last presses, without a title, for 10 minutes. Both times
+hold without a key too; only that a match is another one is not learned of then. katalog-manager is told how many people say it and nothing of
 them, and no log line says who said it of what: the request log has neither the
 title nor the client's address on the two routes.
 
@@ -1260,7 +1261,8 @@ after each change, once a minute while it was not taken, and every number once
 an hour, in small groups from a minute of each instance's own on, which is also
 how a new match or an answer is learned of. Each has an order of its own
 (`seq`), so that an earlier one never replaces a later one, whichever instance
-sends it. The request is signed with a key derived from `STREAM_SIGNING_KEY`
+sends it. The catalog counts one for a day after it was last told: what it has of
+before one of the two databases was put back to an earlier state ends so. The request is signed with a key derived from `STREAM_SIGNING_KEY`
 (`internal/auth/wrongsign.go`): chino-api has no account at the catalog. So
 `features.wrongTitle` is true only with a database, sign-in on and
 `STREAM_SIGNING_KEY`, where katalog-manager has the same key and takes numbers

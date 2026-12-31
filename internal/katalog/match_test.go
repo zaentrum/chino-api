@@ -20,8 +20,8 @@ func TestKC52ATitlesMatchIsRead(t *testing.T) {
 	c := New(kat.URL)
 	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
 	for match, want := range map[string]*TitleMatch{
-		`,"match":{"revision":3,"answered":"checked","at":"2026-01-02T03:04:05.123456Z"}`: {3, "checked", &at},
-		`,"match":{"revision":0,"answered":null,"at":null}`:                               {},
+		`,"match":{"of":"show","revision":3,"answered":"checked","at":"2026-01-02T03:04:05.123456Z"}`: {"show", 3, "checked", &at},
+		`,"match":{"of":"","revision":0,"answered":null,"at":null}`:                                   {},
 		`,"match":"title"`:             nil,
 		`,"match":null`:                nil,
 		`,"match":{"revision":"many"}`: nil,
@@ -33,7 +33,7 @@ func TestKC52ATitlesMatchIsRead(t *testing.T) {
 			t.Fatalf("%s: %v", match, err)
 		}
 		got := it.TitleMatch
-		if (got == nil) != (want == nil) || got != nil && (got.Revision != want.Revision || got.Answered != want.Answered ||
+		if (got == nil) != (want == nil) || got != nil && (got.Of != want.Of || got.Revision != want.Revision || got.Answered != want.Answered ||
 			(got.At == nil) != (want.At == nil) || got.At != nil && !got.At.Equal(*want.At)) {
 			t.Errorf("%s: %+v, want %+v", match, got, want)
 		}
