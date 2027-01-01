@@ -1,13 +1,17 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zaentrum/chino-api/internal/config"
 	"github.com/zaentrum/chino-api/internal/eventsse"
+	"github.com/zaentrum/chino-api/internal/store"
 )
 
 // trackAnswer is the answer of GET progress at path, its keys in one order.
@@ -84,6 +88,8 @@ func Test11C56ProgressKeepsTheTracksPicked(t *testing.T) {
 		step(what, at("640")+`,"tracks":`+bad+`}`, with("640", audio+","+off))
 	}
 
+	step("an unknown language", at("645")+`,"tracks":{"audio":{"language":"und"},"subtitle":{"language":"und","forced":true}}}`,
+		with("645", `"audio":{"language":"und","commentary":false,"described":false},"subtitle":{"language":"und","sdh":false,"forced":true,"commentary":false}`))
 	step("at most 30 s", at("30")+`,"tracks":{`+audio+`}}`, `{"position_sec":30}`)
 	step("and then on", at("640")+`}`, `{"position_sec":640}`)
 	step("picked again", at("650")+`,"tracks":{`+audio+`}}`, with("650", audio))
@@ -115,6 +121,46 @@ func Test11C56ACastSessionSavesTheSendersTracks(t *testing.T) {
 	for _, id := range []string{castE1, castE2} {
 		if got := trackAnswer(t, h, sender, "/api/v1/items/"+id+"/progress"); got != want {
 			t.Errorf("the sender reads %s of %s, want %s", got, id, want)
+		}
+	}
+}
+
+// A save of a session another device took over is 410 and writes no pick.
+func Test11C56AMovedSessionWritesNoPick(t *testing.T) {
+	st, dsn := testStoreAt(t)
+	is := newIssuer(t)
+	katalog := ratedKatalog(t)
+	h, err := NewRouter(config.Config{OIDCIssuer: is.URL, OIDCAudience: "chino", OIDCEnabled: true,
+		KatalogBaseURL: katalog.URL, StreamBaseURL: "http://chino-stream.invalid",
+		ArtworkBaseURL: "http://katalog-manager.invalid", StreamSigningKey: signingKey}, st, eventsse.NewBroker())
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := bearerWith(t, is, "anna", nil)
+	const path = "/api/v1/items/kid/progress"
+	saveProgress(t, h, viewer, path, `{"position_sec":600,"duration_sec":3000,"tracks":{"audio":{"language":"de"}}}`)
+	want := trackAnswer(t, h, viewer, path)
+
+	session, _, err := st.OpenPlaySession(context.Background(), "anna", store.PlayOpening{
+		Kind: store.PlayKindPlay, ItemID: "kid", DeviceID: "tv-1", DeviceName: "TV", DeviceKind: "tv", Client: "app 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(context.Background(), `UPDATE play_sessions SET moved_to = $2 WHERE id = $1`, session, strings.Repeat("9", 32)); err != nil {
+		t.Fatal(err)
+	}
+	for _, age := range []string{"", `,"played_ms_ago":0`} {
+		body := `{"position_sec":700,"duration_sec":3000,"session":"` + session + `"` + age + `,"tracks":{"audio":{"language":"fr"}}}`
+		if w := send(h, http.MethodPost, path, viewer, body); w.Code != http.StatusGone {
+			t.Errorf("POST %s: %d %s, want 410", body, w.Code, w.Body)
+		}
+		if got := trackAnswer(t, h, viewer, path); got != want {
+			t.Errorf("after the moved session's save: %s, want %s", got, want)
 		}
 	}
 }

@@ -104,30 +104,43 @@ type Picks struct {
 	Forget   bool
 }
 
-// forgets is whether a save of positionSec keeps no pick, by what the save
-// itself says; the statement asks again with the length the row keeps.
-func (p Picks) forgets(positionSec, durationSec int) bool {
-	return p.Forget || positionSec <= MinResumeSec || Finished(positionSec, durationSec)
+// forgets is whether a save of positionSec takes the picks off whatever its
+// row holds: a dismiss, or a position in the start. Whether it is in the
+// finished end the statement says, by the length the row will have.
+func (p Picks) forgets(positionSec int) bool {
+	return p.Forget || positionSec <= MinResumeSec
 }
 
 // args are the statement's parameters of p: the two picks, and forgets.
-func (p Picks) args(positionSec, durationSec int) []any {
+func (p Picks) args(positionSec int) []any {
 	arg := func(pick json.RawMessage) any {
 		if pick == nil {
 			return nil
 		}
 		return string(pick)
 	}
-	return []any{arg(p.Audio), arg(p.Subtitle), p.forgets(positionSec, durationSec)}
+	return []any{arg(p.Audio), arg(p.Subtitle), p.forgets(positionSec)}
+}
+
+// newPick is what the statement of a save writes into a pick column of a new
+// row: the save's pick (the parameter pick), or nothing where the position
+// ($3 of $4) forgets.
+func newPick(pick, forget string) string {
+	return `CASE WHEN ` + forget + `::boolean OR ` + finishedExpr("$3::integer", "$4::integer") + `
+			            THEN NULL ELSE ` + pick + `::jsonb END`
 }
 
 // keptPick is what the statement of a save writes over the pick column of a
 // row there is: nothing where the position forgets (the parameter forget, or
-// finished by the length the row keeps), else the save's pick, else the row's.
-func keptPick(column, forget string) string {
+// finished by the length the row keeps), else the save's pick (the parameter
+// pick, not EXCLUDED's, which is judged by the save's length), else the
+// row's, where that had a resume point: a pick an earlier chino-api left
+// beside none is not brought back.
+func keptPick(column, pick, forget string) string {
 	finished := finishedExpr("EXCLUDED.position_sec", "GREATEST(EXCLUDED.duration_sec, p.duration_sec)")
-	return column + ` = CASE WHEN ` + forget + `::boolean OR ` + finished + `
-				       THEN NULL ELSE COALESCE(EXCLUDED.` + column + `, p.` + column + `) END`
+	return column + ` = CASE WHEN ` + forget + `::boolean OR ` + finished + ` THEN NULL
+				       ELSE COALESCE(` + pick + `::jsonb, CASE WHEN p.position_sec > ` + strconv.Itoa(MinResumeSec) + ` AND NOT ` + finishedSQL + `
+				                                        THEN p.` + column + ` END) END`
 }
 
 // GetResume is GetProgress with the length the position was saved against,
@@ -1003,7 +1016,7 @@ func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, it
 	if positionSec < 0 {
 		positionSec = 0
 	}
-	args := append([]any{userID, itemIDs, positionSec, durationSec}, picks.args(positionSec, durationSec)...)
+	args := append([]any{userID, itemIDs, positionSec, durationSec}, picks.args(positionSec)...)
 	with, unless, answer := "", "", "false"
 	if session != "" {
 		with, unless = namedSession("$8")
@@ -1020,14 +1033,15 @@ func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, it
 			   INSERT INTO playback_progress AS p
 			     (user_id, item_id, position_sec, duration_sec, updated_at, audio_pick, subtitle_pick)
 			   SELECT $1, id, $3, $4, now(),
-			          CASE WHEN NOT $7::boolean THEN $5::jsonb END, CASE WHEN NOT $7::boolean THEN $6::jsonb END
+			          `+newPick("$5", "$7")+`,
+			          `+newPick("$6", "$7")+`
 			     FROM unnest($2::text[]) AS t(id)`+unless+`
 			   ON CONFLICT (user_id, item_id) DO UPDATE
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
 			         updated_at   = now(),
-			         `+keptPick("audio_pick", "$7")+`,
-			         `+keptPick("subtitle_pick", "$7")+`
+			         `+keptPick("audio_pick", "$5", "$7")+`,
+			         `+keptPick("subtitle_pick", "$6", "$7")+`
 			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`
 			 SELECT `+answer, args...).Scan(&moved)
@@ -1060,7 +1074,7 @@ func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session stri
 	if positionSec < 0 {
 		positionSec = 0
 	}
-	args := append([]any{userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds()}, picks.args(positionSec, durationSec)...)
+	args := append([]any{userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds()}, picks.args(positionSec)...)
 	with, unless, answer := "", "", "false"
 	if session != "" {
 		with, unless = namedSession("$9")
@@ -1078,14 +1092,15 @@ func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session stri
 			   INSERT INTO playback_progress AS p
 			     (user_id, item_id, position_sec, duration_sec, updated_at, audio_pick, subtitle_pick)
 			   SELECT $1, id, $3, $4, now() - ($5::double precision * interval '1 millisecond'),
-			          CASE WHEN NOT $8::boolean THEN $6::jsonb END, CASE WHEN NOT $8::boolean THEN $7::jsonb END
+			          `+newPick("$6", "$8")+`,
+			          `+newPick("$7", "$8")+`
 			     FROM unnest($2::text[]) AS t(id)`+unless+`
 			   ON CONFLICT (user_id, item_id) DO UPDATE
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
 			         updated_at   = EXCLUDED.updated_at,
-			         `+keptPick("audio_pick", "$8")+`,
-			         `+keptPick("subtitle_pick", "$8")+`
+			         `+keptPick("audio_pick", "$6", "$8")+`,
+			         `+keptPick("subtitle_pick", "$7", "$8")+`
 			     WHERE p.updated_at < EXCLUDED.updated_at
 			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`

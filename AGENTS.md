@@ -47,7 +47,7 @@ connections' time zone, watch counts, the most watched sorts, the most watched
 history, the watched marks of a collection's titles, a cast at the
 collections, a list's number without the titles that are gone, a renamed
 list's number, a person's own devices, moving a stream, the words that a title
-is the wrong one: 416 of the 735)
+is the wrong one: 419 of the 738)
 need a PostgreSQL in which they may
 create and drop schemas, named by
 `CHINO_API_TEST_DATABASE_URL`; each works in a schema of its own and drops it.

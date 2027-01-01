@@ -130,3 +130,72 @@ func Test11C56ALatePickIsWrittenOnlyWithItsPosition(t *testing.T) {
 		t.Errorf("after a newer finished position: %q", got)
 	}
 }
+
+// A row an earlier chino-api saved in the start or in the finished end still
+// holds its picks: a later save brings none of them back, and keeps its own.
+func Test11C56APickBesideNoResumePointIsNotBroughtBack(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	save := func(item string, pos int, picks Picks) {
+		t.Helper()
+		if err := st.SaveProgressFrom(ctx, "anna", "", []string{item}, pos, 3000, picks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for item, earlier := range map[string]int{"start": 30, "end": 2900} {
+		for _, late := range []bool{false, true} {
+			save(item, 600, Picks{Audio: pickOf("de"), Subtitle: pickOf("en")})
+			// The earlier chino-api writes the position and leaves the picks.
+			playExec(t, st, `UPDATE playback_progress SET position_sec = $2, updated_at = now() - interval '1 hour' WHERE item_id = $1`, item, earlier)
+			if late {
+				if _, err := st.SaveProgressPlayedFrom(ctx, "anna", "", []string{item}, 600, 3000, 0, Picks{Subtitle: pickOf("fr")}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				save(item, 600, Picks{Subtitle: pickOf("fr")})
+			}
+			if got := picksOf(t, st, "anna", item); got != "- fr" {
+				t.Errorf("after a save at %d by an earlier server (late %v): %q", earlier, late, got)
+			}
+		}
+	}
+}
+
+// Finished is judged by the length the row keeps: a save that tells a shorter
+// one takes no pick from a title that still has its resume point.
+func Test11C56AShorterLengthTakesNoPickFromAResumePoint(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	for i, late := range []bool{false, true} {
+		item := []string{"m1", "m2"}[i]
+		save := func(pos, dur int, picks Picks) {
+			t.Helper()
+			var err error
+			if late {
+				_, err = st.SaveProgressPlayedFrom(ctx, "anna", "", []string{item}, pos, dur, 0, picks)
+			} else {
+				err = st.SaveProgressFrom(ctx, "anna", "", []string{item}, pos, dur, picks)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(600, 6000, Picks{Audio: pickOf("de")})
+		save(2900, 3000, Picks{})
+		if got := picksOf(t, st, "anna", item); got != "de -" {
+			t.Errorf("a shorter length (late %v): %q", late, got)
+		}
+		save(2910, 3000, Picks{Subtitle: pickOf("en")})
+		if got := picksOf(t, st, "anna", item); got != "de en" {
+			t.Errorf("a pick beside a shorter length (late %v): %q", late, got)
+		}
+	}
+	// A first save in the finished end keeps none.
+	if err := st.SaveProgressFrom(ctx, "ben", "", []string{"m1"}, 2900, 3000, Picks{Audio: pickOf("de")}); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := st.p.QueryRow(ctx, `SELECT count(audio_pick) FROM playback_progress WHERE user_id = 'ben'`).Scan(&kept); err != nil || kept != 0 {
+		t.Errorf("a first save in the finished end: %d picks (%v)", kept, err)
+	}
+}
