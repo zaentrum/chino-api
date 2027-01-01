@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -32,13 +33,64 @@ type progressBody struct {
 	// Session is the play session whose player saves (14.C13); left out by a
 	// player without one, and by apps from before there were moves.
 	Session string `json:"session,omitempty"`
+	// Tracks is the audio and the subtitles the viewer picked (11.C56); what
+	// it leaves out, or names as null, keeps what is saved.
+	Tracks *trackPicks `json:"tracks,omitempty"`
+}
+
+// trackPicks is the picks of a title, as a player sends them and as it is
+// given them back.
+type trackPicks struct {
+	Audio    *audioPick    `json:"audio,omitempty"`
+	Subtitle *subtitlePick `json:"subtitle,omitempty"`
+}
+
+// audioPick names an audio track by its language and kind, not by its place
+// in the title's list.
+type audioPick struct {
+	Language   string `json:"language"`
+	Commentary bool   `json:"commentary"`
+	Described  bool   `json:"described"`
+}
+
+// subtitlePick is audioPick for subtitles; off is its language alone
+// (subtitlesOff).
+type subtitlePick struct {
+	Language   string `json:"language"`
+	SDH        bool   `json:"sdh"`
+	Forced     bool   `json:"forced"`
+	Commentary bool   `json:"commentary"`
+}
+
+// picks is t as the store keeps it. A pick whose language is no language tag
+// (isLanguageTag, which bounds its length; "off" only for subtitles) is left
+// out, so that what is saved stays: the position is saved all the same. Only
+// the fields above are kept.
+func (t *trackPicks) picks() store.Picks {
+	var p store.Picks
+	if t == nil {
+		return p
+	}
+	if a := t.Audio; a != nil && isLanguageTag(a.Language) && !strings.EqualFold(a.Language, subtitlesOff) {
+		p.Audio, _ = json.Marshal(a) // strings and booleans: cannot fail
+	}
+	if s := t.Subtitle; s != nil && isLanguageTag(s.Language) {
+		if strings.EqualFold(s.Language, subtitlesOff) {
+			p.Subtitle, _ = json.Marshal(map[string]string{"language": subtitlesOff})
+		} else {
+			p.Subtitle, _ = json.Marshal(s)
+		}
+	}
+	return p
 }
 
 // getProgress returns { position_sec } for the current user + item: the
 // resume point. 200 with zero is the normal "never watched" state, and the
 // one of a title the viewer finished (store.Finished: its last 5 % or 2
 // minutes), which Play starts over - that one with finished: true, so a
-// client can tell it from one never begun. The item's own row:
+// client can tell it from one never begun. With a resume point, tracks is the
+// audio and the subtitles picked for it (11.C56), each where one is kept. The
+// item's own row:
 // an episode of a file that holds several has the file's position because
 // each write of it went to each of them (postProgress).
 func getProgress(s *store.Store) http.HandlerFunc {
@@ -58,6 +110,16 @@ func getProgress(s *store.Store) http.HandlerFunc {
 		if res.Finished {
 			body["finished"] = true
 		}
+		tracks := map[string]json.RawMessage{}
+		if res.Audio != nil {
+			tracks["audio"] = res.Audio
+		}
+		if res.Subtitle != nil {
+			tracks["subtitle"] = res.Subtitle
+		}
+		if len(tracks) > 0 {
+			body["tracks"] = tracks
+		}
 		writeJSON(w, http.StatusOK, body)
 	}
 }
@@ -74,7 +136,9 @@ func getProgress(s *store.Store) http.HandlerFunc {
 // stays finished when the phone's earlier second comes in later. A position
 // that names its play session is refused with 410 session_ended where another
 // device took that session's stream over (14.C13): nothing is written, so it
-// does not undo where the new device is.
+// does not undo where the new device is. The picks (tracks, 11.C56) are
+// written with the position, and only where it is; a position that leaves no
+// resume point, or a dismiss, takes them off (store.Picks).
 func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, _ := auth.SubjectFromContext(r.Context())
@@ -101,6 +165,8 @@ func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 		if auth.PlaySessionID(body.Session) {
 			session = body.Session
 		}
+		picks := body.Tracks.picks()
+		picks.Forget = body.Dismiss
 		refused := func(err error) {
 			if errors.Is(err, store.ErrPlayMoved) {
 				auth.WriteSessionMoved(w)
@@ -109,7 +175,7 @@ func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 			storeFailed(w, r, err)
 		}
 		if body.PlayedMsAgo == nil {
-			if err := s.SaveProgressFrom(r.Context(), userID, session, ids, body.PositionSec, body.DurationSec); err != nil {
+			if err := s.SaveProgressFrom(r.Context(), userID, session, ids, body.PositionSec, body.DurationSec, picks); err != nil {
 				refused(err)
 				return
 			}
@@ -122,7 +188,7 @@ func postProgress(s *store.Store, kc *katalog.Client) http.HandlerFunc {
 		} else {
 			// An age below zero (a clock set back since) is now's.
 			ago := time.Duration(max(*body.PlayedMsAgo, 0)) * time.Millisecond
-			won, err := s.SaveProgressPlayedFrom(r.Context(), userID, session, ids, body.PositionSec, body.DurationSec, ago)
+			won, err := s.SaveProgressPlayedFrom(r.Context(), userID, session, ids, body.PositionSec, body.DurationSec, ago, picks)
 			if err != nil {
 				refused(err)
 				return

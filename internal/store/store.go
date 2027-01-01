@@ -6,6 +6,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"strconv"
@@ -81,11 +82,65 @@ func (s *Store) GetProgress(ctx context.Context, userID, itemID string) (int, er
 
 // Resume is the resume point of (user, item): the position and the length
 // it was saved against, both 0 where there is none; Finished where the
-// saved position is in the title's finished end, which has none.
+// saved position is in the title's finished end, which has none. Audio and
+// Subtitle are the picks kept with a resume point (Picks), nil where there is
+// no pick or no resume point.
 type Resume struct {
 	PositionSec int
 	DurationSec int
 	Finished    bool
+	Audio       json.RawMessage
+	Subtitle    json.RawMessage
+}
+
+// Picks is what a saved position says of the audio and the subtitles the
+// viewer picked (11.C56): each a JSON object, kept as it is given; nil keeps
+// what the row holds. A pick is kept only with a resume point: a position in
+// the first MinResumeSec seconds or in the finished end (Finished) takes both
+// off the row, and so does Forget, for a title taken off Continue Watching.
+type Picks struct {
+	Audio    json.RawMessage
+	Subtitle json.RawMessage
+	Forget   bool
+}
+
+// forgets is whether a save of positionSec takes the picks off whatever its
+// row holds: a dismiss, or a position in the start. Whether it is in the
+// finished end the statement says, by the length the row will have.
+func (p Picks) forgets(positionSec int) bool {
+	return p.Forget || positionSec <= MinResumeSec
+}
+
+// args are the statement's parameters of p: the two picks, and forgets.
+func (p Picks) args(positionSec int) []any {
+	arg := func(pick json.RawMessage) any {
+		if pick == nil {
+			return nil
+		}
+		return string(pick)
+	}
+	return []any{arg(p.Audio), arg(p.Subtitle), p.forgets(positionSec)}
+}
+
+// newPick is what the statement of a save writes into a pick column of a new
+// row: the save's pick (the parameter pick), or nothing where the position
+// ($3 of $4) forgets.
+func newPick(pick, forget string) string {
+	return `CASE WHEN ` + forget + `::boolean OR ` + finishedExpr("$3::integer", "$4::integer") + `
+			            THEN NULL ELSE ` + pick + `::jsonb END`
+}
+
+// keptPick is what the statement of a save writes over the pick column of a
+// row there is: nothing where the position forgets (the parameter forget, or
+// finished by the length the row keeps), else the save's pick (the parameter
+// pick, not EXCLUDED's, which is judged by the save's length), else the
+// row's, where that had a resume point: a pick an earlier chino-api left
+// beside none is not brought back.
+func keptPick(column, pick, forget string) string {
+	finished := finishedExpr("EXCLUDED.position_sec", "GREATEST(EXCLUDED.duration_sec, p.duration_sec)")
+	return column + ` = CASE WHEN ` + forget + `::boolean OR ` + finished + ` THEN NULL
+				       ELSE COALESCE(` + pick + `::jsonb, CASE WHEN p.position_sec > ` + strconv.Itoa(MinResumeSec) + ` AND NOT ` + finishedSQL + `
+				                                        THEN p.` + column + ` END) END`
 }
 
 // GetResume is GetProgress with the length the position was saved against,
@@ -95,9 +150,10 @@ func (s *Store) GetResume(ctx context.Context, userID, itemID string) (Resume, e
 		return Resume{}, nil
 	}
 	var pos, dur int
+	var audio, subtitle []byte
 	err := s.p.QueryRow(ctx,
-		`SELECT position_sec, duration_sec FROM playback_progress
-		 WHERE user_id = $1 AND item_id = $2`, userID, itemID).Scan(&pos, &dur)
+		`SELECT position_sec, duration_sec, audio_pick, subtitle_pick FROM playback_progress
+		 WHERE user_id = $1 AND item_id = $2`, userID, itemID).Scan(&pos, &dur, &audio, &subtitle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Resume{}, nil
 	}
@@ -107,7 +163,12 @@ func (s *Store) GetResume(ctx context.Context, userID, itemID string) (Resume, e
 	if Finished(pos, dur) {
 		return Resume{Finished: true}, nil
 	}
-	return Resume{PositionSec: pos, DurationSec: dur}, nil
+	res := Resume{PositionSec: pos, DurationSec: dur}
+	// A row an earlier chino-api wrote can hold a pick beside a start.
+	if pos > MinResumeSec {
+		res.Audio, res.Subtitle = audio, subtitle
+	}
+	return res, nil
 }
 
 // ProgressRow is one row from the playback_progress table.
@@ -927,7 +988,7 @@ func lockRows(ctx context.Context, tx pgx.Tx, userID string, itemIDs []string) e
 // mark of the same play moves along with the position (markGoesOn).
 // ErrAccountDeleted once the account's deletion has begun (asAccount).
 func (s *Store) SaveProgress(ctx context.Context, userID string, itemIDs []string, positionSec, durationSec int) error {
-	return s.SaveProgressFrom(ctx, userID, "", itemIDs, positionSec, durationSec)
+	return s.SaveProgressFrom(ctx, userID, "", itemIDs, positionSec, durationSec, Picks{})
 }
 
 // ErrPlayMoved refuses a position of a session whose stream another device
@@ -945,8 +1006,9 @@ func namedSession(session string) (with, unless string) {
 }
 
 // SaveProgressFrom is SaveProgress of a position of the play session session,
-// "" for none: ErrPlayMoved, and nothing written, where that was moved.
-func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, itemIDs []string, positionSec, durationSec int) error {
+// "" for none: ErrPlayMoved, and nothing written, where that was moved. picks
+// is what it says of the audio and the subtitles (Picks).
+func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, itemIDs []string, positionSec, durationSec int, picks Picks) error {
 	itemIDs = distinct(itemIDs)
 	if s == nil || s.p == nil || userID == "" || len(itemIDs) == 0 {
 		return nil
@@ -954,10 +1016,10 @@ func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, it
 	if positionSec < 0 {
 		positionSec = 0
 	}
-	args := []any{userID, itemIDs, positionSec, durationSec}
+	args := append([]any{userID, itemIDs, positionSec, durationSec}, picks.args(positionSec)...)
 	with, unless, answer := "", "", "false"
 	if session != "" {
-		with, unless = namedSession("$5")
+		with, unless = namedSession("$8")
 		answer = `EXISTS (SELECT 1 FROM named WHERE moved_to IS NOT NULL)`
 		args = append(args, session)
 	}
@@ -969,12 +1031,17 @@ func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, it
 		return tx.QueryRow(ctx,
 			`WITH `+with+`saved AS (
 			   INSERT INTO playback_progress AS p
-			     (user_id, item_id, position_sec, duration_sec, updated_at)
-			   SELECT $1, id, $3, $4, now() FROM unnest($2::text[]) AS t(id)`+unless+`
+			     (user_id, item_id, position_sec, duration_sec, updated_at, audio_pick, subtitle_pick)
+			   SELECT $1, id, $3, $4, now(),
+			          `+newPick("$5", "$7")+`,
+			          `+newPick("$6", "$7")+`
+			     FROM unnest($2::text[]) AS t(id)`+unless+`
 			   ON CONFLICT (user_id, item_id) DO UPDATE
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
-			         updated_at   = now()
+			         updated_at   = now(),
+			         `+keptPick("audio_pick", "$5", "$7")+`,
+			         `+keptPick("subtitle_pick", "$6", "$7")+`
 			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`
 			 SELECT `+answer, args...).Scan(&moved)
@@ -993,13 +1060,13 @@ func (s *Store) SaveProgressFrom(ctx context.Context, userID, session string, it
 // won. A watched mark of the same play moves along, to the position's time,
 // only where the write won (markGoesOn).
 func (s *Store) SaveProgressPlayed(ctx context.Context, userID string, itemIDs []string, positionSec, durationSec int, ago time.Duration) ([]string, error) {
-	return s.SaveProgressPlayedFrom(ctx, userID, "", itemIDs, positionSec, durationSec, ago)
+	return s.SaveProgressPlayedFrom(ctx, userID, "", itemIDs, positionSec, durationSec, ago, Picks{})
 }
 
 // SaveProgressPlayedFrom is SaveProgressPlayed of a position of the play
 // session session, "" for none: ErrPlayMoved, and nothing written, where that
-// was moved.
-func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session string, itemIDs []string, positionSec, durationSec int, ago time.Duration) ([]string, error) {
+// was moved. picks is written where the position is, and only there.
+func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session string, itemIDs []string, positionSec, durationSec int, ago time.Duration, picks Picks) ([]string, error) {
 	itemIDs = distinct(itemIDs)
 	if s == nil || s.p == nil || userID == "" || len(itemIDs) == 0 {
 		return nil, nil
@@ -1007,10 +1074,10 @@ func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session stri
 	if positionSec < 0 {
 		positionSec = 0
 	}
-	args := []any{userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds()}
+	args := append([]any{userID, itemIDs, positionSec, durationSec, max(ago, 0).Milliseconds()}, picks.args(positionSec)...)
 	with, unless, answer := "", "", "false"
 	if session != "" {
-		with, unless = namedSession("$6")
+		with, unless = namedSession("$9")
 		answer = `EXISTS (SELECT 1 FROM named WHERE moved_to IS NOT NULL)`
 		args = append(args, session)
 	}
@@ -1023,12 +1090,17 @@ func (s *Store) SaveProgressPlayedFrom(ctx context.Context, userID, session stri
 		return tx.QueryRow(ctx,
 			`WITH `+with+`saved AS (
 			   INSERT INTO playback_progress AS p
-			     (user_id, item_id, position_sec, duration_sec, updated_at)
-			   SELECT $1, id, $3, $4, now() - ($5::double precision * interval '1 millisecond') FROM unnest($2::text[]) AS t(id)`+unless+`
+			     (user_id, item_id, position_sec, duration_sec, updated_at, audio_pick, subtitle_pick)
+			   SELECT $1, id, $3, $4, now() - ($5::double precision * interval '1 millisecond'),
+			          `+newPick("$6", "$8")+`,
+			          `+newPick("$7", "$8")+`
+			     FROM unnest($2::text[]) AS t(id)`+unless+`
 			   ON CONFLICT (user_id, item_id) DO UPDATE
 			     SET position_sec = EXCLUDED.position_sec,
 			         duration_sec = GREATEST(EXCLUDED.duration_sec, p.duration_sec),
-			         updated_at   = EXCLUDED.updated_at
+			         updated_at   = EXCLUDED.updated_at,
+			         `+keptPick("audio_pick", "$6", "$8")+`,
+			         `+keptPick("subtitle_pick", "$7", "$8")+`
 			     WHERE p.updated_at < EXCLUDED.updated_at
 			   RETURNING item_id, position_sec, duration_sec, updated_at
 			 ),`+markGoesOn+`

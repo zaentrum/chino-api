@@ -1074,6 +1074,26 @@ watched, the mark staying behind. So a mark's `watched_at`, which orders
 `GET /api/v1/me/watched`, is the time of the play's last position in its
 credits, not of the moment it was marked.
 
+### The audio and subtitles picked
+
+A save of the position can name what the viewer picked, and `GET
+/api/v1/items/{id}/progress` gives it back beside a resume point, on every
+device of the account (the cast routes as well):
+
+```json
+"tracks": {
+  "audio":    {"language": "de", "commentary": false, "described": false},
+  "subtitle": {"language": "en", "sdh": true, "forced": false, "commentary": false}
+}
+```
+
+Subtitles off is `{"language": "off"}`. A track is named by its language (a
+tag of at most 35 characters, `und` where unknown) and kind, not by its place
+in the list. A member left out keeps what is saved, so a client that knows
+none never takes a pick away. The pick goes with the resume point: a position
+of at most 30 seconds, a finished one and a dismiss clear it. A position sent
+with its age brings its pick only where it is written.
+
 ### Downloads
 
 A phone keeps downloads (packaged titles fetched from the playback routes) and

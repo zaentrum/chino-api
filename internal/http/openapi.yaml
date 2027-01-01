@@ -796,7 +796,10 @@ paths:
       summary: The viewer's resume point of a title
       description: >-
         position_sec is 0 for a title never begun, and for a finished one
-        (its last 5 % or 2 minutes), which then has finished true.
+        (its last 5 % or 2 minutes), which then has finished true. With a
+        resume point (position_sec above 30), tracks is the audio and the
+        subtitles picked for the title, each where one is kept; left out
+        where neither is.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -813,6 +816,7 @@ paths:
                 properties:
                   position_sec: { type: integer }
                   finished: { type: boolean }
+                  tracks: { $ref: "#/components/schemas/TrackPicks" }
         "404":
           description: No such item, or one the viewer's rating cap does not allow
     post:
@@ -828,6 +832,11 @@ paths:
         position of one that another device took over is not written: 410
         session_ended, by self, moved. Any other session, one that ran out,
         was closed or is none of the person's among them, changes nothing.
+        tracks is the audio and the subtitles the viewer picked, written with
+        the position and only where it is: a member left out or null keeps
+        what is saved, as does one whose language is no language tag of at
+        most 35 characters (off is taken for subtitles alone). A position of
+        at most 30 seconds, a finished one and a dismiss take both picks off.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -855,6 +864,7 @@ paths:
                   type: string
                   pattern: "^[0-9a-f]{32}$"
                   description: The play session the position is of
+                tracks: { $ref: "#/components/schemas/TrackPicks" }
       responses:
         "204":
           description: Saved, or older than the saved position and so not written
@@ -3854,6 +3864,28 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/NoticeRefusal" }
   schemas:
+    TrackPicks:
+      type: object
+      description: >-
+        The audio and the subtitles picked for a title, each by its language
+        and kind, not by its place in the title's list.
+      properties:
+        audio:
+          type: object
+          required: [language]
+          properties:
+            language: { type: string, maxLength: 35, description: "a BCP 47 tag, as the account's settings have it; und where unknown", example: de }
+            commentary: { type: boolean }
+            described: { type: boolean }
+        subtitle:
+          type: object
+          required: [language]
+          description: Subtitles off is language off alone
+          properties:
+            language: { type: string, maxLength: 35, description: "a BCP 47 tag, und where unknown, or off", example: en }
+            sdh: { type: boolean }
+            forced: { type: boolean }
+            commentary: { type: boolean }
     AppConfig:
       type: object
       required: [product, apiBase, oidcIssuer, oidcAudience, oidcEnabled, oidcClientId, features]

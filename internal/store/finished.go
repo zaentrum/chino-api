@@ -24,7 +24,7 @@ import "fmt"
 // progress) is decided by the position alone.
 //
 // finishedSQL is the same rule on a playback_progress row named p, for the
-// queries that decide it in the database.
+// queries that decide it in the database (finishedExpr, of any expressions).
 
 const (
 	// finishedTailPercent is the share of a title, at its end, a position
@@ -62,9 +62,14 @@ func finishedTail(durationSec int) int {
 	return tail
 }
 
-// finishedSQL is Finished on the playback_progress row p, of the same
-// constants.
-var finishedSQL = fmt.Sprintf(
-	`(p.duration_sec > 0 AND p.position_sec >= p.duration_sec - LEAST(GREATEST(p.duration_sec * %d / 100, %d), p.duration_sec / 2))`,
-	finishedTailPercent, finishedTailMinSec,
-)
+// finishedSQL is Finished on the playback_progress row p.
+var finishedSQL = finishedExpr("p.position_sec", "p.duration_sec")
+
+// finishedExpr is Finished on the SQL expressions of a position and a length,
+// of the same constants.
+func finishedExpr(position, duration string) string {
+	return fmt.Sprintf(
+		`(%[2]s > 0 AND %[1]s >= %[2]s - LEAST(GREATEST(%[2]s * %[3]d / 100, %[4]d), %[2]s / 2))`,
+		position, duration, finishedTailPercent, finishedTailMinSec,
+	)
+}
